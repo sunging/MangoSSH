@@ -57,31 +57,35 @@ internal fun createKeepaliveAlarm(context: Context): KeepaliveAlarm {
     )
 
     return KeepaliveAlarm { delayMillis, onFire ->
+        if (alarmManager == null) return@KeepaliveAlarm null
         val id = nextId.getAndIncrement()
         callbacks[id] = onFire
         val pendingIntent = PendingIntent.getBroadcast(
             appContext,
             id,
             Intent(action).setPackage(appContext.packageName).putExtra(EXTRA_ID, id),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE,
         )
         val triggerAt = SystemClock.elapsedRealtime() + delayMillis
         val scheduled = runCatching {
-            alarmManager?.setAndAllowWhileIdle(
+            alarmManager.setAndAllowWhileIdle(
                 AlarmManager.ELAPSED_REALTIME_WAKEUP,
                 triggerAt,
                 pendingIntent,
             )
         }
         if (scheduled.isFailure) {
-            // No alarm means the caller only resumes on foreground return; log
-            // and let the connection monitor be the backstop for dead peers.
+            callbacks.remove(id)
+            runCatching { pendingIntent.cancel() }
+            // Report scheduling failure by returning null so callers can fall back cleanly.
             MangoLog.warn(MangoLogEvent.SSH_KEEPALIVE_FAILED, scheduled.exceptionOrNull()!!)
+            return@KeepaliveAlarm null
         }
 
         return@KeepaliveAlarm {
             callbacks.remove(id)
-            alarmManager?.cancel(pendingIntent)
+            alarmManager.cancel(pendingIntent)
+            runCatching { pendingIntent.cancel() }
         }
     }
 }

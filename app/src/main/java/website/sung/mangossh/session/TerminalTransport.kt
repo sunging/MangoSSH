@@ -32,6 +32,8 @@ internal class TerminalTransport(
                     }
                 }
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (failure: Exception) {
             if (synchronized(lock) { !closed }) onFailure(failure)
         } finally { discardQueued() }
@@ -108,7 +110,12 @@ internal class TerminalResizeQueue(
                 val newer = withTimeoutOrNull(settleMillis) { sizes.receiveCatching() } ?: break
                 latest = newer.getOrNull() ?: return@launch
             }
-            runCatching { resize(latest.first, latest.second) }
+            try {
+                resize(latest.first, latest.second)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+            }
         }
     }
     fun offer(columns: Int, rows: Int) { if (columns > 0 && rows > 0) sizes.trySend(columns to rows) }

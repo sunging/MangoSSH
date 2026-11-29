@@ -1,6 +1,8 @@
 package website.sung.mangossh.session.ssh
 
 import java.io.Closeable
+import java.io.IOException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.connectbot.sshlib.PortForwarder
@@ -17,7 +19,12 @@ internal class SshForward(private val delegate: PortForwarder,
     val status: kotlinx.coroutines.flow.StateFlow<org.connectbot.sshlib.PortForwardStatus>? get() = delegate.status
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        try { runBlocking { withTimeout(1_000) { delegate.stop() } } }
-        finally { released(this) }
+        try {
+            runBlocking { withTimeout(1_000) { delegate.stop() } }
+        } catch (timeout: TimeoutCancellationException) {
+            throw IOException("Timed out stopping port forward", timeout)
+        } finally {
+            released(this)
+        }
     }
 }

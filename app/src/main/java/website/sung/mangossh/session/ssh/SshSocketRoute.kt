@@ -6,7 +6,10 @@ import kotlinx.coroutines.withContext
 import org.connectbot.sshlib.transport.Transport
 
 /** Register the socket before connecting, so cancellation can interrupt proxy negotiation. */
-internal fun interface SshSocketRoute {
+internal interface SshSocketRoute {
+    /** Minimum transport connect timeout budget required for multi-step route setup. */
+    val minimumConnectTimeoutMillis: Long get() = 0L
+
     fun openSocket(hostname: String, port: Int, connectTimeout: Int, register: (Socket) -> Unit): Socket
 }
 

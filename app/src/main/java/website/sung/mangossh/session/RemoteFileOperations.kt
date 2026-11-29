@@ -159,15 +159,17 @@ internal class SftpRemoteOperationBackend(
                 node.requireSame(client.snapshot(node.path))
                 val input = client.open(node.path)
                 try {
+                    val sourceWindows = platform.resolve(node.path) == RemotePlatform.WINDOWS
+                    val destinationWindows = platform.resolve(destination) == RemotePlatform.WINDOWS
                     RemoteStagingIdentity.requireMatches(node.path, node.attributes, client.fstat(input), client.lstat(node.path),
-                        platform == RemotePlatform.WINDOWS)
+                        sourceWindows)
                     val reserved = client.lstat(temporary)
                     val output = client.open(temporary, write = true)
                     try {
                         val opened = client.fstat(output)
                         val named = client.lstat(temporary)
-                        RemoteStagingIdentity.requireMatches(temporary, reserved, opened, named, platform == RemotePlatform.WINDOWS)
-                        if (platform != RemotePlatform.WINDOWS) RemoteStagingIdentity.requirePrivateMode(reserved, opened, named)
+                        RemoteStagingIdentity.requireMatches(temporary, reserved, opened, named, destinationWindows)
+                        if (!destinationWindows) RemoteStagingIdentity.requirePrivateMode(reserved, opened, named)
                         var offset = 0L
                         while (control.shouldContinue()) {
                             val bytes = client.read(input, offset, RemoteFileClient.SFTP_CHUNK_BYTES) ?: break

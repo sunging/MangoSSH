@@ -55,24 +55,30 @@ internal class SessionKeepaliveScheduler(
             if (elapsed.await()) return
         }
 
+        val backgroundDelayMillis = ((if (forwarding) forwardBackgroundInterval(foregroundIntervalMillis, multiplier)
+            else backgroundInterval(foregroundIntervalMillis, multiplier)) - (now() - started)).coerceAtLeast(0)
         val fired = CompletableDeferred<Unit>()
-        val cancelAlarm = alarm.schedule(
-            ((if (forwarding) forwardBackgroundInterval(foregroundIntervalMillis, multiplier)
-                else backgroundInterval(foregroundIntervalMillis, multiplier)) - (now() - started)).coerceAtLeast(0),
-        ) {
+        val cancelAlarm = alarm.schedule(backgroundDelayMillis) {
             fired.complete(Unit)
         }
         try {
             coroutineScope {
+                val fallbackTimer = if (cancelAlarm == null) {
+                    launch {
+                        foregroundWait(backgroundDelayMillis)
+                        fired.complete(Unit)
+                    }
+                } else null
                 val resumeOnForeground = launch {
                     awake.first { it }
                     fired.complete(Unit)
                 }
                 fired.await()
+                fallbackTimer?.cancel()
                 resumeOnForeground.cancel()
             }
         } finally {
-            cancelAlarm()
+            cancelAlarm?.invoke()
         }
     }
 
@@ -108,7 +114,8 @@ internal fun interface KeepaliveAlarm {
     /**
      * Arranges for [onFire] to run after about [delayMillis], waking the CPU if
      * the device is idle. [onFire] may run on any thread. Returns an idempotent
-     * action that cancels the pending wake-up if it has not fired yet.
+     * action that cancels the pending wake-up if it has not fired yet, or null if
+     * no platform alarm could be scheduled.
      */
-    fun schedule(delayMillis: Long, onFire: () -> Unit): () -> Unit
+    fun schedule(delayMillis: Long, onFire: () -> Unit): (() -> Unit)?
 }

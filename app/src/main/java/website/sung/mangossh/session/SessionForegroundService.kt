@@ -133,6 +133,7 @@ class SessionForegroundService : Service() {
         if (foregroundStarted) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             foregroundStarted = false
+            isForegroundActive = false
         }
         MangoLog.info(MangoLogEvent.FOREGROUND_SERVICE_STOPPED)
         super.onDestroy()
@@ -149,12 +150,15 @@ class SessionForegroundService : Service() {
     ) {
         val pendingForwards = forwards.pending || sessionController.hasForwardIntents
         if (sessions.isEmpty() && !tsnetRequired && !pendingForwards) {
+            // Defer stopping until onStartCommand delivers a valid startId so onCreate() does not race the initial start request.
+            if (latestStartId == NO_START_ID) return
             sessionWakeLock.close()
             stopping = true
             clearSessionNotifications()
             if (foregroundStarted) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 foregroundStarted = false
+                isForegroundActive = false
             }
             stopWhenIdle()
             return
@@ -227,6 +231,7 @@ class SessionForegroundService : Service() {
             return false
         }
         foregroundStarted = true
+        isForegroundActive = true
         return true
     }
 
@@ -363,6 +368,11 @@ class SessionForegroundService : Service() {
 
         /** Android never issues this as a start id, so it marks "no start command yet". */
         private const val NO_START_ID = 0
+
+        /** Tracks whether an active foreground instance already owns process lifetime. */
+        @Volatile
+        internal var isForegroundActive: Boolean = false
+            private set
 
         /** Starts service ownership only after the user begins a connection. */
         fun start(context: Context) {

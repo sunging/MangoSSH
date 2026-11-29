@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -82,6 +83,37 @@ class SftpPipelineTest {
             fail("Write failure was swallowed")
         } catch (_: java.io.IOException) { }
         assertTrue(acknowledged.all { it <= 3000L })
+    }
+
+    @Test fun speculativeReadErrorPastEofDoesNotFailValidDownload() = runBlocking {
+        val output = ByteArrayOutputStream()
+        val reached = SftpPipeline.read(8, 4096, 0, readAt = { at, count ->
+            if (at >= source.size + 4096) throw java.io.IOException("server error past EOF")
+            slice(at, count)
+        }, shouldContinue = { true }) { data, _ -> output.write(data) }
+        assertEquals(source.size.toLong(), reached)
+        assertArrayEquals(source, output.toByteArray())
+    }
+
+    @Test fun drainRethrowsCancellationDuringEofCleanup() = runBlocking {
+        val eofReached = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val cancelGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val job = launch {
+            SftpPipeline.read(4, 4096, 0, readAt = { at, _ ->
+                if (at == 0L) {
+                    eofReached.complete(Unit)
+                    null
+                } else {
+                    cancelGate.await()
+                    null
+                }
+            }, shouldContinue = { true }) { _, _ -> }
+        }
+        eofReached.await()
+        job.cancel()
+        cancelGate.complete(Unit)
+        job.join()
+        assertTrue(job.isCancelled)
     }
 
     private fun slice(at: Long, count: Int): ByteArray? =

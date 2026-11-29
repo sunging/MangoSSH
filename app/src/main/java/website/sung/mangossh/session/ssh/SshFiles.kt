@@ -81,7 +81,7 @@ internal class SshFiles internal constructor(
     suspend fun open(path: String, write: Boolean = false, create: Boolean = false,
         truncate: Boolean = false, exclusive: Boolean = false, permissions: Int? = null): SshFileHandle {
         val flags = buildSet {
-            add(SftpOpenFlag.READ)
+            if (!write) add(SftpOpenFlag.READ)
             if (write) add(SftpOpenFlag.WRITE)
             if (create) add(SftpOpenFlag.CREATE)
             if (truncate) add(SftpOpenFlag.TRUNCATE)
@@ -121,7 +121,9 @@ internal class SshFiles internal constructor(
             }
             return entries
         } finally {
-            if (!closed.get()) request { delegate.close(handle) }
+            if (!closed.get()) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                runCatching { request { delegate.close(handle) } }
+            }
         }
     }
 

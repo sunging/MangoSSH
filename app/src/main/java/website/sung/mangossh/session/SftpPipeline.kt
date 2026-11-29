@@ -1,5 +1,6 @@
 package website.sung.mangossh.session
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -39,7 +40,7 @@ internal object SftpPipeline {
         deliver: (data: ByteArray, offsetAfter: Long) -> Unit,
     ): Long = coroutineScope {
         require(depth >= 1 && chunkBytes >= 1)
-        val inFlight = ArrayDeque<Pair<Long, Deferred<ByteArray?>>>()
+        val inFlight = ArrayDeque<Pair<Long, Deferred<Result<ByteArray?>>>>()
         var offset = startOffset
         var nextOffset = startOffset
         var endOfFile = false
@@ -47,11 +48,19 @@ internal object SftpPipeline {
             while (true) {
                 while (!endOfFile && inFlight.size < depth && shouldContinue()) {
                     val at = nextOffset
-                    inFlight.addLast(at to async { readAt(at, chunkBytes) })
+                    inFlight.addLast(at to async {
+                        try {
+                            Result.success(readAt(at, chunkBytes))
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            Result.failure(error)
+                        }
+                    })
                     nextOffset += chunkBytes
                 }
                 val (at, reply) = inFlight.removeFirstOrNull() ?: break
-                val data = reply.await()
+                val data = reply.await().getOrThrow()
                 check(at == offset)
                 if (data == null || data.isEmpty()) {
                     endOfFile = true
@@ -115,7 +124,12 @@ internal object SftpPipeline {
     private suspend fun <T> drain(inFlight: ArrayDeque<Pair<Long, Deferred<T>>>) {
         while (true) {
             val (_, reply) = inFlight.removeFirstOrNull() ?: return
-            runCatching { reply.await() }
+            try {
+                reply.await()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+            }
         }
     }
 }

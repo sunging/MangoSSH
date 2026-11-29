@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -110,6 +111,9 @@ internal class SshConnection(
     private var socketRoute: SshSocketRoute? = null
     private val pendingSocket = AtomicReference<java.net.Socket?>()
     private val monitors = java.util.concurrent.CopyOnWriteArrayList<(Throwable?) -> Unit>()
+    private val disconnectLock = Any()
+    private var disconnected = false
+    private var disconnectCause: Throwable? = null
     @Volatile var lastPacketSentNanos: Long = 0; private set
     @Volatile var lastPacketReceivedNanos: Long = 0; private set
     var banner: suspend (String) -> Unit = {}
@@ -121,7 +125,15 @@ internal class SshConnection(
     @Volatile internal var pinger: (suspend () -> PingResult)? = null
     fun useJump(previous: SshConnection) { check(client.get() == null); through = previous }
     fun useSocketRoute(route: SshSocketRoute) { check(client.get() == null); socketRoute = route }
-    fun monitor(callback: (Throwable?) -> Unit) { monitors.add(callback) }
+    fun monitor(callback: (Throwable?) -> Unit) {
+        val disconnectedState = synchronized(disconnectLock) {
+            monitors.add(callback)
+            if (disconnected) true to disconnectCause else null
+        }
+        if (disconnectedState != null) {
+            callback(disconnectedState.second)
+        }
+    }
 
     /** Upstream validates the binding cryptographically before this policy grants any signature. */
     fun enableAgent(agent: SshAgent) {
@@ -167,7 +179,7 @@ internal class SshConnection(
     suspend fun createRemotePortForwarder(bind: String, port: Int, host: String, targetPort: Int): SshForward =
         createForward { clientOrThrow().remotePortForward(bind, port, host, targetPort) }
     private suspend fun createForward(open: suspend () -> org.connectbot.sshlib.PortForwarder?): SshForward =
-        owned(onDiscard = { it.close() }) {
+        owned(finishOnCancellation = true, onDiscard = { it.close() }) {
             SshForward(open() ?: throw SshFailure(SshFailure.Category.CHANNEL)) { forwards.remove(it) }.also {
                 forwards.add(it)
                 if (closed.get() || !currentCoroutineContext().isActive) {
@@ -190,8 +202,9 @@ internal class SshConnection(
         handshakeTimeoutMillis: Long = APP_HANDSHAKE_TIMEOUT_MILLIS,
         expectedHostKey: SshHostKey? = null,
         verify: suspend (SshHostKey, ByteArray) -> Boolean) {
+        val effectiveTransportTimeoutMillis = maxOf(transportTimeoutMillis, socketRoute?.minimumConnectTimeoutMillis ?: 0L)
         try {
-            withTimeout(transportTimeoutMillis + handshakeTimeoutMillis) {
+            withTimeout(effectiveTransportTimeoutMillis + handshakeTimeoutMillis) {
                 owned {
                     val factory = customTransport ?: socketRoute?.let { route -> TransportFactory {
                         withContext(Dispatchers.IO) {
@@ -208,8 +221,9 @@ internal class SshConnection(
                         transportFactory = TransportFactory {
                             var candidate: Transport? = null
                             val opened = try {
-                                withTimeout(transportTimeoutMillis) { factory.create().also { candidate = it } }
+                                withTimeout(effectiveTransportTimeoutMillis) { factory.create().also { candidate = it } }
                             } catch (error: Exception) {
+                                runCatching { pendingSocket.getAndSet(null)?.close() }
                                 withContext(NonCancellable) { withTimeoutOrNull(1_000) { candidate?.close() } }
                                 throw error
                             }
@@ -244,9 +258,14 @@ internal class SshConnection(
                     when (val result = active.connect()) {
                         ConnectResult.Success -> {
                             connectedHostKey = checkNotNull(verifiedKey.get())
-                            scope.launch {
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                 active.disconnectedFlow.collect { cause ->
-                                    monitors.forEach { it(if (cause == null) null else SshFailure(SshFailure.Category.CLOSED)) }
+                                    val mapped = if (cause == null) null else SshFailure(SshFailure.Category.CLOSED)
+                                    synchronized(disconnectLock) {
+                                        disconnected = true
+                                        disconnectCause = mapped
+                                    }
+                                    monitors.forEach { it(mapped) }
                                 }
                             }
                         }
@@ -365,8 +384,9 @@ internal class SshConnection(
         val ownedTransport = transport.getAndSet(null)
         val ownedClient = client.getAndSet(null)
         cleanup.launch {
-            withTimeoutOrNull(1_000) { runCatching { ownedTransport?.close() } }
+            // Unregister forwarders cleanly before tearing down the underlying transport.
             forwards.toList().forEach { runCatching { it.close() } }
+            withTimeoutOrNull(1_000) { runCatching { ownedTransport?.close() } }
             withTimeoutOrNull(1_000) { runCatching { ownedClient?.disconnect() } }
         }
     }
