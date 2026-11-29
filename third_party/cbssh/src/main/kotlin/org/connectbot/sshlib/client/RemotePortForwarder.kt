@@ -141,8 +141,8 @@ internal class RemotePortForwarder(
                 readChannel,
                 writeChannel,
                 releaseSocket = {
-                    connectedSocket.close()
-                    selectorManager.close()
+                    try { connectedSocket.close() } catch (_: Exception) {}
+                    try { selectorManager.close() } catch (_: Exception) {}
                 },
                 onActivity = connections::touch,
                 onFinished = connections::remove,
@@ -155,8 +155,8 @@ internal class RemotePortForwarder(
             forwarder.start()
         } catch (e: Exception) {
             if (!handedOff) {
-                socket?.close()
-                selectorManager.close()
+                try { socket?.close() } catch (_: Exception) {}
+                try { selectorManager.close() } catch (_: Exception) {}
             }
             logger.warn("Failed to handle incoming forwarded-tcpip: ${e.message}")
             withContext(NonCancellable) {

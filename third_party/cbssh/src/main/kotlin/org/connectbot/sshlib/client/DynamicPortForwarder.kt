@@ -102,6 +102,8 @@ internal class DynamicPortForwarder(
             } finally {
                 listening = false
                 connections.stopped()
+                try { serverSocket.close() } catch (_: Exception) {}
+                try { selectorManager.close() } catch (_: Exception) {}
             }
         }
     }
@@ -169,12 +171,8 @@ internal class DynamicPortForwarder(
         connections.stopped()
 
         acceptJob?.cancel()
-        serverSocket.close()
-        selectorManager.close()
+        try { serverSocket.close() } catch (_: Exception) {}
+        try { selectorManager.close() } catch (_: Exception) {}
         connections.snapshot().forEach { it.abort() }
-
-        try {
-            serverSocket.close()
-        } catch (_: Exception) {}
     }
 }

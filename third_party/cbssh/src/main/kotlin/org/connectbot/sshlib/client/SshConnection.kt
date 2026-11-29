@@ -184,69 +184,81 @@ internal fun isKeyExchangeMessage(messageId: Int): Boolean = messageId == SshEnu
     messageId == SshEnums.MessageType.SSH_MSG_NEWKEYS.id().toInt() ||
     messageId in 30..49
 
-private sealed interface PendingProtection {
+private sealed interface DirectionProtection {
     fun installOutbound(packetIO: PacketIO)
     fun installInbound(packetIO: PacketIO)
     fun destroy()
+
+    class Aead(private var aead: PacketAead?) : DirectionProtection {
+        override fun installOutbound(packetIO: PacketIO) {
+            val current = aead ?: throw SshException("Outbound AEAD protection already installed")
+            packetIO.enableSendAead(current)
+            aead = null
+        }
+
+        override fun installInbound(packetIO: PacketIO) {
+            val current = aead ?: throw SshException("Inbound AEAD protection already installed")
+            packetIO.enableReceiveAead(current)
+            aead = null
+        }
+
+        override fun destroy() {
+            aead?.destroy()
+            aead = null
+        }
+    }
+
+    class CipherMac(
+        private var cipher: PacketCipher?,
+        private var mac: PacketMac?,
+        private val etm: Boolean,
+    ) : DirectionProtection {
+        override fun installOutbound(packetIO: PacketIO) {
+            val c = cipher ?: throw SshException("Outbound cipher protection already installed")
+            val m = mac ?: throw SshException("Outbound MAC protection already installed")
+            packetIO.enableSendEncryption(c, m, etm)
+            cipher = null
+            mac = null
+        }
+
+        override fun installInbound(packetIO: PacketIO) {
+            val c = cipher ?: throw SshException("Inbound cipher protection already installed")
+            val m = mac ?: throw SshException("Inbound MAC protection already installed")
+            packetIO.enableReceiveEncryption(c, m, etm)
+            cipher = null
+            mac = null
+        }
+
+        override fun destroy() {
+            cipher?.destroy()
+            cipher = null
+            mac?.destroy()
+            mac = null
+        }
+    }
 }
 
-private class PendingAeadProtection(
-    private var outbound: PacketAead?,
-    private var inbound: PacketAead?,
-) : PendingProtection {
-    override fun installOutbound(packetIO: PacketIO) {
-        val aead = outbound ?: throw SshException("Outbound AEAD protection already installed")
-        packetIO.enableSendAead(aead)
+private class PendingProtection(
+    private var outbound: DirectionProtection?,
+    private var inbound: DirectionProtection?,
+) {
+    fun installOutbound(packetIO: PacketIO) {
+        val current = outbound ?: throw SshException("Outbound protection already installed")
+        current.installOutbound(packetIO)
         outbound = null
     }
 
-    override fun installInbound(packetIO: PacketIO) {
-        val aead = inbound ?: throw SshException("Inbound AEAD protection already installed")
-        packetIO.enableReceiveAead(aead)
+    fun installInbound(packetIO: PacketIO) {
+        val current = inbound ?: throw SshException("Inbound protection already installed")
+        current.installInbound(packetIO)
         inbound = null
     }
 
-    override fun destroy() {
+    fun destroy() {
         outbound?.destroy()
         outbound = null
         inbound?.destroy()
         inbound = null
-    }
-}
-
-private class PendingCipherProtection(
-    private var outboundCipher: PacketCipher?,
-    private var outboundMac: PacketMac?,
-    private val outboundEtm: Boolean,
-    private var inboundCipher: PacketCipher?,
-    private var inboundMac: PacketMac?,
-    private val inboundEtm: Boolean,
-) : PendingProtection {
-    override fun installOutbound(packetIO: PacketIO) {
-        val cipher = outboundCipher ?: throw SshException("Outbound cipher protection already installed")
-        val mac = outboundMac ?: throw SshException("Outbound MAC protection already installed")
-        packetIO.enableSendEncryption(cipher, mac, outboundEtm)
-        outboundCipher = null
-        outboundMac = null
-    }
-
-    override fun installInbound(packetIO: PacketIO) {
-        val cipher = inboundCipher ?: throw SshException("Inbound cipher protection already installed")
-        val mac = inboundMac ?: throw SshException("Inbound MAC protection already installed")
-        packetIO.enableReceiveEncryption(cipher, mac, inboundEtm)
-        inboundCipher = null
-        inboundMac = null
-    }
-
-    override fun destroy() {
-        outboundCipher?.destroy()
-        outboundCipher = null
-        outboundMac?.destroy()
-        outboundMac = null
-        inboundCipher?.destroy()
-        inboundCipher = null
-        inboundMac?.destroy()
-        inboundMac = null
     }
 }
 
@@ -631,25 +643,28 @@ class SshConnection(
             SignatureEntry.validateHostAlgorithms(hostKeyAlgorithms)
             dispatchCommand("Connect") { connect() }
 
-            // Version exchange — text protocol, handled inline
-            val handshake = connectionScope.async {
-                packetIO.writeBanner(clientVersion)
-                packetIO.readBanner()
-            }
-            val banner = try {
-                handshake.await()
-            } finally {
-                handshake.cancel()
-            }
-            dispatchCommand("ReceiveVersion") { receiveVersion(banner) }
+            suspend fun performHandshake(): ConnectResult {
+                // Version exchange — text protocol, handled inline
+                val handshake = connectionScope.async {
+                    packetIO.writeBanner(clientVersion)
+                    packetIO.readBanner()
+                }
+                val banner = try {
+                    handshake.await()
+                } finally {
+                    handshake.cancel()
+                }
+                dispatchCommand("ReceiveVersion") { receiveVersion(banner) }
 
-            // Start packet loop — handles all binary SSH packets from here
-            startPacketLoop()
+                // Start packet loop — handles all binary SSH packets from here
+                startPacketLoop()
+                return deferred.await()
+            }
 
             if (handshakeTimeoutMs == 0L) {
-                deferred.await()
+                performHandshake()
             } else {
-                withTimeoutOrNull(handshakeTimeoutMs) { deferred.await() }
+                withTimeoutOrNull(handshakeTimeoutMs) { performHandshake() }
                     ?: ConnectResult.TransportError(Exception("Connection timed out"))
             }
         } catch (e: CancellationException) {
@@ -720,6 +735,8 @@ class SshConnection(
             } finally {
                 pendingAuth.clearIfSame(deferred)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logger.error("Authentication error", e)
             return PublicAuthResult.Error(e.message ?: "Authentication error", e)
@@ -805,12 +822,18 @@ class SshConnection(
                 channel.close()
                 consumerJob.cancel()
                 pendingAuth.clearIfSame(deferred)
-                protocolExecutor.run {
-                    if (infoRequestChannel === channel) {
-                        infoRequestChannel = null
+                withContext(NonCancellable) {
+                    if (!protocolExecutor.isClosed) {
+                        protocolExecutor.run {
+                            if (infoRequestChannel === channel) {
+                                infoRequestChannel = null
+                            }
+                        }
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logger.error("Keyboard-interactive authentication error", e)
             return PublicAuthResult.Error(e.message ?: "Keyboard-interactive error", e)
@@ -910,6 +933,8 @@ class SshConnection(
             } finally {
                 pendingAuth.clearIfSame(deferred)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logger.error("Public key authentication error", e)
             return PublicAuthResult.Error(e.message ?: "Public key authentication error", e)
@@ -985,9 +1010,13 @@ class SshConnection(
         try {
             return doAuthenticate(username, handler, channel)
         } finally {
-            protocolExecutor.run {
-                authResultChannel = null
-                currentAuthMethod = null
+            withContext(NonCancellable) {
+                if (!protocolExecutor.isClosed) {
+                    protocolExecutor.run {
+                        authResultChannel = null
+                        currentAuthMethod = null
+                    }
+                }
             }
             channel.close()
         }
@@ -1781,14 +1810,34 @@ class SshConnection(
         val encS2C = negotiatedEncryptionS2C
             ?: throw SshException("No encryption algorithm negotiated for server-to-client")
 
-        val cipherC2S = CipherEntry.fromSshName(encC2S)
+        val cipherEntryC2S = CipherEntry.fromSshName(encC2S)
             ?: throw SshException("Unknown cipher: $encC2S")
+        val cipherEntryS2C = CipherEntry.fromSshName(encS2C)
+            ?: throw SshException("Unknown cipher: $encS2C")
 
-        if (cipherC2S.isAead) {
-            pendingProtection = prepareAeadEncryption(encC2S, encS2C)
+        val macEntryC2S = if (cipherEntryC2S.isAead) {
+            null
         } else {
-            pendingProtection = prepareNonAeadEncryption(encC2S, encS2C)
+            val macC2SName = negotiatedMacC2S
+                ?: throw SshException("No MAC algorithm negotiated for client-to-server")
+            MacEntry.fromSshName(macC2SName)
+                ?: throw SshException("Unknown MAC algorithm: $macC2SName")
         }
+        val macEntryS2C = if (cipherEntryS2C.isAead) {
+            null
+        } else {
+            val macS2CName = negotiatedMacS2C
+                ?: throw SshException("No MAC algorithm negotiated for server-to-client")
+            MacEntry.fromSshName(macS2CName)
+                ?: throw SshException("Unknown MAC algorithm: $macS2CName")
+        }
+
+        pendingProtection = prepareDirectionProtections(
+            cipherEntryC2S = cipherEntryC2S,
+            macEntryC2S = macEntryC2S,
+            cipherEntryS2C = cipherEntryS2C,
+            macEntryS2C = macEntryS2C,
+        )
 
         val compC2SName = negotiatedCompressionC2S
         val compS2CName = negotiatedCompressionS2C
@@ -1804,128 +1853,80 @@ class SshConnection(
         }
     }
 
-    private fun prepareAeadEncryption(encC2S: String, encS2C: String): PendingProtection {
-        val entryC2S = CipherEntry.fromSshName(encC2S)
-            ?: throw SshException("Unknown AEAD cipher: $encC2S")
-        val entryS2C = CipherEntry.fromSshName(encS2C)
-            ?: throw SshException("Unknown AEAD cipher: $encS2C")
-
-        val keyLength = maxOf(entryC2S.keyLength, entryS2C.keyLength)
-        val ivLength = maxOf(entryC2S.ivLength, entryS2C.ivLength)
+    private fun prepareDirectionProtections(
+        cipherEntryC2S: CipherEntry,
+        macEntryC2S: MacEntry?,
+        cipherEntryS2C: CipherEntry,
+        macEntryS2C: MacEntry?,
+    ): PendingProtection {
+        val keyLength = maxOf(cipherEntryC2S.keyLength, cipherEntryS2C.keyLength)
+        val ivLength = maxOf(cipherEntryC2S.ivLength, cipherEntryS2C.ivLength)
+        val macKeyLength = maxOf(macEntryC2S?.keyLength ?: 0, macEntryS2C?.keyLength ?: 0)
 
         val secret = sharedSecret ?: throw SshException("Shared secret not computed")
         val hash = exchangeHash ?: throw SshException("Exchange hash not computed")
         val sid = sessionId ?: throw SshException(ERROR_SESSION_ID_NOT_ESTABLISHED)
         val kexAlg = kex ?: throw SshException(ERROR_NO_KEX_ALGORITHM_INITIALIZED)
 
-        val keyDerivation = KeyDerivation(
+        val keys = KeyDerivation(
             secret,
             hash,
             sid,
             kexAlg.hashAlgorithm,
-        )
-
-        val keys = keyDerivation.deriveKeys(
+        ).deriveKeys(
             ivLength = ivLength,
             keyLength = keyLength,
-            macKeyLength = 0,
+            macKeyLength = macKeyLength,
         )
 
-        val c2sKey = keys.encryptionKeyClientToServer.copyOf(entryC2S.keyLength)
-        val s2cKey = keys.encryptionKeyServerToClient.copyOf(entryS2C.keyLength)
-        val c2sIv = if (entryC2S.ivLength > 0) keys.initialIvClientToServer.copyOf(entryC2S.ivLength) else ByteArray(0)
-        val s2cIv = if (entryS2C.ivLength > 0) keys.initialIvServerToClient.copyOf(entryS2C.ivLength) else ByteArray(0)
+        val c2sKey = keys.encryptionKeyClientToServer.copyOf(cipherEntryC2S.keyLength)
+        val s2cKey = keys.encryptionKeyServerToClient.copyOf(cipherEntryS2C.keyLength)
+        val c2sIv = if (cipherEntryC2S.ivLength > 0) keys.initialIvClientToServer.copyOf(cipherEntryC2S.ivLength) else ByteArray(0)
+        val s2cIv = if (cipherEntryS2C.ivLength > 0) keys.initialIvServerToClient.copyOf(cipherEntryS2C.ivLength) else ByteArray(0)
+        val c2sMacKey = macEntryC2S?.let { keys.integrityKeyClientToServer.copyOf(it.keyLength) }
+        val s2cMacKey = macEntryS2C?.let { keys.integrityKeyServerToClient.copyOf(it.keyLength) }
 
+        var outbound: DirectionProtection? = null
+        var inbound: DirectionProtection? = null
         try {
-            val c2sAead = (entryC2S.create(c2sKey, c2sIv, true) as EncryptionInstance.Aead).aead
-            val s2cAead = try {
-                (entryS2C.create(s2cKey, s2cIv, false) as EncryptionInstance.Aead).aead
-            } catch (e: Exception) {
-                c2sAead.destroy()
-                throw e
-            }
-            return PendingAeadProtection(c2sAead, s2cAead)
+            outbound = buildDirectionProtection(cipherEntryC2S, c2sKey, c2sIv, c2sMacKey, macEntryC2S, forEncryption = true)
+            inbound = buildDirectionProtection(cipherEntryS2C, s2cKey, s2cIv, s2cMacKey, macEntryS2C, forEncryption = false)
+            return PendingProtection(outbound, inbound)
+        } catch (e: Exception) {
+            outbound?.destroy()
+            inbound?.destroy()
+            throw e
         } finally {
             keys.zeroize()
             c2sKey.fill(0)
             s2cKey.fill(0)
             c2sIv.fill(0)
             s2cIv.fill(0)
+            c2sMacKey?.fill(0)
+            s2cMacKey?.fill(0)
         }
     }
 
-    private fun prepareNonAeadEncryption(encC2S: String, encS2C: String): PendingProtection {
-        val cipherEntryC2S = CipherEntry.fromSshName(encC2S)
-            ?: throw SshException("Unknown cipher: $encC2S")
-        val cipherEntryS2C = CipherEntry.fromSshName(encS2C)
-            ?: throw SshException("Unknown cipher: $encS2C")
-
-        val macC2SName = negotiatedMacC2S
-            ?: throw SshException("No MAC algorithm negotiated for client-to-server")
-        val macS2CName = negotiatedMacS2C
-            ?: throw SshException("No MAC algorithm negotiated for server-to-client")
-
-        val macEntryC2S = MacEntry.fromSshName(macC2SName)
-            ?: throw SshException("Unknown MAC algorithm: $macC2SName")
-        val macEntryS2C = MacEntry.fromSshName(macS2CName)
-            ?: throw SshException("Unknown MAC algorithm: $macS2CName")
-
-        val keyLength = maxOf(cipherEntryC2S.keyLength, cipherEntryS2C.keyLength)
-        val ivLength = maxOf(cipherEntryC2S.ivLength, cipherEntryS2C.ivLength)
-        val macKeyLength = maxOf(macEntryC2S.keyLength, macEntryS2C.keyLength)
-
-        val secret = sharedSecret ?: throw SshException("Shared secret not computed")
-        val hash = exchangeHash ?: throw SshException("Exchange hash not computed")
-        val sid = sessionId ?: throw SshException(ERROR_SESSION_ID_NOT_ESTABLISHED)
-        val kexAlg = kex ?: throw SshException(ERROR_NO_KEX_ALGORITHM_INITIALIZED)
-
-        val keyDerivation = KeyDerivation(
-            secret,
-            hash,
-            sid,
-            kexAlg.hashAlgorithm,
-        )
-
-        val keys = keyDerivation.deriveKeys(
-            ivLength = ivLength,
-            keyLength = keyLength,
-            macKeyLength = macKeyLength,
-        )
-
-        val c2sCipherKey = keys.encryptionKeyClientToServer.copyOf(cipherEntryC2S.keyLength)
-        val s2cCipherKey = keys.encryptionKeyServerToClient.copyOf(cipherEntryS2C.keyLength)
-        val c2sIv = keys.initialIvClientToServer.copyOf(cipherEntryC2S.ivLength)
-        val s2cIv = keys.initialIvServerToClient.copyOf(cipherEntryS2C.ivLength)
-
-        try {
-            val clientToServerCipher = (cipherEntryC2S.create(c2sCipherKey, c2sIv, true) as EncryptionInstance.Cipher).cipher
-            var serverToClientCipher: PacketCipher? = null
-            var clientToServerMac: PacketMac? = null
-            try {
-                serverToClientCipher = (cipherEntryS2C.create(s2cCipherKey, s2cIv, false) as EncryptionInstance.Cipher).cipher
-                clientToServerMac = macEntryC2S.create(keys.integrityKeyClientToServer)
-                val serverToClientMac = macEntryS2C.create(keys.integrityKeyServerToClient)
-                return PendingCipherProtection(
-                    clientToServerCipher,
-                    clientToServerMac,
-                    macEntryC2S.isEtm,
-                    serverToClientCipher,
-                    serverToClientMac,
-                    macEntryS2C.isEtm,
-                )
-            } catch (e: Exception) {
-                clientToServerCipher.destroy()
-                serverToClientCipher?.destroy()
-                clientToServerMac?.destroy()
-                throw e
-            }
-        } finally {
-            keys.zeroize()
-            c2sCipherKey.fill(0)
-            s2cCipherKey.fill(0)
-            c2sIv.fill(0)
-            s2cIv.fill(0)
+    private fun buildDirectionProtection(
+        cipherEntry: CipherEntry,
+        key: ByteArray,
+        iv: ByteArray,
+        macKey: ByteArray?,
+        macEntry: MacEntry?,
+        forEncryption: Boolean,
+    ): DirectionProtection = if (cipherEntry.isAead) {
+        DirectionProtection.Aead((cipherEntry.create(key, iv, forEncryption) as EncryptionInstance.Aead).aead)
+    } else {
+        val resolvedMacEntry = requireNotNull(macEntry)
+        val resolvedMacKey = requireNotNull(macKey)
+        val cipher = (cipherEntry.create(key, iv, forEncryption) as EncryptionInstance.Cipher).cipher
+        val mac = try {
+            resolvedMacEntry.create(resolvedMacKey)
+        } catch (e: Exception) {
+            cipher.destroy()
+            throw e
         }
+        DirectionProtection.CipherMac(cipher, mac, resolvedMacEntry.isEtm)
     }
 
     private fun discardPendingEncryption() {

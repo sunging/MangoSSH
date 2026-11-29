@@ -76,9 +76,22 @@ is relative to v0.6.4.
   when a provider exists; ChaCha20-Poly1305 only when its cipher is available.
   Transport adapters propagate coroutine cancellation rather than wrapping it as
   a transport failure.
-- `AgentChannel`: a window-credit write that fails because the connection
-  closed ends only that agent request instead of escaping into the shared
-  connection scope.
+- `AgentChannel`: frames `uint32`-prefixed agent requests across split/coalesced
+  chunks, handles 0-byte `SSH_MSG_CHANNEL_DATA` without throwing on window
+  release, and confines `sendData` / window-credit failures to the channel
+  worker instead of escaping into the shared connection scope.
+- `PacketIO`: removes plaintext packet and expected-MAC hex dumps on MAC
+  verification failures.
+- `SshConnection` / `SftpClientImpl` / `SftpPacketIO`: supports independent
+  per-direction AEAD/non-AEAD encryption and MAC key lengths, applies handshake
+  timeout to banner exchange and request timeout to SFTP `INIT`/`VERSION`, and
+  propagates `CancellationException` across auth and `NonCancellable` cleanup.
+- `KtorTcpTransport` & forwarders (`DataForwarder`, `ForwardingChannel`,
+  `LocalPortForwarder`, `DynamicPortForwarder`, `RemotePortForwarder`,
+  `SshClient`): closes sockets/selectors across Happy Eyeballs races and `close()`
+  errors, preserves TCP half-close until both directions drain, skips zero-byte
+  window release in `ForwardingChannel`, and cancels `forwardingScope` children
+  on `SshClient.disconnect()`.
 
 Upstream v0.6.4 supersedes the earlier local state-machine mutex, packet-writer
 and close mutexes, global-request poisoning, crossed-packet suppression after a
