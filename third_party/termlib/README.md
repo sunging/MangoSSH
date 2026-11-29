@@ -1,7 +1,9 @@
-# ConnectBot termlib 0.3.14 (MangoSSH patch)
+# ConnectBot termlib 0.3.15 (MangoSSH patch)
 
 This directory contains the Kotlin sources from ConnectBot termlib 0.3.14,
-upstream commit `56934dd1369dc5d3e1f842b384df989c3c642a12`. The upstream project is
+with the native JNI and libvterm tree updated to upstream release 0.3.15
+(`7a50d641ec92ef164645af1f4e39d0bf1a86b480`, including libvterm r847 and the
+CSI argument bounds fixes). The upstream project is
 <https://github.com/connectbot/termlib> and is licensed under Apache-2.0.
 Upstream's own unit, screenshot and benchmark tests are not vendored; the
 tests here cover MangoSSH's modifications.
@@ -37,6 +39,10 @@ modified file carries a `Modified by MangoSSH` header line.
   to a two-second timer while no UI shows the emulator; `true` repaints from
   libvterm and returns to frame cadence. MangoSSH keeps emulators for
   background sessions, whose output keeps arriving.
+- `TerminalEmulator.kt`: `popScrollbackLine` writes `CellData.WIDTH` (64) rather than
+  stale offset 24 when clearing a dangling wide cell on narrower resize.
+- `Terminal.kt`: `startSelection()` guards against empty 0x0 post-close
+  snapshots and `stopComposeMode()` catches closed-emulator races.
 - `TerminalEmulator.kt`: upstream's `close()` (`93a4e04`) is used, but input,
   key, paste, color, resize and image calls made after it are ignored and
   content queries return nothing, instead of throwing. A transport or UI that

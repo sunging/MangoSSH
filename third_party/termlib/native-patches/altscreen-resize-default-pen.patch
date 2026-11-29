@@ -1,8 +1,7 @@
 diff --git a/libvterm/src/screen.c b/libvterm/src/screen.c
-index 58924f7..e7e7773 100644
 --- a/libvterm/src/screen.c
 +++ b/libvterm/src/screen.c
-@@ -79,6 +79,16 @@ static inline void clearcell(const VTermScreen *screen, ScreenCell *cell)
+@@ -80,6 +80,16 @@ static inline void clearcell(const VTermScreen *screen, ScreenCell *cell)
    cell->pen = screen->pen;
  }
  
@@ -19,7 +18,7 @@ index 58924f7..e7e7773 100644
  static inline ScreenCell *getcell(const VTermScreen *screen, int row, int col)
  {
    if(row < 0 || row >= screen->rows)
-@@ -739,7 +749,7 @@ static void resize_buffer(VTermScreen *screen, int bufidx, int new_rows, int new
+@@ -750,7 +760,7 @@ static void resize_buffer(VTermScreen *screen, int bufidx, int new_rows, int new
        }
  
        while(new_col < new_cols) {
@@ -28,7 +27,7 @@ index 58924f7..e7e7773 100644
          new_col++;
        }
  
-@@ -809,7 +819,7 @@ static void resize_buffer(VTermScreen *screen, int bufidx, int new_rows, int new
+@@ -824,7 +834,7 @@ static void resize_buffer(VTermScreen *screen, int bufidx, int new_rows, int new
            (dst + 1)->chars[0] = (uint32_t) -1;
        }
        for( ; pos.col < new_cols; pos.col++)
@@ -37,7 +36,7 @@ index 58924f7..e7e7773 100644
        new_row--;
  
        if(active)
-@@ -826,7 +836,7 @@ static void resize_buffer(VTermScreen *screen, int bufidx, int new_rows, int new
+@@ -841,7 +851,7 @@ static void resize_buffer(VTermScreen *screen, int bufidx, int new_rows, int new
  
      for(new_row = moverows; new_row < new_rows; new_row++) {
        for(int col = 0; col < new_cols; col++)
@@ -47,10 +46,9 @@ index 58924f7..e7e7773 100644
      }
    }
 diff --git a/libvterm/t/63screen_resize.test b/libvterm/t/63screen_resize.test
-index 3491d84..ba77e93 100644
 --- a/libvterm/t/63screen_resize.test
 +++ b/libvterm/t/63screen_resize.test
-@@ -130,3 +130,15 @@ WANTSCREEN -b
+@@ -147,3 +147,15 @@ WANTSCREEN -b
  PUSH "\e[?1049l"
    ?screen_row 0 = "L3"
    ?screen_row 2 = "L5"

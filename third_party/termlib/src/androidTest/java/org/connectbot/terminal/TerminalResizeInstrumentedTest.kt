@@ -68,6 +68,34 @@ class TerminalResizeInstrumentedTest {
         assertEquals((1..9).map { "l$it" }, history)
     }
 
+    @Test
+    fun restoringWideScrollbackCellOnNarrowResizeDoesNotCrash() {
+        val emulator = TerminalEmulatorFactory.create(
+            initialRows = 3,
+            initialCols = 6,
+            defaultForeground = Color.White,
+            defaultBackground = Color.Black,
+            onKeyboardInput = {},
+        ) as TerminalEmulatorImpl
+        // Wide glyph spans columns 4..5 so narrowing to 5 columns slices it at the right edge.
+        emulator.writeInput("abcd中\r\n1\r\n2\r\n3\r\n".encodeToByteArray())
+        awaitSnapshot(emulator) { it.scrollback.any { line -> line.text.contains("中") } }
+
+        emulator.resize(newRows = 6, newCols = 5)
+        val restored = awaitSnapshot(emulator) { it.rows == 6 && it.cols == 5 }
+        assertEquals(6, restored.lines.size)
+        emulator.close()
+    }
+
+    @Test
+    fun overlongCsiParametersDoNotCorruptTerminalParser() {
+        val emulator = createEmulator(rows = 3)
+        emulator.writeInput("\u001B[;;;;;;;;;;;;;;;;123456789mOK".encodeToByteArray())
+        val settled = awaitSnapshot(emulator) { it.lines.any { line -> line.visibleText().contains("OK") } }
+        assertTrue(settled.lines.any { it.visibleText().contains("OK") })
+        emulator.close()
+    }
+
     private fun createEmulator(rows: Int): TerminalEmulatorImpl = TerminalEmulatorFactory.create(
         initialRows = rows,
         initialCols = 12,

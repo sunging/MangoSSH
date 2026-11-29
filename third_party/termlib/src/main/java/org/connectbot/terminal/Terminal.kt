@@ -792,10 +792,12 @@ internal fun TerminalWithAccessibility(
 
             override fun startSelection(mode: SelectionMode) {
                 if (selectionManager.mode == SelectionMode.NONE) {
+                    val snapshot = screenState.snapshot
+                    if (snapshot.rows <= 0 || snapshot.cols <= 0) return
                     // Start at cursor position or center of screen
-                    val row = screenState.snapshot.cursorRow.coerceIn(0, screenState.snapshot.rows - 1)
-                    val col = screenState.snapshot.cursorCol.coerceIn(0, screenState.snapshot.cols - 1)
-                    selectionManager.startSelection(row, col, screenState.snapshot.cols, mode, screenState.snapshot, screenState.scrollbackPosition)
+                    val row = snapshot.cursorRow.coerceIn(0, snapshot.rows - 1)
+                    val col = snapshot.cursorCol.coerceIn(0, snapshot.cols - 1)
+                    selectionManager.startSelection(row, col, snapshot.cols, mode, snapshot, screenState.scrollbackPosition)
                 }
             }
 
@@ -887,8 +889,10 @@ internal fun TerminalWithAccessibility(
                 // compose mode, so the user's typing isn't silently dropped on toggle off.
                 composeMode.commit()?.let { text ->
                     terminalEmulator.commands.execute {
-                        terminalEmulator.batchOutput {
-                            text.codePoints().forEach { terminalEmulator.dispatchCharacter(0, it) }
+                        runCatching {
+                            terminalEmulator.batchOutput {
+                                text.codePoints().forEach { terminalEmulator.dispatchCharacter(0, it) }
+                            }
                         }
                     }
                 }
