@@ -1,7 +1,7 @@
 diff --git a/libvterm/src/screen.c b/libvterm/src/screen.c
 --- a/libvterm/src/screen.c
 +++ b/libvterm/src/screen.c
-@@ -620,7 +620,10 @@ static void resize_buffer(VTermScreen *screen, int bufidx, int new_rows, int new_co
+@@ -630,7 +630,10 @@ static void resize_buffer(VTermScreen *screen, int bufidx, int new_rows, int new
    ScreenCell *old_buffer = screen->buffers[bufidx];
    VTermLineInfo *old_lineinfo = statefields->lineinfos[bufidx];
  
@@ -13,7 +13,7 @@ diff --git a/libvterm/src/screen.c b/libvterm/src/screen.c
    VTermLineInfo *new_lineinfo = vterm_allocator_malloc(screen->vt, sizeof(new_lineinfo[0]) * new_rows);
  
    int old_row = old_rows - 1;
-@@ -686,7 +689,7 @@ static void resize_buffer(VTermScreen *screen, int bufidx, int new_rows, int new_co
+@@ -699,7 +702,7 @@ static void resize_buffer(VTermScreen *screen, int bufidx, int new_rows, int new
        fprintf(stderr, "  scroll %d rows +%d downwards\n", rowcount, downwards);
  #endif
  
@@ -22,7 +22,7 @@ diff --git a/libvterm/src/screen.c b/libvterm/src/screen.c
        memmove(&new_lineinfo[downwards],          &new_lineinfo[0], rowcount            * sizeof(new_lineinfo[0]));
  
        new_row += downwards;
-@@ -829,7 +832,7 @@ static void resize_buffer(VTermScreen *screen, int bufidx, int new_rows, int new_co
+@@ -844,7 +847,7 @@ static void resize_buffer(VTermScreen *screen, int bufidx, int new_rows, int new
    if(new_row >= 0) {
      /* Scroll new rows back up to the top and fill in blanks at the bottom */
      int moverows = new_rows - new_row - 1;
