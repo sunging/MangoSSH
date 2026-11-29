@@ -128,6 +128,8 @@ internal class SftpPacketIO(private val session: SshSession) : SftpPacketTranspo
                 try {
                     session.write(bytes)
                     SftpResult.Success(Unit)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (failure: Exception) {
                     SftpResult.IoError(failure)
                 },

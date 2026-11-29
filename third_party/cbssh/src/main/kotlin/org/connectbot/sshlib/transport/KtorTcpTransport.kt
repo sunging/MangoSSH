@@ -148,15 +148,21 @@ class KtorTcpTransport internal constructor(
             readChannel = socket!!.openReadChannel()
             writeChannel = socket!!.openWriteChannel(autoFlush = false)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            selectorManager?.close()
+            try { socket?.close() } catch (_: Exception) {}
+            socket = null
+            try { selectorManager?.close() } catch (_: Exception) {}
             selectorManager = null
             throw cancelled
         } catch (e: TransportException) {
-            selectorManager?.close()
+            try { socket?.close() } catch (_: Exception) {}
+            socket = null
+            try { selectorManager?.close() } catch (_: Exception) {}
             selectorManager = null
             throw e
         } catch (e: Exception) {
-            selectorManager?.close()
+            try { socket?.close() } catch (_: Exception) {}
+            socket = null
+            try { selectorManager?.close() } catch (_: Exception) {}
             selectorManager = null
             throw TransportException("Failed to connect to $host:$port", e)
         }
@@ -167,7 +173,14 @@ class KtorTcpTransport internal constructor(
         factory: TcpSocketFactory,
         addresses: List<InetAddress>,
     ): Pair<TransportSocket, InetAddress> = supervisorScope {
-        val resultChannel = Channel<Pair<TransportSocket, InetAddress>>(capacity = 1)
+        val resultChannel = Channel<Pair<TransportSocket, InetAddress>>(
+            capacity = 1,
+            onUndeliveredElement = { (undelivered, _) ->
+                try {
+                    undelivered.close()
+                } catch (_: Exception) {}
+            },
+        )
         val failures = Collections.synchronizedList(mutableListOf<Throwable>())
         val attempts = Collections.synchronizedList(mutableListOf<Job>())
 
@@ -209,6 +222,7 @@ class KtorTcpTransport internal constructor(
 
         try {
             val winner = resultChannel.receive()
+            resultChannel.close()
             launcherJob.cancel()
             attempts.forEach { it.cancel() }
             return@supervisorScope winner
@@ -219,6 +233,10 @@ class KtorTcpTransport internal constructor(
                 "Unknown error"
             }
             throw TransportException("Failed to connect to $host:$port. Tried ${addresses.size} addresses. Errors: $failureMsg")
+        } finally {
+            resultChannel.close()
+            launcherJob.cancel()
+            attempts.forEach { it.cancel() }
         }
     }
 
@@ -251,10 +269,10 @@ class KtorTcpTransport internal constructor(
 
     override suspend fun close() {
         try {
-            writeChannel?.flushAndClose()
-            readChannel?.cancel()
-            socket?.close()
-            selectorManager?.close()
+            try { writeChannel?.flushAndClose() } catch (_: Exception) {}
+            try { readChannel?.cancel() } catch (_: Exception) {}
+            try { socket?.close() } catch (_: Exception) {}
+            try { selectorManager?.close() } catch (_: Exception) {}
         } finally {
             writeChannel = null
             readChannel = null

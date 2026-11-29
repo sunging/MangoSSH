@@ -58,6 +58,7 @@ internal class ForwardingChannel(
             try {
                 for (data in incomingIngress) {
                     _incomingData.send(data)
+                    if (data.isEmpty()) continue
                     val adjust = window.releaseLocal(data.size)
                     if (inboundDeliveryOpen) {
                         try {

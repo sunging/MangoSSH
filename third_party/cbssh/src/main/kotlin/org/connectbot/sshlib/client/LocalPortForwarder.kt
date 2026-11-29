@@ -103,6 +103,8 @@ internal class LocalPortForwarder(
             } finally {
                 listening = false
                 connections.stopped()
+                try { serverSocket.close() } catch (_: Exception) {}
+                try { selectorManager.close() } catch (_: Exception) {}
             }
         }
     }
@@ -110,6 +112,7 @@ internal class LocalPortForwarder(
     private suspend fun handleConnection(socket: Socket) {
         val openingFinished = connections.opening()
         var transferred = false
+        var sshChannel: ForwardingChannel? = null
         try {
         val remoteAddr = socket.remoteAddress.toJavaAddress() as? InetSocketAddress
         val originAddr = remoteAddr?.hostString ?: "127.0.0.1"
@@ -117,32 +120,41 @@ internal class LocalPortForwarder(
 
         logger.debug("Accepted connection from $originAddr:$originPort, forwarding to $remoteHost:$remotePort")
 
-        val sshChannel = connection.openDirectTcpipChannel(
+        val openedChannel = connection.openDirectTcpipChannel(
             remoteHost,
             remotePort,
             originAddr,
             originPort,
         )
 
-        if (sshChannel == null) {
+        if (openedChannel == null) {
             logger.warn("Failed to open direct-tcpip channel for $remoteHost:$remotePort")
             socket.close()
             return
         }
+        sshChannel = openedChannel
 
         val readChannel = socket.openReadChannel()
         val writeChannel = socket.openWriteChannel(autoFlush = false)
 
-        val forwarder = DataForwarder(scope, sshChannel, readChannel, writeChannel, { socket.close() },
+        val forwarder = DataForwarder(scope, openedChannel, readChannel, writeChannel, { socket.close() },
             onActivity = connections::touch, onFinished = connections::remove)
-        if (!connections.add(forwarder) { _isActive }) { forwarder.abort(); return }
+        if (!connections.add(forwarder) { _isActive }) { forwarder.abort(); transferred = true; return }
         forwarder.start()
         transferred = true
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             // A refused or concurrently closed channel belongs to this socket only.
-        } finally { openingFinished(); if (!transferred) socket.close() }
+        } finally {
+            openingFinished()
+            if (!transferred) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    try { sshChannel?.close() } catch (_: Exception) {}
+                }
+                try { socket.close() } catch (_: Exception) {}
+            }
+        }
     }
 
     override suspend fun stop() {
@@ -151,12 +163,8 @@ internal class LocalPortForwarder(
         connections.stopped()
 
         acceptJob?.cancel()
-        serverSocket.close()
-        selectorManager.close()
+        try { serverSocket.close() } catch (_: Exception) {}
+        try { selectorManager.close() } catch (_: Exception) {}
         connections.snapshot().forEach { it.abort() }
-
-        try {
-            serverSocket.close()
-        } catch (_: Exception) {}
     }
 }

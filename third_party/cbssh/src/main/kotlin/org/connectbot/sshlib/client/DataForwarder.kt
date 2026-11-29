@@ -60,11 +60,32 @@ internal class DataForwarder(
         job = scope.launch {
             try {
                 coroutineScope {
-                    val tcpToSsh = launch { forwardTcpToSsh() }
-                    val sshToTcp = launch { forwardSshToTcp() }
+                    val scopeJob = coroutineContext[Job]
+                    val tcpToSsh = launch {
+                        try {
+                            forwardTcpToSsh()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            logger.debug("TCP→SSH failed: ${failure.message}")
+                            scopeJob?.cancel(CancellationException("TCP→SSH failed", failure))
+                        }
+                    }
+                    val sshToTcp = launch {
+                        try {
+                            forwardSshToTcp()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            logger.debug("SSH→TCP failed: ${failure.message}")
+                            scopeJob?.cancel(CancellationException("SSH→TCP failed", failure))
+                        }
+                    }
 
-                    // When either direction finishes, cancel the other
-                    awaitFirst(tcpToSsh, sshToTcp)
+                    // Support TCP half-close: let each direction drain cleanly until both finish
+                    // unless an error cancels the scope.
+                    tcpToSsh.join()
+                    sshToTcp.join()
                 }
             } catch (_: CancellationException) {
                 // Normal shutdown
@@ -72,7 +93,9 @@ internal class DataForwarder(
                 logger.debug("DataForwarder ended: ${e.message}")
             } finally {
                 try {
-                    cleanup()
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                        cleanup()
+                    }
                 } finally {
                     onFinished(this@DataForwarder)
                 }
@@ -80,58 +103,47 @@ internal class DataForwarder(
         }
     }
 
-    private suspend fun awaitFirst(vararg jobs: Job) {
-        try {
-            select {
-                jobs.forEach { job ->
-                    job.onJoin { }
-                }
-            }
-        } finally {
-            jobs.forEach { it.cancel() }
-        }
-    }
-
     private suspend fun forwardTcpToSsh() {
         val buffer = ByteArray(BUFFER_SIZE)
-        try {
-            while (!tcpRead.isClosedForRead) {
-                val bytesRead = tcpRead.readAvailable(buffer)
-                if (bytesRead == -1) break
-                if (bytesRead > 0) {
-                    sshChannel.sendData(buffer.copyOf(bytesRead))
-                    onActivity()
-                }
+        while (!tcpRead.isClosedForRead) {
+            val bytesRead = tcpRead.readAvailable(buffer)
+            if (bytesRead == -1) break
+            if (bytesRead > 0) {
+                sshChannel.sendData(buffer.copyOf(bytesRead))
+                onActivity()
             }
+        }
+        try {
             sshChannel.sendEof()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            logger.debug("TCP→SSH ended: ${e.message}")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Channel may already be closed when local EOF arrives after remote CLOSE.
         }
     }
 
     private suspend fun forwardSshToTcp() {
-        try {
-            for (data in sshChannel.incomingData) {
-                tcpWrite.writeFully(data, 0, data.size)
-                tcpWrite.flush()
-                onActivity()
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            logger.debug("SSH→TCP ended: ${e.message}")
+        for (data in sshChannel.incomingData) {
+            tcpWrite.writeFully(data, 0, data.size)
+            tcpWrite.flush()
+            onActivity()
         }
+        try {
+            tcpWrite.flushAndClose()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {}
     }
 
     private suspend fun cleanup() {
-        releaseSocket()
         try {
             tcpWrite.flushAndClose()
         } catch (_: Exception) {}
         try {
             tcpRead.cancel()
+        } catch (_: Exception) {}
+        try {
+            releaseSocket()
         } catch (_: Exception) {}
         try {
             sshChannel.close()
