@@ -5,6 +5,7 @@ import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -97,8 +98,11 @@ internal class RemoteStreamRegistry(
             stream.cache?.active = false
             stream.grace = scope.launch {
                 delay(graceMillis)
+                val self = coroutineContext[Job]
                 val cache = synchronized(lock) {
-                    if (stream.descriptors > 0) return@launch
+                    if (!coroutineContext.isActive || stream.grace !== self || stream.descriptors > 0 || stream.withdrawn) {
+                        return@launch
+                    }
                     stream.grace = null
                     stream.cache.also { stream.cache = null }
                 }

@@ -42,7 +42,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -90,6 +89,7 @@ class SshSessionController internal constructor(
         ceilingBytes = RemoteStreamCacheBudget.deviceCeilingBytes(appContext),
     ),
     private val foregroundStarter: (Context) -> Unit = SessionForegroundService::start,
+    private val isForegroundActive: () -> Boolean = { SessionForegroundService.isForegroundActive },
     private val connectionFactory: (ConnectionProfile) -> SshConnection = {
         SshConnection(it.hostname, it.port, it.legacySshAlgorithms)
     },
@@ -176,7 +176,10 @@ class SshSessionController internal constructor(
     private val _portForwards = MutableStateFlow<List<PortForwardRuntimeState>>(emptyList())
     val portForwards = _portForwards.asStateFlow()
     private val forwardCarrierLocks = ConcurrentHashMap<String, Mutex>()
-    private val forwardStopping = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+    private class StopAttempt {
+        val done = CompletableDeferred<Throwable?>()
+    }
+    private val forwardStopping = ConcurrentHashMap<String, StopAttempt>()
     private val _forwardAuthorization = MutableStateFlow<List<ForwardAuthorizationRequest>>(emptyList())
     internal val forwardAuthorization = _forwardAuthorization.asStateFlow()
     private val forwardAuthorizationWaiters = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
@@ -448,6 +451,7 @@ class SshSessionController internal constructor(
      * Returns whether the session may continue connecting.
      */
     private fun startForegroundOwnership(sessionId: String, managed: ManagedSession): Boolean {
+        if (isForegroundActive()) return true
         try {
             foregroundStarter(context)
         } catch (error: RuntimeException) {
@@ -628,15 +632,17 @@ class SshSessionController internal constructor(
 
     /** Starts one process-local intent; duplicate requests never create a second listener. */
     fun startPortForward(sessionId: String, rule: PortForwardRule) {
-        forwardRecovery.start(rule, sessionId)
-        ensureForwardOwnership(rule.id)
+        if (ensureForwardOwnership(rule, sessionId)) {
+            forwardRecovery.start(rule, sessionId)
+        }
     }
 
     /** Reuses a compatible carrier before creating a shell-less SSH connection. */
     fun startPortForwardOnNewConnection(profile: ConnectionProfile, rule: PortForwardRule) {
         require(profile.id == rule.profileId)
-        forwardRecovery.start(rule)
-        ensureForwardOwnership(rule.id)
+        if (ensureForwardOwnership(rule, "")) {
+            forwardRecovery.start(rule)
+        }
     }
 
     private fun publishForwardIntent(intent: PortForwardRecovery.Intent, phase: PortForwardRuntimePhase, error: Throwable?) {
@@ -654,10 +660,24 @@ class SshSessionController internal constructor(
         if (phase == PortForwardRuntimePhase.FAILED) cleanupScope.launch { closePortForwardSessionIfIdle(intent.sessionId) }
     }
 
-    private fun ensureForwardOwnership(ruleId: String) {
-        try { foregroundStarter(context) }
-        catch (error: RuntimeException) {
-            forwardRecovery.stop(ruleId)?.let { publishForwardIntent(it, PortForwardRuntimePhase.FAILED, error) }
+    private fun ensureForwardOwnership(rule: PortForwardRule, sessionId: String): Boolean {
+        if (isForegroundActive()) return true
+        return try {
+            foregroundStarter(context)
+            true
+        } catch (error: RuntimeException) {
+            MangoLog.warn(MangoLogEvent.FOREGROUND_SERVICE_START_DENIED, error)
+            val previous = _portForwards.value.firstOrNull { it.runtimeId == rule.id }
+            updatePortForward((previous ?: PortForwardRuntimeState(rule.id, sessionId, rule, PortForwardRuntimePhase.FAILED)).copy(
+                sessionId = sessionId,
+                phase = PortForwardRuntimePhase.FAILED,
+                detail = error.toSafeMessage(),
+                activeConnections = 0,
+                pendingConnections = 0,
+                boundAddress = null,
+                stopOutcome = null,
+            ))
+            false
         }
     }
 
@@ -691,13 +711,45 @@ class SshSessionController internal constructor(
         else -> false
     }
 
-    /** Background retry timers share the same wake alarm; network loss cancels their wait. */
+    /** Background retry timers share the same wake alarm; network loss or foreground return wakes waits cleanly. */
     private suspend fun waitForwardRetry(millis: Long) = kotlinx.coroutines.coroutineScope {
+        val started = System.nanoTime()
         val wake = CompletableDeferred<Unit>()
-        val cancelAlarm = if (!appForegroundState.foreground.value) keepaliveAlarm.schedule(millis) { wake.complete(Unit) } else null
-        val timer = if (cancelAlarm == null) launch { delay(millis); wake.complete(Unit) } else null
+        var cancelAlarm: (() -> Unit)? = null
         val networkChanged = launch { network.first { it.health != NetworkHealth.AVAILABLE }; wake.complete(Unit) }
-        try { wake.await() } finally { cancelAlarm?.invoke(); timer?.cancel(); networkChanged.cancel() }
+        var foregroundTimer: Job? = null
+        var backgroundSwitch: Job? = null
+        var fallbackTimer: Job? = null
+        var resumeOnForeground: Job? = null
+        try {
+            if (appForegroundState.foreground.value) {
+                val switched = CompletableDeferred<Boolean>()
+                foregroundTimer = launch { delay(millis); switched.complete(false) }
+                backgroundSwitch = launch { appForegroundState.foreground.first { !it }; switched.complete(true) }
+                val lostNetwork = launch { network.first { it.health != NetworkHealth.AVAILABLE }; switched.complete(false) }
+                val backgrounded = try { switched.await() } finally {
+                    foregroundTimer.cancel()
+                    backgroundSwitch.cancel()
+                    lostNetwork.cancel()
+                }
+                if (!backgrounded || network.value.health != NetworkHealth.AVAILABLE) return@coroutineScope
+            }
+            val remaining = (millis - java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)).coerceAtLeast(0L)
+            if (remaining == 0L) return@coroutineScope
+            cancelAlarm = keepaliveAlarm.schedule(remaining) { wake.complete(Unit) }
+            if (cancelAlarm == null) {
+                fallbackTimer = launch { delay(remaining); wake.complete(Unit) }
+            }
+            resumeOnForeground = launch { appForegroundState.foreground.first { it }; wake.complete(Unit) }
+            wake.await()
+        } finally {
+            cancelAlarm?.invoke()
+            foregroundTimer?.cancel()
+            backgroundSwitch?.cancel()
+            fallbackTimer?.cancel()
+            resumeOnForeground?.cancel()
+            networkChanged.cancel()
+        }
     }
 
     /** Serializes carrier acquisition per profile, including authentication and companion recovery. */
@@ -748,7 +800,7 @@ class SshSessionController internal constructor(
     /** Publishes the listener under both the carrier lifetime and the intent generation guard. */
     private suspend fun openForwardIntent(intent: PortForwardRecovery.Intent) {
         val listenerGeneration = intent.lost
-        forwardStopping[intent.rule.id]?.await()
+        forwardStopping[intent.rule.id]?.done?.await()
         val (sessionId, managed, connection) = acquireForwardCarrier(intent)
         val runtimeId = intent.runtimeId
         val opening = CompletableDeferred<Throwable?>()
@@ -825,8 +877,6 @@ class SshSessionController internal constructor(
     /** Cancels the stable rule intent before any socket is stopped. */
     fun stopPortForward(sessionId: String, ruleId: String) {
         val intent = forwardRecovery.stop(ruleId)
-        val stopped = CompletableDeferred<Unit>()
-        if (forwardStopping.putIfAbsent(ruleId, stopped) != null) return
         val runtimeId = ruleId
         val carrierId = intent?.sessionId ?: _portForwards.value.firstOrNull { it.runtimeId == runtimeId }?.sessionId ?: sessionId
         val managed = sessionsById[carrierId]
@@ -835,13 +885,17 @@ class SshSessionController internal constructor(
             managed.forwardObservers.remove(runtimeId)?.cancel()
             managed.forwards.remove(runtimeId) to managed.openingForwards[runtimeId]
         }
+        val current = StopAttempt()
+        val previous = forwardStopping.put(ruleId, current)
         cleanupScope.launch {
+          var failure: Throwable? = null
           try {
+            val previousFailure = previous?.done?.await()
             // A cancelled opening may have created a listener; wait for its discard cleanup.
             resources?.second?.await()
             val forward = resources?.first
-            val failure = runCatching { forward?.close() }.exceptionOrNull()
-            if (forwardRecovery.current(ruleId) == null) {
+            failure = runCatching { forward?.close() }.exceptionOrNull() ?: previousFailure
+            if (forwardRecovery.current(ruleId) == null && forwardStopping[ruleId] === current) {
                 _portForwards.update { states -> states.map { state ->
                     if (state.runtimeId != runtimeId || state.phase != PortForwardRuntimePhase.STOPPING) state
                     else state.copy(phase = if (failure == null) PortForwardRuntimePhase.STOPPED else PortForwardRuntimePhase.FAILED,
@@ -854,8 +908,8 @@ class SshSessionController internal constructor(
             }
             closePortForwardSessionIfIdle(carrierId)
           } finally {
-            forwardStopping.remove(ruleId, stopped)
-            stopped.complete(Unit)
+            forwardStopping.remove(ruleId, current)
+            current.done.complete(failure)
           }
         }
     }
@@ -1242,9 +1296,9 @@ class SshSessionController internal constructor(
         step { fileTransfers.onSessionEnded(sessionId) }
         step { remoteOperations.sessionEnded(sessionId) }
         step { remoteStreams.onSessionEnded(sessionId) }
-        // The emulator is released only after the screen has stopped reading it,
-        // which the session withdrawal above already guaranteed.
-        if (managed.kind != SessionKind.TERMINAL) step { terminalStore.remove(sessionId) }
+        // Keep the retained emulator while an ended-terminal card still references this session id.
+        val retainedEnded = synchronized(_endedTerminals) { _endedTerminals.value.any { it.session.id == sessionId } }
+        if (managed.kind != SessionKind.TERMINAL && !retainedEnded) step { terminalStore.remove(sessionId) }
         step {
             _sessionEndedEvents.tryEmit(
                 SessionEndedEvent(
@@ -1348,10 +1402,10 @@ class SshSessionController internal constructor(
                     snapshot.keys.filter { it.id in (profile.agentPolicy.allowedKeyIds ?: listOfNotNull(
                         snapshot.authentications.firstOrNull { authentication -> authentication.id == profile.authenticationId }?.keyId)) },
                     keyManager,
-                    authorized = { !accessState.locked.value && managed.lifecycle.isOpen },
+                    authorized = { !accessState.locked.value && managed.lifecycle.isOpen && managed.kind == SessionKind.TERMINAL },
                     authorizeSignature = {
-                        grant.authorize {
-                            requestPrompt(SessionPrompt.Authentication(UUID.randomUUID().toString(), sessionId,
+                        grant.authorizeSuspending {
+                            awaitPrompt(SessionPrompt.Authentication(UUID.randomUUID().toString(), sessionId,
                                 SessionPromptText.App(SessionPromptTextKind.AGENT_TITLE, profile.label),
                                 SessionPromptText.App(SessionPromptTextKind.AGENT_INSTRUCTION), emptyList())) != null
                         }
@@ -1495,10 +1549,12 @@ class SshSessionController internal constructor(
                 context.appString(R.string.mosh_connecting),
             )
             MangoLog.info(MangoLogEvent.MOSH_BOOTSTRAP_STARTED)
-            val bootstrap = runCatching {
+            val bootstrap = try {
                 val workspaceId = prepareWorkspace(sessionId, managed, connection)
                 bootstrapMosh(connection, profile.moshServerCommand, workspaceId)
-            }.getOrElse { error ->
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
                 MangoLog.warn(MangoLogEvent.MOSH_BOOTSTRAP_FAILED, error)
                 throw MoshBootstrapException(error)
             }
@@ -1520,7 +1576,7 @@ class SshSessionController internal constructor(
                 null
             }
             val moshProcess = try {
-                runCatching {
+                try {
                     MoshPtyProcess.start(
                         context = context,
                         host = if (relay == null) profile.hostname else TSNET_LOOPBACK_HOST,
@@ -1529,7 +1585,9 @@ class SshSessionController internal constructor(
                         terminalColumns = INITIAL_COLUMNS,
                         terminalRows = INITIAL_ROWS,
                     )
-                }.getOrElse { error ->
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
                     MangoLog.warn(MangoLogEvent.MOSH_RUNTIME_INSTALL_FAILED, error)
                     throw MoshRuntimeException(error)
                 }
@@ -1664,7 +1722,7 @@ class SshSessionController internal constructor(
         passwordRememberAllowed: Boolean = true,
     ): Boolean {
         val authorizationGeneration = accessState.generation
-        return SshAuthentication(keyManager, ::requestAuthentication, savePassword = { authenticatedProfile, password ->
+        return SshAuthentication(keyManager, ::awaitAuthentication, savePassword = { authenticatedProfile, password ->
             val original = snapshot.authentications.firstOrNull { it.id == authenticatedProfile.authenticationId }
             saveAcceptedPassword(authenticatedProfile, original, password, persist = { expected, stored ->
                 vault.rememberAuthentication(expected, snapshot.profiles.firstOrNull { it.id == profile.id }, original, stored,
@@ -1963,7 +2021,7 @@ class SshSessionController internal constructor(
     private suspend fun prepareWorkspace(sessionId: String, managed: ManagedSession, connection: SshConnection): String? = try {
         TmuxWorkspaces.prepare(connection, managed.profile.workspace).also { managed.workspaceId = it }
     } catch (_: WorkspaceUnavailableException) {
-        val accepted = requestPrompt(SessionPrompt.Authentication(UUID.randomUUID().toString(), sessionId,
+        val accepted = awaitPrompt(SessionPrompt.Authentication(UUID.randomUUID().toString(), sessionId,
             SessionPromptText.App(SessionPromptTextKind.WORKSPACE_UNAVAILABLE),
             SessionPromptText.App(SessionPromptTextKind.WORKSPACE_FALLBACK), emptyList())) != null
         if (accepted) null else throw WorkspaceUnavailableException()
@@ -2106,8 +2164,10 @@ class SshSessionController internal constructor(
                 connection.close()
                 cleanupScope.launch { runCatching { connection.close() } }
             }
-            MangoLog.warn(MangoLogEvent.MOSH_COMPANION_SSH_RECONNECT_FAILED, error)
-            setCompanionHealth(sessionId, CompanionHealth.RECONNECT_FAILED)
+            if (error !is CancellationException) {
+                MangoLog.warn(MangoLogEvent.MOSH_COMPANION_SSH_RECONNECT_FAILED, error)
+                setCompanionHealth(sessionId, CompanionHealth.RECONNECT_FAILED)
+            }
             throw error
         }
     }
@@ -2156,12 +2216,12 @@ class SshSessionController internal constructor(
         return true
     }
 
-    private fun requestAuthentication(
+    private suspend fun awaitAuthentication(
         sessionId: String,
         title: SessionPromptText,
         instruction: SessionPromptText?,
         fields: List<AuthenticationField>,
-    ): List<String>? = requestPrompt(
+    ): List<String>? = awaitPrompt(
         SessionPrompt.Authentication(
             requestId = UUID.randomUUID().toString(),
             sessionId = sessionId,
@@ -2171,26 +2231,7 @@ class SshSessionController internal constructor(
         ),
     )
 
-    /**
-     * Publishes one prompt and blocks the calling protocol thread for the answer.
-     *
-     * Callers are blocking callbacks that cbssh invokes from inside its own
-     * coroutines (keyboard-interactive, agent signing) and
-     * workspace preparation. `runBlocking` starts an event loop that is not a
-     * child of the caller's job, so cancelling the session does not release it. The
-     * registry is what releases it: [releasePromptWaiters] completes the waiter
-     * during teardown. Registering before publishing keeps that guarantee — a
-     * waiter is always visible to teardown before its prompt is visible to the
-     * user.
-     *
-     * A session that is already gone is never asked: answering it could only
-     * feed a transport nobody owns.
-     */
-    private fun requestPrompt(prompt: SessionPrompt): List<String>? {
-        return runBlocking { awaitPrompt(prompt) }
-    }
-
-    /** Suspending callers also release their waiter when an individual operation is cancelled. */
+    /** Suspending callers release their waiter if either the session withdraws or an individual operation cancels. */
     private suspend fun awaitPrompt(prompt: SessionPrompt): List<String>? {
         val managed = sessionsById[prompt.sessionId] ?: return null
         val waiter = managed.lifecycle.whileOpen {
@@ -2446,13 +2487,13 @@ class SshSessionController internal constructor(
         keys: List<StoredSshKey>,
         keyManager: SshKeyManager,
         private val authorized: () -> Boolean,
-        private val authorizeSignature: () -> Boolean,
+        private val authorizeSignature: suspend () -> Boolean,
     ) : SshAgent {
         private val keys = keys.filter { (!it.requiresPassphrase || it.savedPassphrase != null) && it.algorithm != "ssh-dss" }.mapNotNull { stored ->
             runCatching { keyManager.decodeKeyPair(stored).let { pair -> Triple(stored.label, SshKeyCodec.publicKey(pair).publicKeyBlob, pair) } }.getOrNull()
         }
         override fun identities(): List<SshAgentIdentity> = if (authorized()) keys.map { SshAgentIdentity(it.first, it.second) } else emptyList()
-        override fun keyForSignature(publicKey: ByteArray): KeyPair? = keys.firstOrNull { it.second.contentEquals(publicKey) }?.third
+        override suspend fun keyForSignature(publicKey: ByteArray): KeyPair? = keys.firstOrNull { it.second.contentEquals(publicKey) }?.third
             ?.takeIf { authorized() && authorizeSignature() && authorized() }
     }
 

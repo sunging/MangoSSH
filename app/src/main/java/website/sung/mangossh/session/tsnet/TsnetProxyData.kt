@@ -18,6 +18,9 @@ internal class TsnetProxyData(
     private val secret: String,
     private val failureReporter: (MangoLogEvent) -> Unit = { MangoLog.warn(it) },
 ) : SshSocketRoute {
+    override val minimumConnectTimeoutMillis: Long
+        get() = FIRST_TAILNET_DIAL_TIMEOUT_MILLIS.toLong()
+
     @Throws(IOException::class)
     override fun openSocket(hostname: String, port: Int, connectTimeout: Int, register: (Socket) -> Unit): Socket {
         val socket = Socket()

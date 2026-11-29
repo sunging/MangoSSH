@@ -166,4 +166,16 @@ class RemoteOperationManagerTest {
         assertEquals(RemoteFileMessage.OperationFailure(RemoteOperationFailure.ROOT), finished(root).detail)
         assertTrue(backend.writes.isEmpty())
     }
+
+    @Test fun copyPasteIntoSameDirectoryOffersSaveAsAndRejectsReplace() = runTest {
+        backend.add("/dir/file")
+        val id = start(RemoteOperationKind.COPY, listOf("/dir/file"), "/dir")
+        approve()
+        val conflict = withTimeout(5_000) { manager.prompts.first { it.any { p -> p.conflict } }.first() }
+        assertFalse(conflict.replaceAllowed)
+        assertFalse(conflict.directOverwrite)
+        manager.decide(conflict.id, RemoteOperationDecision(RemoteOperationChoice.SAVE_AS, name = "file (1)"))
+        assertEquals(RemoteOperationPhase.COMPLETED, finished(id).phase)
+        assertNotNull(backend.nodes["/dir/file (1)"])
+    }
 }

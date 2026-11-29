@@ -9,17 +9,34 @@ internal class CoalescingKeepaliveAlarm(private val delegate: KeepaliveAlarm,
     private var deadline = Long.MAX_VALUE
     private var generation = 0L
 
-    override fun schedule(delayMillis: Long, onFire: () -> Unit): () -> Unit {
+    override fun schedule(delayMillis: Long, onFire: () -> Unit): (() -> Unit)? {
         val token = Any()
+        var previousWaiters: List<() -> Unit> = emptyList()
+        var scheduled = true
         synchronized(lock) {
             callbacks[token] = onFire
             val requested = now() + delayMillis
             if (requested < deadline) {
                 cancel?.invoke()
+                cancel = null
                 deadline = requested
                 val current = ++generation
-                cancel = delegate.schedule(delayMillis) { fire(current) }
+                val handle = delegate.schedule(delayMillis) { fire(current) }
+                if (handle == null) {
+                    scheduled = false
+                    callbacks.remove(token)
+                    previousWaiters = callbacks.values.toList()
+                    callbacks.clear()
+                    deadline = Long.MAX_VALUE
+                    ++generation
+                } else if (generation == current) {
+                    cancel = handle
+                }
             }
+        }
+        if (!scheduled) {
+            previousWaiters.forEach { it() }
+            return null
         }
         return {
             synchronized(lock) {

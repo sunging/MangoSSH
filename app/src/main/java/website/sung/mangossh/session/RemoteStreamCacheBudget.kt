@@ -60,8 +60,9 @@ internal class RemoteStreamCacheBudget(
         while (blocks.size + loadingBuffers >= maxBlocks()) {
             if (!evictOne()) break
         }
+        val buffer = (pool.removeFirstOrNull() ?: allocate(blockBytes)).also { it.clear() }
         loadingBuffers++
-        (pool.removeFirstOrNull() ?: allocate(blockBytes)).also { it.clear() }
+        buffer
     }
 
     /** Returns an unused buffer from [acquire]. */

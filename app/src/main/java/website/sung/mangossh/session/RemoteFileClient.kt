@@ -144,9 +144,9 @@ internal class RemoteFileClient {
         maxEntries: Int,
     ): RemoteDirectoryListing = withClient(connection) { client ->
         val directory = RemoteFilePaths.normalize(path)
-        val raw = client.list(directory, maxEntries + 1)
-        val entries = raw.asSequence()
+        val raw = client.list(directory, maxEntries + 3)
             .filter { it.filename != "." && it.filename != ".." }
+        val entries = raw.asSequence()
             .mapNotNull { entry ->
                 val name = entry.filename
                 if (runCatching { RemoteFilePaths.requireSafeRemoteName(name) }.isFailure) return@mapNotNull null
@@ -381,9 +381,15 @@ internal class RemoteFileClient {
             if (!java.security.MessageDigest.isEqual(expected, sha256(connection, reserved, control))) throw SourceChangedException()
             if (alternateName == null) source.requireUnchanged(readEditable(connection, source.path, control))
             commitTemporary(connection, reserved, destination, target, allowDirectOverwrite, control)
+            temporary = null
         } finally {
             bytes.fill(0)
-            temporary?.let { runCatching { removeTemporary(connection, it, token) } }
+            val leftover = temporary
+            if (leftover != null) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    runCatching { removeTemporary(connection, leftover, token) }
+                }
+            }
         }
     }
 
@@ -608,7 +614,13 @@ internal class RemoteFileClient {
         try {
             client.mkdir(path, DIRECTORY_PERMISSIONS)
         } catch (error: IOException) {
-            val existing = runCatching { client.stat(path) }.getOrNull()
+            val existing = try {
+                client.lstat(path)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
             if (existing?.isDirectory != true) throw error
         }
     }
@@ -639,12 +651,12 @@ internal class RemoteFileClient {
         var visited = 0
         traversal@ while (pending.isNotEmpty()) {
             val (directory, depth) = pending.removeFirst()
-            val listing = client.list(directory, maxEntries - visited + 1)
+            val listing = client.list(directory, maxEntries - visited + 3)
             for (entry in listing) {
                 if (control?.shouldContinue() == false) throw java.io.InterruptedIOException()
-                if (++visited > maxEntries) { truncated = true; break@traversal }
                 val name = entry.filename
                 if (name == "." || name == "..") continue
+                if (++visited > maxEntries) { truncated = true; break@traversal }
                 if (runCatching { RemoteFilePaths.requireSafeRemoteName(name) }.isFailure) {
                     skipped += 1
                     continue

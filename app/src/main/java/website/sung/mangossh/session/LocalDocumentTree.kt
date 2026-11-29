@@ -59,29 +59,36 @@ internal data class LocalTreeWalk(
 internal object LocalDocumentTree {
 
     /** Per-execution directory cache; mutations are reflected before the next sibling is created. */
-    class Targets(private val resolver: ContentResolver, private val treeUri: Uri) {
+    class Targets(
+        private val resolver: ContentResolver,
+        private val treeUri: Uri,
+        private val control: TransferControl? = null,
+    ) {
         private val children = mutableMapOf<Uri, MutableMap<String, LocalDocument>>()
 
         fun directory(parent: Uri, name: String): Uri = create(parent, name, DocumentsContract.Document.MIME_TYPE_DIR)
         fun file(parent: Uri, name: String, mimeType: String): Uri = create(parent, name, mimeType)
 
         /** Queries without creating, so conflict decisions describe the user's original files. */
-        fun findFile(parent: Uri, name: String): Uri? = listChildren(resolver, treeUri, parent)
-            .firstOrNull { it.name == name }?.also { if (it.isDirectory) throw LocalDocumentException() }?.documentUri
+        fun findFile(parent: Uri, name: String): Uri? = childrenOf(parent)[name]
+            ?.also { if (it.isDirectory) throw LocalDocumentException() }
+            ?.documentUri
 
         /** Only used after staging and approval; never reuses an unexpectedly created target. */
         fun createFile(parent: Uri, name: String, mimeType: String): Uri {
             if (findFile(parent, name) != null) throw SourceChangedException()
-            return createDocument(resolver, parent, mimeType, name)
+            val uri = createDocument(resolver, parent, mimeType, name)
+            childrenOf(parent)[name] = LocalDocument(uri, name, mimeType, false, 0L)
+            return uri
         }
 
+        private fun childrenOf(parent: Uri): MutableMap<String, LocalDocument> = children.getOrPut(parent) {
+            listChildren(resolver, treeUri, parent, maxEntries = Int.MAX_VALUE, control = control)
+                .associateByTo(mutableMapOf()) { it.name }
+        }
 
         private fun create(parent: Uri, name: String, mimeType: String): Uri {
-            val entries = children.getOrPut(parent) {
-                val listing = listChildren(resolver, treeUri, parent)
-                if (listing.size > MAX_TRANSFER_TREE_ENTRIES) throw TransferTreeTooLargeException()
-                listing.associateByTo(mutableMapOf()) { it.name }
-            }
+            val entries = childrenOf(parent)
             entries[name]?.let {
                 if (it.isDirectory != (mimeType == DocumentsContract.Document.MIME_TYPE_DIR)) throw LocalDocumentException()
                 return it.documentUri
@@ -137,47 +144,54 @@ internal object LocalDocumentTree {
         val cancellation = android.os.CancellationSignal()
         val cancelQuery = java.io.Closeable { cancellation.cancel() }
         control.ownLocal(cancelQuery)
-        val childrenUri = try {
-            DocumentsContract.buildChildDocumentsUriUsingTree(
-                treeUri,
-                DocumentsContract.getDocumentId(parentDocumentUri),
+        try {
+            val childrenUri = try {
+                DocumentsContract.buildChildDocumentsUriUsingTree(
+                    treeUri,
+                    DocumentsContract.getDocumentId(parentDocumentUri),
+                )
+            } catch (error: IllegalArgumentException) {
+                throw LocalDocumentException(error)
+            }
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED,
             )
-        } catch (error: IllegalArgumentException) {
-            throw LocalDocumentException(error)
-        }
-        val projection = arrayOf(
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            DocumentsContract.Document.COLUMN_MIME_TYPE,
-            DocumentsContract.Document.COLUMN_SIZE,
-            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
-        )
-        val cursor = try {
-            resolver.query(childrenUri, projection, null, null, null, cancellation)
-        } catch (error: Exception) {
-            throw LocalDocumentException(error)
-        } ?: throw LocalDocumentException()
-        try { return cursor.use {
-            buildList {
-                while (size < maxEntries && cursor.moveToNext()) {
-                    if (!control.shouldContinue()) throw java.io.InterruptedIOException()
-                    val documentId = cursor.getString(0) ?: throw LocalDocumentException()
-                    val name = cursor.getString(1) ?: throw LocalDocumentException()
-                    val mimeType = cursor.getString(2).orEmpty()
-                    val size = if (cursor.isNull(3)) null else cursor.getLong(3)
-                    add(
-                        LocalDocument(
-                            documentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId),
-                            name = name,
-                            mimeType = mimeType,
-                            isDirectory = mimeType == DocumentsContract.Document.MIME_TYPE_DIR,
-                            sizeBytes = size,
-                            modifiedEpochMillis = if (cursor.isNull(4)) null else cursor.getLong(4).takeIf { it > 0 },
-                        ),
-                    )
+            val cursor = try {
+                resolver.query(childrenUri, projection, null, null, null, cancellation)
+            } catch (error: Exception) {
+                if (!control.shouldContinue() || error is android.os.OperationCanceledException) {
+                    throw java.io.InterruptedIOException()
+                }
+                throw LocalDocumentException(error)
+            } ?: throw LocalDocumentException()
+            return cursor.use {
+                buildList {
+                    while (size < maxEntries && cursor.moveToNext()) {
+                        if (!control.shouldContinue()) throw java.io.InterruptedIOException()
+                        val documentId = cursor.getString(0) ?: throw LocalDocumentException()
+                        val name = cursor.getString(1) ?: throw LocalDocumentException()
+                        val mimeType = cursor.getString(2).orEmpty()
+                        val size = if (cursor.isNull(3)) null else cursor.getLong(3)
+                        add(
+                            LocalDocument(
+                                documentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId),
+                                name = name,
+                                mimeType = mimeType,
+                                isDirectory = mimeType == DocumentsContract.Document.MIME_TYPE_DIR,
+                                sizeBytes = size,
+                                modifiedEpochMillis = if (cursor.isNull(4)) null else cursor.getLong(4).takeIf { it > 0 },
+                            ),
+                        )
+                    }
                 }
             }
-        } } finally { control.releaseLocal(cancelQuery) }
+        } finally {
+            control.releaseLocal(cancelQuery)
+        }
     }
 
     /**

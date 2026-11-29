@@ -27,8 +27,8 @@ internal class RemoteOperationManager(
     private class Run(val request: RemoteOperationRequest) {
         val lock = Any()
         var committing = false
-        var stopped = false
-        var disconnected = false
+        @Volatile var stopped = false
+        @Volatile var disconnected = false
         var control: BlockingOperation? = null
         var job: Job? = null
         var remembered: RemoteOperationDecision? = null
@@ -169,10 +169,12 @@ internal class RemoteOperationManager(
 
     private suspend fun execute(id: String, run: Run, backend: RemoteOperationBackend) {
         val request = run.request
-        val platform = request.platform
         update(id) { it.copy(phase = RemoteOperationPhase.SCANNING) }
         val creating = request.kind in setOf(RemoteOperationKind.CREATE_FILE, RemoteOperationKind.CREATE_DIRECTORY)
         val destination = request.destination?.let { backend.canonical(it) }
+        val platform = destination?.let(request.platform::resolve)
+            ?: request.sources.firstOrNull()?.let { request.platform.resolve(RemoteFilePaths.normalize(it)) }
+            ?: request.platform
         if (creating) {
             val name = checkedName(checkNotNull(request.name), platform)
             val path = RemoteFilePaths.join(checkNotNull(destination), name)
@@ -309,24 +311,29 @@ internal class RemoteOperationManager(
         var path = initial
         while (true) {
             checkRunning(run)
-            if (RemoteOperationRules.contains(source.path, path, run.request.platform))
+            val platform = run.request.platform.resolve(path)
+            val insensitive = platform == RemotePlatform.WINDOWS
+            val samePath = RemoteFilePaths.normalize(source.path).equals(RemoteFilePaths.normalize(path), insensitive)
+            if (RemoteOperationRules.contains(source.path, path, platform) &&
+                !(run.request.kind == RemoteOperationKind.COPY && samePath)) {
                 throw RemoteOperationException(RemoteOperationFailure.INVALID_DESTINATION)
-            val target = existing(backend, path, run.request.platform)
+            }
+            val target = existing(backend, path, platform)
             if (target == null) return Destination(path, null, false)
             val regular = source.kind == RemoteFileKind.FILE && target.kind == RemoteFileKind.FILE
             val atomic = backend.atomicReplace()
-            val replace = regular && (run.request.kind == RemoteOperationKind.COPY || atomic)
+            val replace = regular && !samePath && (run.request.kind == RemoteOperationKind.COPY || atomic)
             val remembered = run.remembered?.takeIf { it.choice == RemoteOperationChoice.SKIP || replace && atomic && it.choice == RemoteOperationChoice.REPLACE }
             // Capture content before asking, so approval cannot silently authorize a changed target.
             val hash = if (regular) backend.digest(target) else null
-            val decision = remembered ?: prompt(id, run, listOf(source.path, target.path), true, replace, regular && !atomic)
+            val decision = remembered ?: prompt(id, run, listOf(source.path, target.path), true, replace, regular && !atomic && !samePath)
             source.requireSame(backend.node(source.path))
             target.requireSame(backend.node(target.path))
             if (hash != null && !java.security.MessageDigest.isEqual(hash, backend.digest(target))) throw SourceChangedException()
             if (decision.applyToTask && decision.choice in setOf(RemoteOperationChoice.SKIP, RemoteOperationChoice.REPLACE)) run.remembered = decision
             when (decision.choice) {
                 RemoteOperationChoice.SKIP -> return null
-                RemoteOperationChoice.SAVE_AS -> path = RemoteFilePaths.join(RemoteFilePaths.parentOf(path), checkedName(checkNotNull(decision.name), run.request.platform))
+                RemoteOperationChoice.SAVE_AS -> path = RemoteFilePaths.join(RemoteFilePaths.parentOf(path), checkedName(checkNotNull(decision.name), platform))
                 RemoteOperationChoice.REPLACE, RemoteOperationChoice.DIRECT_OVERWRITE -> return Destination(target.path, target, decision.choice == RemoteOperationChoice.DIRECT_OVERWRITE, hash)
                 else -> throw CancellationException()
             }
@@ -335,7 +342,7 @@ internal class RemoteOperationManager(
 
     private suspend fun existing(backend: RemoteOperationBackend, path: String, platform: RemotePlatform): RemoteNode? {
         backend.node(path)?.let { return it }
-        if (platform != RemotePlatform.WINDOWS) return null
+        if (platform.resolve(path) != RemotePlatform.WINDOWS) return null
         val parent = backend.node(RemoteFilePaths.parentOf(path)) ?: throw SourceChangedException()
         return backend.children(parent).firstOrNull { RemoteFilePaths.nameOf(it.path).equals(RemoteFilePaths.nameOf(path), true) }
     }
