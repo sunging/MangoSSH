@@ -72,4 +72,32 @@ class BackupMergerTest {
         assertEquals(local.webDavConfig, BackupMerger.merge(local, remote, ImportDecision(replace = true)).webDavConfig)
         assertEquals(remote.webDavConfig, BackupMerger.merge(local, remote, ImportDecision(restoreWebDav = true)).webDavConfig)
     }
+
+    @Test fun rsaAliasConflictsAreDetectedAndInvalidWebDavIsRejected() {
+        val bytes = ByteArray(32).also(java.security.SecureRandom()::nextBytes)
+        val host = "${UUID.randomUUID()}.invalid"
+        val localTrust = TrustedHostKey(host, 22, "rsa-sha2-512", java.util.Base64.getEncoder().encodeToString(bytes), "")
+        val incomingTrust = TrustedHostKey(host, 22, "ssh-rsa", java.util.Base64.getEncoder().encodeToString(bytes.reversedArray()), "")
+        val preview = BackupMerger.preview(
+            VaultSnapshot(knownHosts = listOf(localTrust)),
+            BackupArchive(VaultSnapshot(knownHosts = listOf(incomingTrust)), null),
+            1,
+        )
+        assertEquals(1, preview.conflicts.size)
+        assertTrue(preview.conflicts.single().trust)
+        assertEquals(
+            localTrust,
+            BackupMerger.merge(
+                VaultSnapshot(knownHosts = listOf(localTrust)),
+                VaultSnapshot(knownHosts = listOf(incomingTrust)),
+                ImportDecision(replace = true),
+            ).knownHosts.single(),
+        )
+
+        assertThrows(BackupException::class.java) {
+            BackupValidator.validate(
+                VaultSnapshot(webDavConfig = WebDavConfig("http://insecure.invalid", "user", "pass")),
+            )
+        }
+    }
 }

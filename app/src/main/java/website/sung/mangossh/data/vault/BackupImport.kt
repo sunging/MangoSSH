@@ -65,7 +65,7 @@ sealed interface ImportResult {
 
 /** Pure, ID-based merge. Ordering and usage history belong to the receiving device. */
 internal object BackupMerger {
-    private fun hostId(host: TrustedHostKey) = listOf(host.hostname, host.port.toString(), host.algorithm)
+    private fun hostId(host: TrustedHostKey) = listOf(host.hostname, host.port.toString(), hostKeyFamily(host.algorithm))
 
     /** Builds opaque conflict handles in incoming order, ignoring device-owned usage differences. */
     fun preview(local: VaultSnapshot, archive: BackupArchive, revision: Long, operationId: String = UUID.randomUUID().toString()): ImportPreview {
@@ -152,7 +152,11 @@ internal object BackupValidator {
         unique(snapshot.authentications) { it.id }
         unique(snapshot.snippets) { it.id }
         unique(snapshot.portForwards) { it.id }
-        valid(snapshot.knownHosts.map { Triple(it.hostname, it.port, it.algorithm) }.distinct().size == snapshot.knownHosts.size)
+        valid(snapshot.knownHosts.map { Triple(it.hostname, it.port, hostKeyFamily(it.algorithm)) }.distinct().size == snapshot.knownHosts.size)
+        snapshot.webDavConfig?.let { config ->
+            runCatching { website.sung.mangossh.data.sync.WebDavClient.validateConfig(config) }
+                .onFailure { throw BackupException(BackupFailure.INVALID) }
+        }
         val keys = snapshot.keys.map { it.id }.toSet()
         val authentications = snapshot.authentications.map { it.id }.toSet()
         val snippets = snapshot.snippets.map { it.id }.toSet()

@@ -28,12 +28,17 @@ internal class MoshPtyProcess private constructor(
     val output: OutputStream,
 ) : Closeable {
     private val closed = AtomicBoolean(false)
+    private val fdLock = Any()
+    private val pidLock = Any()
+    private var reaped = false
 
     /** Propagates the current terminal geometry to the slave PTY. */
     fun resize(columns: Int, rows: Int) {
         require(columns > 0 && rows > 0) { "Terminal dimensions must be positive" }
-        if (!closed.get()) {
-            MoshPtyNative.resize(master.fd, columns, rows)
+        synchronized(fdLock) {
+            if (!closed.get()) {
+                MoshPtyNative.resize(master.fd, columns, rows)
+            }
         }
     }
 
@@ -44,7 +49,11 @@ internal class MoshPtyProcess private constructor(
      * @return the child's exit status, or null when a signal ended it or
      * another caller already reaped it.
      */
-    fun awaitExit(): Int? = MoshPtyNative.waitForExit(pid).takeIf { it >= 0 }
+    fun awaitExit(): Int? {
+        val status = MoshPtyNative.waitForExit(pid)
+        synchronized(pidLock) { reaped = true }
+        return status.takeIf { it >= 0 }
+    }
 
     /**
      * Sends Mosh's authenticated quit sequence before force-stopping the local
@@ -92,10 +101,14 @@ internal class MoshPtyProcess private constructor(
     private fun forceStopAndClose() {
         runMoshCleanupSteps(
             steps = listOf(
-                { MoshPtyNative.requestStop(pid) },
+                {
+                    synchronized(pidLock) {
+                        if (!reaped) MoshPtyNative.requestStop(pid)
+                    }
+                },
                 { output.close() },
                 { input.close() },
-                { master.close() },
+                { synchronized(fdLock) { master.close() } },
             ),
             onFailure = ::reportCleanupFailure,
         )

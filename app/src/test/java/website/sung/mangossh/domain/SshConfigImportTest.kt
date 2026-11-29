@@ -36,4 +36,31 @@ class SshConfigImportTest {
         assertTrue(result.candidates.single().identitiesOnly)
         assertEquals(4, result.issues.size)
     }
+
+    @Test fun deterministicWildcardsAvoidBacktrackingCaseFoldAndPercentCorruption() {
+        val adversarial = "*a".repeat(25) + "*b"
+        val nonMatch = "a".repeat(30) + "c"
+        val result = SshConfigImport.parse(
+            """
+            Host $adversarial
+              User wildcard-user
+            Host $nonMatch
+              HostName host.invalid
+            Host Prod
+              User upper-user
+            Host prod
+              User lower-user
+              HostName %%h.invalid
+            Host ""
+              User blank-host
+            """.trimIndent(),
+        )
+        val prod = result.candidates.single { it.alias == "prod" }
+        val upper = result.candidates.single { it.alias == "Prod" }
+        assertEquals("lower-user", prod.username)
+        assertEquals("upper-user", upper.username)
+        assertEquals("%h.invalid", prod.hostname)
+        assertTrue(result.issues.any { it.directive == "host" })
+        assertTrue(result.issues.none { it.directive == "hostname-expansion" })
+    }
 }

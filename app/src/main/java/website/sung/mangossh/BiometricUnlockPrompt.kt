@@ -44,6 +44,7 @@ internal class BiometricUnlockPrompt(
         catch (error: Exception) {
             if (error is KeyPermanentlyInvalidatedException) {
                 runCatching { resetKey() }
+                lock.onBiometricKeyInvalidated()
                 MangoLog.warn(MangoLogEvent.BIOMETRIC_UNLOCK_KEY_INVALIDATED)
             } else MangoLog.warn(MangoLogEvent.BIOMETRIC_UNLOCK_FAILED)
             unavailable()

@@ -60,6 +60,9 @@ internal data class EmbeddedTsnetStatus(
 /** Fixed failure used when a TSNET profile is selected before enrollment. */
 internal class TsnetEnrollmentRequiredException : Exception()
 
+/** Fixed failure used when an enrolled TSNET node fails to start. */
+internal class TsnetStartFailedException : java.io.IOException()
+
 /** Fixed failure used when logout is attempted while TSNET sessions are live. */
 internal class TsnetSessionsActiveException : Exception()
 
@@ -205,20 +208,23 @@ internal class EmbeddedTsnetManager(
     }
 
     private suspend fun releaseBrowsing() {
-        mutex.withLock {
+        val toClose = mutex.withLock {
             if (!browseHold) return
             browseHold = false
             _network.value = null
             if (backend != null || runtimeStarting) {
-                detachIfIdleLocked()?.let { closeBackend(it) } ?: run {
+                detachIfIdleLocked() ?: run {
                     // Still owned by sessions or enrollment: only the
                     // foreground requirement may have changed.
                     updateStatusLocked(_status.value.phase)
+                    null
                 }
             } else {
                 updateStatusLocked(_status.value.phase)
+                null
             }
         }
+        toClose?.let { closeBackend(it) }
     }
 
     private suspend fun pollNetworkSnapshots() {
@@ -297,13 +303,19 @@ internal class EmbeddedTsnetManager(
                     }
                 } finally { waiting.cancel() }
             }
+            if (ready.phase == EmbeddedTsnetPhase.FAILED) {
+                throw TsnetStartFailedException()
+            }
             if (ready.phase != EmbeddedTsnetPhase.ACTIVE) {
                 throw TsnetEnrollmentRequiredException()
             }
             return mutex.withLock {
-                if (retired.isCompleted) throw TsnetEnrollmentRequiredException()
-                val current = backend ?: throw TsnetEnrollmentRequiredException()
-                if (_status.value.phase != EmbeddedTsnetPhase.ACTIVE) throw TsnetEnrollmentRequiredException()
+                if (retired.isCompleted) {
+                    if (_status.value.phase == EmbeddedTsnetPhase.FAILED) throw TsnetStartFailedException()
+                    throw TsnetEnrollmentRequiredException()
+                }
+                val current = backend ?: throw TsnetStartFailedException()
+                if (_status.value.phase != EmbeddedTsnetPhase.ACTIVE) throw TsnetStartFailedException()
                 val proxy = TsnetProxyData(current.socksAddress(), current.socksSecret())
                 val leaseId = ++nextLeaseId
                 val lease = EmbeddedTsnetLease(
@@ -319,12 +331,13 @@ internal class EmbeddedTsnetManager(
                 lease
             }
         } catch (error: Exception) {
-            withContext(NonCancellable) {
+            val toClose = withContext(NonCancellable) {
                 mutex.withLock {
                     pendingRequests.remove(requestId)
-                    detachIfIdleLocked()?.let { closeBackend(it) }
+                    detachIfIdleLocked()
                 }
             }
+            toClose?.let { closeBackend(it) }
             throw error
         }
     }
@@ -433,32 +446,33 @@ internal class EmbeddedTsnetManager(
      */
     internal fun onForegroundServiceUnavailable() {
         // Begin undispatched so the service cannot stop before this state has
-        // withdrawn its foreground requirement. Backend close then hops back to
-        // IO and never blocks the service's main-thread failure path.
+        // withdrawn its foreground requirement. Backend close runs after mutex release
+        // so it never deadlocks against a blocked start() call.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            mutex.withLock {
-                if (!_foregroundRequired.value || loggingOut) return@withLock
+            val detached = mutex.withLock {
+                if (!_foregroundRequired.value || loggingOut) return@withLock null
                 runtimeStarting = false
                 enrollmentHold = false
                 invalidateLeasesLocked(backendToken)
                 backendToken = null
-                val detached = backend.also { backend = null }
-                updateStatusLocked(EmbeddedTsnetPhase.FAILED)
-                detached?.let { closeBackend(it) }
+                backend.also { backend = null }.also {
+                    updateStatusLocked(EmbeddedTsnetPhase.FAILED)
+                }
             }
+            detached?.let { closeBackend(it) }
         }
     }
 
     private suspend fun restartForEnrollment(authKey: CharArray?, controlUrl: String) {
-        val generation = mutex.withLock {
+        val (generation, previous) = mutex.withLock {
             checkNoActiveSessionsLocked()
             check(!loggingOut && !logoutCleanupPending && !(runtimeStarting && enrollmentHold))
             enrollmentHold = true
-            val previous = backend.also { backend = null }
+            val previousBackend = backend.also { backend = null }
             backendToken = null
-            previous?.let { closeBackend(it) }
-            reserveRuntimeLocked()
+            reserveRuntimeLocked() to previousBackend
         }
+        previous?.let { closeBackend(it) }
         // Publish the keepalive requirement before launching the service. Its
         // initial StateFlow collection must not observe false and stop itself
         // during fast enrollment startup.
@@ -543,24 +557,21 @@ internal class EmbeddedTsnetManager(
                 listener = listener,
             )
             object : EmbeddedTsnetBackend by delegate {
-                private var closed = false
+                private val closed = AtomicBoolean(false)
 
-                @Synchronized
                 override fun start(authKey: String) {
-                    if (!closed) delegate.start(authKey)
+                    if (!closed.get()) delegate.start(authKey)
                 }
 
-                @Synchronized
                 override fun logout() {
-                    check(!closed)
+                    check(!closed.get())
                     delegate.logout()
                 }
 
-                @Synchronized
                 override fun close() {
-                    if (closed) return
-                    closed = true
-                    delegate.close()
+                    if (closed.compareAndSet(false, true)) {
+                        delegate.close()
+                    }
                 }
             }
         } catch (error: Exception) {
@@ -603,17 +614,20 @@ internal class EmbeddedTsnetManager(
         try {
             created.start(authKey?.concatToString().orEmpty())
         } catch (error: Exception) {
-            mutex.withLock {
+            val toClose = mutex.withLock {
                 if (backend === created) {
                     invalidateLeasesLocked(backendToken)
                     backend = null
                     backendToken = null
                     runtimeStarting = false
                     enrollmentHold = false
-                    closeBackend(created)
                     updateStatusLocked(EmbeddedTsnetPhase.FAILED)
+                    created
+                } else {
+                    null
                 }
             }
+            toClose?.let { closeBackend(it) }
             MangoLog.warn(tsnetStartFailureEvent(error))
         }
     }
@@ -627,7 +641,7 @@ internal class EmbeddedTsnetManager(
         }
 
     private suspend fun handleBackendStatus(token: Any, rawState: String, authorizationUrl: String) {
-        mutex.withLock {
+        val toClose = mutex.withLock {
             if (token !== backendToken) return
             backendNeedsLogin = rawState == "needs_login"
             // Merely viewing the device list must never open a browser; login
@@ -636,7 +650,10 @@ internal class EmbeddedTsnetManager(
                 _authorizationUrls.tryEmit(authorizationUrl)
             }
             when (rawState) {
-                "starting" -> updateStatusLocked(EmbeddedTsnetPhase.STARTING)
+                "starting" -> {
+                    updateStatusLocked(EmbeddedTsnetPhase.STARTING)
+                    null
+                }
                 // A registered node can report NeedsLogin while it loads
                 // its saved state. tsnet requests an authorization URL when a
                 // sign-in is really needed, so until one arrives the node is
@@ -650,16 +667,21 @@ internal class EmbeddedTsnetManager(
                         registrationExists = registrationStillExists
                         updateStatusLocked(EmbeddedTsnetPhase.WAITING_FOR_LOGIN)
                     }
+                    null
                 }
-                "needs_approval" -> updateStatusLocked(EmbeddedTsnetPhase.WAITING_FOR_APPROVAL)
+                "needs_approval" -> {
+                    updateStatusLocked(EmbeddedTsnetPhase.WAITING_FOR_APPROVAL)
+                    null
+                }
                 "running" -> {
                     stateStore.markEnrolled()
                     enrolledIdentity = true
                     registrationExists = true
                     enrollmentHold = false
                     updateStatusLocked(EmbeddedTsnetPhase.ACTIVE)
-                    detachIfIdleLocked()?.let { closeBackend(it) }
+                    val idle = detachIfIdleLocked()
                     MangoLog.info(MangoLogEvent.TSNET_RUNNING)
+                    idle
                 }
                 "stopped" -> {
                     val close = backend
@@ -668,8 +690,8 @@ internal class EmbeddedTsnetManager(
                     backendToken = null
                     runtimeStarting = false
                     enrollmentHold = false
-                    close?.let { closeBackend(it) }
                     updateStatusLocked(idlePhase())
+                    close
                 }
                 else -> {
                     val close = backend
@@ -678,12 +700,13 @@ internal class EmbeddedTsnetManager(
                     backendToken = null
                     runtimeStarting = false
                     enrollmentHold = false
-                    close?.let { closeBackend(it) }
                     updateStatusLocked(EmbeddedTsnetPhase.FAILED)
                     MangoLog.warn(MangoLogEvent.TSNET_FAILED)
+                    close
                 }
             }
         }
+        toClose?.let { closeBackend(it) }
     }
 
     private fun checkNoActiveSessionsLocked() {
@@ -743,13 +766,14 @@ internal class EmbeddedTsnetManager(
     }
 
     private suspend fun release(leaseId: Long, generation: Any) {
-        mutex.withLock {
+        val toClose = mutex.withLock {
             val lease = leases[leaseId] ?: return
             if (lease.generation !== generation) return
             leases.remove(leaseId)
             updateStatusLocked(if (backend != null) _status.value.phase else idlePhase())
-            detachIfIdleLocked()?.let { closeBackend(it) }
+            detachIfIdleLocked()
         }
+        toClose?.let { closeBackend(it) }
     }
 
     internal fun releaseAsync(leaseId: Long, generation: Any) {

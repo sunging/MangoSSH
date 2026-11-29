@@ -321,14 +321,17 @@ class AppLockCoordinatorInstrumentedTest {
     @Test fun disabledBiometricsAndInvalidCipherNeverUnlock() = isolated {
         configure(); lock.lock()
         assertNull(lock.beginBiometricUnlock(cipher()))
+        lock.unlockWithPin(pin); idle()
         lock.setBiometricEnabled(true)
+        lock.lock()
         val uninitialized = Cipher.getInstance("AES/GCM/NoPadding")
         val request = lock.beginBiometricUnlock(uninitialized)!!
         assertFalse(lock.completeBiometricUnlock(request, uninitialized))
         assertTrue(lock.locked.value)
         val disabled = lock.beginBiometricUnlock(cipher())!!
-        lock.setBiometricEnabled(false)
+        lock.onBiometricKeyInvalidated()
         assertFalse(lock.completeBiometricUnlock(disabled, disabled.cipher))
+        assertFalse(lock.configuration.value.biometricEnabled)
         assertTrue(lock.locked.value)
     }
 }

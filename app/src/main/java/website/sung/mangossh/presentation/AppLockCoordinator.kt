@@ -59,8 +59,7 @@ internal class AppLockCoordinator(
     private var approvedAction = false
     private var activityStarted = false
     private var pinCountdown: Job? = null
-    private var backgroundedAt: Long? = null
-    val documents = DocumentPickerRequests(access) { backgroundedAt = null }
+    val documents = DocumentPickerRequests(access, SystemClock::elapsedRealtime) { access.setBackgroundedAt(null) }
 
     /** The cipher and authorization epoch are memory-only and survive Activity recreation together. */
     class BiometricRequest internal constructor(val cipher: Cipher, internal val generation: Long) {
@@ -127,7 +126,7 @@ internal class AppLockCoordinator(
                 withContext(cryptoDispatcher) { store.setPin(chars) }
                 refresh()
                 if (generation == access.generation) {
-                    if (backgroundedAt != null && shouldLockWhenBackgrounded(configuration.value.autoLockDelay)) lock()
+                    if (access.getBackgroundedAt() != null && shouldLockWhenBackgrounded(configuration.value.autoLockDelay)) lock()
                     else access.setLocked(false)
                 }
                 refreshPinCooldown(incorrect = false)
@@ -148,9 +147,9 @@ internal class AppLockCoordinator(
         message(uiText(R.string.message_app_lock_disabled))
     }
 
-    /** Requires an existing PIN; disabling biometrics also revokes an outstanding prompt. */
+    /** Requires an existing PIN and sensitive-action approval; disabling biometrics also revokes an outstanding prompt. */
     fun setBiometricEnabled(enabled: Boolean) {
-        if (busy.value) return
+        if (busy.value || !authorizeSensitive { setBiometricEnabled(enabled) }) return
         runCatching { store.setBiometricEnabled(enabled) }
             .onSuccess { if (!enabled) biometricRequest = null; refresh() }
             .onFailure { message(uiText(R.string.message_app_pin_required)) }
@@ -158,7 +157,7 @@ internal class AppLockCoordinator(
 
     /** Changes the grace period without changing the current lock state. */
     fun setAutoLockDelay(delay: AppLockDelay) {
-        if (busy.value) return
+        if (busy.value || !authorizeSensitive { setAutoLockDelay(delay) }) return
         runCatching { store.setAutoLockDelay(delay) }.onSuccess { refresh() }
             .onFailure { message(uiText(R.string.message_app_pin_required)) }
     }
@@ -171,19 +170,25 @@ internal class AppLockCoordinator(
 
     /** Explicit locking also invalidates operations whose external UI has not returned yet. */
     fun lock() {
-        documents.invalidate(); biometricRequest = null; backgroundedAt = null
+        documents.invalidate(); biometricRequest = null; access.setBackgroundedAt(null)
         if (configuration.value.pinConfigured) {
             access.setLocked(true); cancelReauthentication(); onLocked()
         }
     }
 
-    /** A live document grant excludes this stop from the ordinary background timer. */
+    /** A live document grant excludes this stop from the ordinary background timer until its bounded expiry. */
     fun noteBackgrounded(now: Long = SystemClock.elapsedRealtime()) {
         activityStarted = false
         pinCountdown?.cancel()
         pinCountdown = null
+        if (documents.expireIfOlderThan(MAX_PICKER_EXEMPTION_MILLIS)) {
+            if (configuration.value.pinConfigured) {
+                lock()
+                return
+            }
+        }
         if (documents.active) return
-        backgroundedAt = now
+        access.setBackgroundedAt(now)
         if (configuration.value.pinConfigured && shouldLockWhenBackgrounded(configuration.value.autoLockDelay)) lock()
     }
 
@@ -191,9 +196,15 @@ internal class AppLockCoordinator(
     fun evaluateAutoLock(now: Long = SystemClock.elapsedRealtime()) {
         activityStarted = true
         refreshPinCooldown()
+        if (documents.expireIfOlderThan(MAX_PICKER_EXEMPTION_MILLIS)) {
+            if (configuration.value.pinConfigured) {
+                lock()
+                return
+            }
+        }
         if (documents.active) return
-        val previous = backgroundedAt ?: return
-        backgroundedAt = null
+        val previous = access.getBackgroundedAt() ?: return
+        access.setBackgroundedAt(null)
         if (configuration.value.pinConfigured && shouldLockOnResume(configuration.value.autoLockDelay, previous, now)) lock()
     }
 
@@ -230,6 +241,13 @@ internal class AppLockCoordinator(
 
     /** An old prompt's cancellation must not discard its replacement. */
     fun cancelBiometricUnlock(request: BiometricRequest) { if (biometricRequest === request) biometricRequest = null }
+
+    /** Disables biometric unlock when Android Keystore permanently invalidates the enrollment key. */
+    fun onBiometricKeyInvalidated() {
+        biometricRequest = null
+        runCatching { store.setBiometricEnabled(false) }
+        refresh()
+    }
 
     /** A rejected sensor match may retry the same request, but never changes access or PIN grants. */
     fun rejectBiometricAttempt(request: BiometricRequest) {
@@ -298,4 +316,8 @@ internal class AppLockCoordinator(
     }
 
     private fun Long.toCooldownSeconds(): Int = ((this + 999) / 1_000).toInt()
+
+    private companion object {
+        const val MAX_PICKER_EXEMPTION_MILLIS = 120_000L
+    }
 }
