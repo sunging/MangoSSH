@@ -245,6 +245,9 @@ internal class AndroidTsnetStateStore(
 
     private fun recoverCorruptState(error: Exception) {
         atomicStateFile.delete()
+        runCatching {
+            KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }.deleteEntry(keyAlias)
+        }
         MangoLog.warn(MangoLogEvent.TSNET_STATE_RECOVERED, error)
     }
 

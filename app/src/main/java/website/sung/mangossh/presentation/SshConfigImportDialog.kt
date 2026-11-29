@@ -54,7 +54,7 @@ internal fun SshConfigImportDialog(authentications: List<AuthenticationSummary>,
             overrides = HostConnectionOverrides(candidate.connectTimeoutSeconds, candidate.keepaliveSeconds),
             jumpProfileIds = candidate.proxyJumps.mapNotNull(::mappedJump))
     }
-    val ready = candidates.isNotEmpty() && profiles.all { it.username.isNotBlank() && it.overrides.isValid() && it.jumpProfileIds.size <= 4 && it.id !in it.jumpProfileIds && it.jumpProfileIds.distinct().size == it.jumpProfileIds.size } &&
+    val ready = candidates.isNotEmpty() && profiles.all { it.hostname.isNotBlank() && it.username.isNotBlank() && it.overrides.isValid() && it.jumpProfileIds.size <= 4 && it.id !in it.jumpProfileIds && it.jumpProfileIds.distinct().size == it.jumpProfileIds.size } &&
         candidates.all { candidate ->
             (!(candidate.identitiesOnly || candidate.identityFiles.isNotEmpty()) || authenticationIds[candidate.alias] != null) &&
                 candidate.proxyJumps.all { raw -> mappedJump(raw)?.let { id -> (profiles + hosts).any { it.id == id && it.jumpProfileIds.isEmpty() && it.protocol == ConnectionProtocol.SSH } } == true }

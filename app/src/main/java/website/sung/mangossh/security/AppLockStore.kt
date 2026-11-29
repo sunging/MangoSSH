@@ -1,6 +1,8 @@
 package website.sung.mangossh.security
 
 import android.content.Context
+import android.os.SystemClock
+import android.provider.Settings
 import androidx.core.content.edit
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -10,15 +12,29 @@ import javax.crypto.spec.PBEKeySpec
 import website.sung.mangossh.domain.AppLockDelay
 
 /** Stores a salted PBKDF2 verifier and its input length; the app PIN is never persisted. */
-class AppLockStore(context: Context, private val clockMillis: () -> Long = System::currentTimeMillis) {
+class AppLockStore(
+    context: Context,
+    private val clockMillis: () -> Long = DEFAULT_WALL_CLOCK,
+    private val elapsedMillis: (() -> Long)? = null,
+    private val bootCount: () -> Int = if (elapsedMillis == null && clockMillis !== DEFAULT_WALL_CLOCK) {
+        { -1 }
+    } else {
+        { readBootCount(context.applicationContext) }
+    },
+) {
     private val preferences = context.applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    private val monotonicClock: () -> Long = elapsedMillis ?: if (clockMillis === DEFAULT_WALL_CLOCK) {
+        SystemClock::elapsedRealtime
+    } else {
+        clockMillis
+    }
 
     fun configuration(): AppLockConfiguration {
         val salt = readString(KEY_PIN_SALT)
         val pinConfigured = preferences.contains(KEY_PIN_HASH) && preferences.contains(KEY_PIN_SALT)
         return AppLockConfiguration(
             pinConfigured = pinConfigured,
-            biometricEnabled = preferences.getBoolean(KEY_BIOMETRIC_ENABLED, false),
+            biometricEnabled = runCatching { preferences.getBoolean(KEY_BIOMETRIC_ENABLED, false) }.getOrDefault(false),
             autoLockDelay = AppLockDelay.fromPreference(readString(KEY_AUTO_LOCK_DELAY)) ?: AppLockDelay.DEFAULT,
             reauthentication = runCatching { ReauthenticationMode.valueOf(readString("reauthentication") ?: "DISABLED") }.getOrDefault(ReauthenticationMode.DISABLED),
             pinLength = if (pinConfigured) salt?.let(::readPinLength) else null,
@@ -38,8 +54,11 @@ class AppLockStore(context: Context, private val clockMillis: () -> Long = Syste
                 putString(KEY_PIN_SALT, encodedSalt)
                 putString(KEY_PIN_HASH, Base64.getEncoder().encodeToString(verifier))
                 putString(KEY_PIN_LENGTH, "$encodedSalt:${pin.size}")
-                remove("pin_failures")
-                remove("pin_blocked_until")
+                remove(KEY_PIN_FAILURES)
+                remove(KEY_PIN_BLOCKED_UNTIL)
+                remove(KEY_PIN_BLOCKED_UNTIL_ELAPSED)
+                remove(KEY_PIN_BOOT_COUNT)
+                remove(KEY_PIN_LAST_FAILURE_WALL)
             }
         } finally {
             verifier.fill(0)
@@ -50,17 +69,24 @@ class AppLockStore(context: Context, private val clockMillis: () -> Long = Syste
     @Synchronized
     fun verifyPin(pin: CharArray): Boolean {
         if (cooldownRemainingMillis() > 0) return false
-        val encodedSalt = preferences.getString(KEY_PIN_SALT, null) ?: return false
-        val salt = Base64.getDecoder().decode(encodedSalt)
-        val expected = preferences.getString(KEY_PIN_HASH, null)?.let(Base64.getDecoder()::decode) ?: return false
+        val encodedSalt = readString(KEY_PIN_SALT) ?: return false
+        val encodedHash = readString(KEY_PIN_HASH) ?: return false
+        val salt = runCatching { Base64.getDecoder().decode(encodedSalt) }.getOrNull() ?: return false
+        val expected = runCatching { Base64.getDecoder().decode(encodedHash) }.getOrNull() ?: run {
+            salt.fill(0)
+            return false
+        }
         val actual = derive(pin, salt)
         return try {
             val accepted = MessageDigest.isEqual(expected, actual)
-            val next = if (accepted) PinBackoff() else backoff().failed(clockMillis())
+            val next = if (accepted) PinBackoff() else backoff().failed(clockMillis(), monotonicClock(), bootCount())
             // Synchronous persistence completes before another attempt can begin.
             preferences.edit(commit = true) {
-                putInt("pin_failures", next.failures)
-                putLong("pin_blocked_until", next.blockedUntilMillis)
+                putInt(KEY_PIN_FAILURES, next.failures)
+                putLong(KEY_PIN_BLOCKED_UNTIL, next.blockedUntilMillis)
+                putLong(KEY_PIN_BLOCKED_UNTIL_ELAPSED, next.blockedUntilElapsedMillis)
+                putInt(KEY_PIN_BOOT_COUNT, next.bootCount)
+                putLong(KEY_PIN_LAST_FAILURE_WALL, next.lastFailureWallMillis)
                 if (accepted && readPinLength(encodedSalt) != pin.size) {
                     putString(KEY_PIN_LENGTH, "$encodedSalt:${pin.size}")
                 }
@@ -74,9 +100,15 @@ class AppLockStore(context: Context, private val clockMillis: () -> Long = Syste
     }
 
     /** Remaining persistent cooldown; reading it never derives the PIN. */
-    fun cooldownRemainingMillis(): Long = backoff().remainingMillis(clockMillis())
+    fun cooldownRemainingMillis(): Long = backoff().remainingMillis(clockMillis(), monotonicClock(), bootCount())
 
-    private fun backoff() = PinBackoff(preferences.getInt("pin_failures", 0), preferences.getLong("pin_blocked_until", 0))
+    private fun backoff() = PinBackoff(
+        failures = readInt(KEY_PIN_FAILURES, 0),
+        blockedUntilMillis = readLong(KEY_PIN_BLOCKED_UNTIL, 0L),
+        blockedUntilElapsedMillis = readLong(KEY_PIN_BLOCKED_UNTIL_ELAPSED, 0L),
+        bootCount = readInt(KEY_PIN_BOOT_COUNT, -1),
+        lastFailureWallMillis = readLong(KEY_PIN_LAST_FAILURE_WALL, 0L),
+    )
 
     /** Reauthentication is opt-in and requires an existing verifier. */
     @Synchronized
@@ -109,6 +141,14 @@ class AppLockStore(context: Context, private val clockMillis: () -> Long = Syste
         preferences.getString(key, null)
     }.getOrNull()
 
+    private fun readInt(key: String, default: Int): Int = runCatching {
+        preferences.getInt(key, default)
+    }.getOrDefault(default)
+
+    private fun readLong(key: String, default: Long): Long = runCatching {
+        preferences.getLong(key, default)
+    }.getOrDefault(default)
+
     /** Older builds may replace the verifier without updating its length hint. */
     private fun readPinLength(salt: String): Int? =
         readString(KEY_PIN_LENGTH)?.takeIf { it.startsWith("$salt:") }?.substringAfter(':')?.toIntOrNull()
@@ -130,15 +170,25 @@ class AppLockStore(context: Context, private val clockMillis: () -> Long = Syste
         /** Longest PIN accepted by the local app-lock verifier. */
         const val MAX_PIN_LENGTH = 12
 
+        private val DEFAULT_WALL_CLOCK: () -> Long = System::currentTimeMillis
         private const val PREFERENCES_NAME = "mangossh-app-lock"
         private const val KEY_PIN_SALT = "pin_salt"
         private const val KEY_PIN_HASH = "pin_hash"
         private const val KEY_PIN_LENGTH = "pin_length"
         private const val KEY_BIOMETRIC_ENABLED = "biometric_enabled"
         private const val KEY_AUTO_LOCK_DELAY = "auto_lock_delay"
+        private const val KEY_PIN_FAILURES = "pin_failures"
+        private const val KEY_PIN_BLOCKED_UNTIL = "pin_blocked_until"
+        private const val KEY_PIN_BLOCKED_UNTIL_ELAPSED = "pin_blocked_until_elapsed"
+        private const val KEY_PIN_BOOT_COUNT = "pin_boot_count"
+        private const val KEY_PIN_LAST_FAILURE_WALL = "pin_last_failure_wall"
         private const val SALT_BYTES = 16
         private const val KEY_BITS = 256
         private const val PBKDF2_ITERATIONS = 310_000
+
+        private fun readBootCount(context: Context): Int = runCatching {
+            Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+        }.getOrDefault(-1)
     }
 }
 

@@ -58,4 +58,19 @@ class DocumentPickerRequestsTest {
         assertFalse(requests.finish(first))
         assertFalse(requests.finish(second))
     }
+
+    @Test fun staleExemptionExpiresAfterBoundAndBackgroundedAtSurvivesOnAccessState() {
+        var now = 1_000L
+        val access = AppAccessState(false)
+        access.setBackgroundedAt(500L)
+        val requests = DocumentPickerRequests(access, elapsedClock = { now }) { access.setBackgroundedAt(null) }
+        val token = requests.begin()
+        assertNull(access.getBackgroundedAt())
+        assertFalse(requests.expireIfOlderThan(120_000L))
+        assertTrue(requests.active)
+        now += 120_000L
+        assertTrue(requests.expireIfOlderThan(120_000L))
+        assertFalse(requests.active)
+        assertFalse(requests.finish(token))
+    }
 }

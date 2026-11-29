@@ -15,4 +15,16 @@ class PinBackoffTest {
         assertEquals(900_000L, state.remainingMillis(state.blockedUntilMillis - 900_000))
         assertEquals(0L, state.remainingMillis(state.blockedUntilMillis))
     }
+
+    @Test fun sameBootMonotonicDeadlineIgnoresWallClockChangesAndBackwardJumpsNeverFreeze() {
+        var state = PinBackoff()
+        repeat(5) { state = state.failed(wallNow = 100_000L, elapsedNow = 5_000L, currentBootCount = 7) }
+        // Advancing wall clock by an hour on the same boot does not clear the 30s monotonic cooldown.
+        assertEquals(30_000L, state.remainingMillis(wallNow = 4_000_000L, elapsedNow = 5_000L, currentBootCount = 7))
+        assertEquals(10_000L, state.remainingMillis(wallNow = 4_000_000L, elapsedNow = 25_000L, currentBootCount = 7))
+        assertEquals(0L, state.remainingMillis(wallNow = 4_000_000L, elapsedNow = 35_000L, currentBootCount = 7))
+
+        // Across a reboot when the RTC stepped backward 2 hours, cooldown stays bounded to 30s, not 15m.
+        assertEquals(30_000L, state.remainingMillis(wallNow = 1_000L, elapsedNow = 500L, currentBootCount = 8))
+    }
 }

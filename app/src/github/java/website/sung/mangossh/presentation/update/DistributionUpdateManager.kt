@@ -7,6 +7,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -146,14 +147,23 @@ internal class DistributionUpdateManager(
 
             is AppUpdateDownloadResult.Success -> {
                 phase.value = UpdatePhase.Verifying(release)
-                val verifiedFile = withContext(Dispatchers.IO) {
-                    val promoted = files.promote(result.file, release.tag) ?: return@withContext null
-                    promoted.takeIf { application.archiveMatchesInstalledSigner(it) }
+                var verifiedFile: java.io.File? = null
+                try {
+                    verifiedFile = withContext(Dispatchers.IO) {
+                        if (!application.archiveMatchesInstalledSigner(result.file)) return@withContext null
+                        files.promote(result.file, release.tag)
+                    }
+                } finally {
+                    if (verifiedFile == null) {
+                        withContext(NonCancellable + Dispatchers.IO) {
+                            result.file.delete()
+                            files.purgeExcept(null)
+                        }
+                    }
                 }
                 phase.value = if (verifiedFile != null) {
                     UpdatePhase.ReadyToInstall(release)
                 } else {
-                    withContext(Dispatchers.IO) { files.purgeExcept(null) }
                     UpdatePhase.Failed(uiText(R.string.app_update_failed_signature_mismatch), release)
                 }
             }

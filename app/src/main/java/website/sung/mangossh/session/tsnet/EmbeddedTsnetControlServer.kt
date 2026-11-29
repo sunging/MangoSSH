@@ -39,7 +39,9 @@ internal object EmbeddedTsnetControlServer {
         val host = uri.host?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return null
         if (uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return null
         val path = uri.rawPath.orEmpty().trimEnd('/')
-        val port = uri.port.takeUnless { it == HTTPS_PORT } ?: -1
+        val rawPort = uri.port
+        if (rawPort != -1 && rawPort !in 1..65535) return null
+        val port = rawPort.takeUnless { it == HTTPS_PORT } ?: -1
         if (path.isEmpty() && port == -1 && host in DEFAULT_SERVER_HOSTS) return ""
         val portSuffix = if (port == -1) "" else ":$port"
         return "https://$host$portSuffix$path"

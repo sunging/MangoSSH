@@ -1523,7 +1523,7 @@ class MangoSshViewModel @JvmOverloads constructor(
             return
         }
         val config = WebDavConfig(normalizedEndpoint, username.trim(), password, normalizedFileName)
-        if (runCatching { WebDavClient().validate(config) }.isFailure) {
+        if (runCatching { WebDavClient.validateConfig(config) }.isFailure) {
             _userMessage.value = uiText(R.string.message_webdav_invalid_configuration)
             return
         }
