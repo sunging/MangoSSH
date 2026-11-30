@@ -68,10 +68,12 @@ class SessionForegroundService : Service() {
     /** Start id of the most recent [onStartCommand]; [NO_START_ID] until one arrives. */
     private var latestStartId = NO_START_ID
 
+    private val runtime
+        get() = (application as MangoSshApplication).sessionRuntime
     private val sessionController
-        get() = (application as MangoSshApplication).sessionRuntime.sessionController
+        get() = runtime.sessionController
     private val embeddedTsnetManager
-        get() = (application as MangoSshApplication).sessionRuntime.embeddedTsnetManager
+        get() = runtime.embeddedTsnetManager
     private val appForegroundState
         get() = (application as MangoSshApplication).appForegroundState
 
@@ -106,6 +108,36 @@ class SessionForegroundService : Service() {
                 WorkSnapshot(sessions, tsnetRequired, uiForeground, activeTransfers, forwards)
             }.collect { work ->
                 renderWork(work.sessions, work.tsnetRequired, work.uiForeground, work.activeTransfers, work.forwards)
+            }
+        }
+        val appLockStore = website.sung.mangossh.security.AppLockStore(applicationContext)
+        serviceScope.launch {
+            combine(
+                sessionController.forwardAuthorization,
+                sessionController.portForwards,
+                runtime.accessState.locked,
+                appForegroundState.foreground,
+            ) { requests, forwards, locked, uiForeground ->
+                if (uiForeground) return@combine false
+                val reauthDisabled = appLockStore.configuration().reauthentication ==
+                    website.sung.mangossh.security.ReauthenticationMode.DISABLED
+                val profiles = runtime.vault.snapshot.value.profiles
+                var needsUi = locked && forwards.any { it.phase == PortForwardRuntimePhase.WAITING_FOR_OPERATION }
+                requests.forEach { request ->
+                    val profile = profiles.firstOrNull { it.id == request.profileId }
+                    val canAutoApprove = !locked && profile != null && (
+                        profile.requireReauthentication == false ||
+                            (profile.requireReauthentication == null && reauthDisabled)
+                        )
+                    if (canAutoApprove) {
+                        sessionController.respondToForwardAuthorization(request.id, true)
+                    } else {
+                        needsUi = true
+                    }
+                }
+                needsUi
+            }.collect { notify ->
+                renderForwardAuthNotification(notify)
             }
         }
     }
@@ -247,6 +279,30 @@ class SessionForegroundService : Service() {
         if (latestStartId == NO_START_ID) stopSelf() else stopSelf(latestStartId)
     }
 
+    private fun renderForwardAuthNotification(visible: Boolean) {
+        runCatching {
+            val manager = getSystemService(NotificationManager::class.java)
+            if (visible) {
+                manager.notify(FORWARD_AUTH_NOTIFICATION_ID, buildForwardAuthNotification())
+            } else {
+                manager.cancel(FORWARD_AUTH_NOTIFICATION_ID)
+            }
+        }.onFailure { error -> MangoLog.warn(MangoLogEvent.SESSION_TEARDOWN_FAILED, error) }
+    }
+
+    private fun buildForwardAuthNotification(): Notification = NotificationCompat.Builder(this, CHANNEL_ID)
+        .setSmallIcon(R.mipmap.ic_launcher)
+        .setContentTitle(appString(R.string.port_forward_auth_notification_title))
+        .setContentText(appString(R.string.port_forward_auth_notification_text))
+        .setContentIntent(summaryPendingIntent())
+        .setAutoCancel(true)
+        .setOnlyAlertOnce(true)
+        .setCategory(NotificationCompat.CATEGORY_STATUS)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        .setPublicVersion(buildPublicNotification())
+        .build()
+
     private fun buildSummaryNotification(tsnetOnly: Boolean): Notification = NotificationCompat.Builder(this, CHANNEL_ID)
         .setSmallIcon(R.mipmap.ic_launcher)
         .setContentTitle(appString(R.string.active_sessions_notification_title))
@@ -326,6 +382,7 @@ class SessionForegroundService : Service() {
 
     private fun clearSessionNotifications() {
         val manager = getSystemService(NotificationManager::class.java)
+        manager.cancel(FORWARD_AUTH_NOTIFICATION_ID)
         sessionNotificationIds.values.forEach { notificationId -> manager.cancel(notificationId) }
         sessionNotificationIds.clear()
     }
@@ -363,6 +420,7 @@ class SessionForegroundService : Service() {
         private const val CHANNEL_ID = "active_ssh_sessions"
         private const val GROUP_KEY = "website.sung.mangossh.active_sessions"
         private const val SUMMARY_NOTIFICATION_ID = 4101
+        private const val FORWARD_AUTH_NOTIFICATION_ID = 4102
         private const val FIRST_SESSION_NOTIFICATION_ID = 4200
         private const val SUMMARY_PENDING_INTENT_REQUEST_CODE = 4101
 

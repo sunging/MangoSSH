@@ -147,6 +147,7 @@ class MangoSshViewModel @JvmOverloads constructor(
     private val terminalBehaviorStore = runtime.terminalBehavior
     private val terminalShortcutStore = runtime.terminalShortcuts
     private val appThemeStore = runtime.appTheme
+    private val screenSecurityStore = runtime.screenSecurity
     private val connectionPreferencesStore = runtime.connectionPreferences
     internal val backupCoordinator: website.sung.mangossh.data.vault.BackupCoordinator = website.sung.mangossh.data.vault.BackupCoordinator(
         application, vault, viewModelScope,
@@ -208,8 +209,8 @@ class MangoSshViewModel @JvmOverloads constructor(
         .map { it.snippets.sortedBy { snippet -> snippet.label.lowercase() } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val webDavConfig = vault.snapshot
-        .map { it.webDavConfig }
+    val webDavSummary = vault.snapshot
+        .map { it.webDavConfig?.toSummary() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val portForwardRules = vault.snapshot
@@ -309,6 +310,7 @@ class MangoSshViewModel @JvmOverloads constructor(
     val terminalBehavior = terminalBehaviorStore.behavior
     val terminalShortcuts = terminalShortcutStore.config
     val appTheme = appThemeStore.preferences
+    val blockScreenshots = screenSecurityStore.blockScreenshots
     val connectionPreferences = connectionPreferencesStore.preferences
 
     /** Installed package version name, read from the platform rather than BuildConfig, for the About page. */
@@ -459,8 +461,9 @@ class MangoSshViewModel @JvmOverloads constructor(
         }
         viewModelScope.launch {
             var handled: String? = null
-            sessionController.forwardAuthorization.collect { requests ->
-                val request = requests.firstOrNull()
+            combine(sessionController.forwardAuthorization, runtime.accessState.locked) { requests, locked ->
+                if (locked) null else requests.firstOrNull()
+            }.collect { request ->
                 if (request != null && request.id != handled) {
                     handled = request.id
                     authorizeForwardRequest(request)
@@ -1166,21 +1169,21 @@ class MangoSshViewModel @JvmOverloads constructor(
         return open
     }
 
-    /** Uploads a selected document into the directory currently being browsed. */
-    fun uploadToRemoteBrowser(source: Uri, displayName: String) {
-        val current = _remoteBrowser.value ?: return
+    /** Uploads a selected document into the session and directory that launched the picker. */
+    fun uploadToRemoteBrowser(sessionId: String, remoteDirectory: String, source: Uri, displayName: String) {
+        if (!pickerSessionStillOpen(sessionId)) return
         runCatching {
-            sessionController.uploadRemoteFile(current.sessionId, source, displayName, current.path)
+            sessionController.uploadRemoteFile(sessionId, source, displayName, remoteDirectory)
         }.onFailure { error ->
             _userMessage.value = sessionController.remoteFileMessage(error).toUiText()
         }
     }
 
-    /** Uploads a selected local folder into the directory currently being browsed. */
-    fun uploadDirectoryToRemoteBrowser(sourceTree: Uri, displayName: String) {
-        val current = _remoteBrowser.value ?: return
+    /** Uploads a selected local folder into the session and directory that launched the picker. */
+    fun uploadDirectoryToRemoteBrowser(sessionId: String, remoteDirectory: String, sourceTree: Uri, displayName: String) {
+        if (!pickerSessionStillOpen(sessionId)) return
         runCatching {
-            sessionController.uploadRemoteDirectory(current.sessionId, sourceTree, displayName, current.path)
+            sessionController.uploadRemoteDirectory(sessionId, sourceTree, displayName, remoteDirectory)
         }.onFailure { error ->
             _userMessage.value = sessionController.remoteFileMessage(error).toUiText()
         }
@@ -1543,23 +1546,30 @@ class MangoSshViewModel @JvmOverloads constructor(
         username: String,
         password: String,
         remoteFileName: String,
+        operation: EditorSaveOperation = EditorSaveOperation(),
     ) {
+        if (!operation.begin()) return
         val normalizedEndpoint = endpoint.trim().trimEnd('/')
         val normalizedFileName = remoteFileName.trim().trimStart('/')
         if (!normalizedEndpoint.startsWith("https://") || username.isBlank() || normalizedFileName.isBlank()) {
-            _userMessage.value = uiText(R.string.message_webdav_fields_required)
+            operation.finish(uiText(R.string.message_webdav_fields_required))
             return
         }
-        val config = WebDavConfig(normalizedEndpoint, username.trim(), password, normalizedFileName)
+        val effectivePassword = if (password.isEmpty()) vault.snapshot.value.webDavConfig?.password.orEmpty() else password
+        val config = WebDavConfig(normalizedEndpoint, username.trim(), effectivePassword, normalizedFileName)
         if (runCatching { WebDavClient.validateConfig(config) }.isFailure) {
-            _userMessage.value = uiText(R.string.message_webdav_invalid_configuration)
+            operation.finish(uiText(R.string.message_webdav_invalid_configuration))
             return
         }
         backupCoordinator.changeWebDavConfig(config)
+        operation.finish(null)
     }
 
     /** Removes the destination through the same approval path as a destination edit. */
     fun clearWebDavConfig() = backupCoordinator.changeWebDavConfig(null)
+
+    /** Toggles device-local screenshot and recents-thumbnail blocking. */
+    fun setBlockScreenshots(enabled: Boolean) = screenSecurityStore.setBlockScreenshots(enabled)
 
     /** PIN derivation and grant ownership are shared with isolated security regression fixtures. */
     fun configureAppPin(pin: String) = appLockCoordinator.configurePin(pin)

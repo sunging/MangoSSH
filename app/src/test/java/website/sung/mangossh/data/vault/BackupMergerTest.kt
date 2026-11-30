@@ -100,4 +100,15 @@ class BackupMergerTest {
             )
         }
     }
+
+    @Test fun webDavSummaryOmitsPasswordSecret() {
+        val secret = "super-secret-${java.util.UUID.randomUUID()}"
+        val summary = WebDavConfig("https://dav.example.com/vault", "alice", secret, "backup.mssh").toSummary()
+        assertEquals("https://dav.example.com/vault", summary.endpoint)
+        assertEquals("alice", summary.username)
+        assertEquals("backup.mssh", summary.remoteFileName)
+        assertTrue(summary.hasPassword)
+        assertFalse(summary.toString().contains(secret))
+        assertFalse(WebDavConfig("https://dav.example.com/vault", "alice", "").toSummary().hasPassword)
+    }
 }

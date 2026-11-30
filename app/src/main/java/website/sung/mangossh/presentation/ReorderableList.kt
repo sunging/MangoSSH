@@ -32,14 +32,16 @@ fun rememberReorderableListState(
     isReorderableKey: (Any) -> Boolean,
     onMove: (fromIndex: Int, toIndex: Int) -> Unit,
     onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit = {},
 ): ReorderableListState {
     val scope = rememberCoroutineScope()
     return remember(listState) {
-        ReorderableListState(listState, scope, isReorderableKey, onMove, onDragEnd)
+        ReorderableListState(listState, scope, isReorderableKey, onMove, onDragEnd, onDragCancel)
     }.also {
         it.isReorderableKey = isReorderableKey
         it.onMove = onMove
         it.onDragEnd = onDragEnd
+        it.onDragCancel = onDragCancel
     }
 }
 
@@ -49,10 +51,12 @@ class ReorderableListState internal constructor(
     isReorderableKey: (Any) -> Boolean,
     onMove: (fromIndex: Int, toIndex: Int) -> Unit,
     onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit,
 ) {
     internal var isReorderableKey: (Any) -> Boolean = isReorderableKey
     internal var onMove: (fromIndex: Int, toIndex: Int) -> Unit = onMove
     internal var onDragEnd: () -> Unit = onDragEnd
+    internal var onDragCancel: () -> Unit = onDragCancel
 
     var draggingKey by mutableStateOf<Any?>(null)
         private set
@@ -91,10 +95,16 @@ class ReorderableListState internal constructor(
         autoScrollNearEdges(draggedCenter)
     }
 
-    internal fun onDragEndOrCancel() {
+    internal fun onDragEnd() {
         draggingKey = null
         dragOffset = 0f
-        onDragEnd()
+        onDragEnd.invoke()
+    }
+
+    internal fun onDragCancel() {
+        draggingKey = null
+        dragOffset = 0f
+        onDragCancel.invoke()
     }
 
     private fun autoScrollNearEdges(draggedCenter: Float) {
@@ -122,7 +132,7 @@ fun Modifier.dragReorderable(state: ReorderableListState, key: Any): Modifier = 
             change.consume()
             state.onDrag(dragAmount.y)
         },
-        onDragEnd = { state.onDragEndOrCancel() },
-        onDragCancel = { state.onDragEndOrCancel() },
+        onDragEnd = { state.onDragEnd() },
+        onDragCancel = { state.onDragCancel() },
     )
 }

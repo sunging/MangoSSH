@@ -118,7 +118,14 @@ internal fun HostsScreen(
                 ordered.add(toIndex, ordered.removeAt(fromIndex))
             }
         },
-        onDragEnd = { onReorderHosts(ordered.map { it.id }) },
+        onDragEnd = {
+            val ids = ordered.map { it.id }
+            if (ids != hosts.map { it.id }) onReorderHosts(ids)
+        },
+        onDragCancel = {
+            ordered.clear()
+            ordered.addAll(hosts)
+        },
     )
     LaunchedEffect(hosts) {
         if (reorderState.draggingKey == null) {

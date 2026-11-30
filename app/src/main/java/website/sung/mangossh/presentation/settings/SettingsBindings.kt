@@ -69,6 +69,7 @@ internal fun rememberSettingsCallbacks(
                 onSetAutoLockDelay = viewModel::setAutoLockDelay,
                 onSetReauthentication = viewModel::setReauthentication,
                 onClearEditorDrafts = viewModel::clearEditorDrafts,
+                onSetBlockScreenshots = viewModel::setBlockScreenshots,
             ),
             backup = BackupSettingsCallbacks(
                 onSaveWebDav = viewModel::saveWebDavConfig,

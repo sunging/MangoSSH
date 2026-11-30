@@ -100,8 +100,8 @@ fun RemoteFileBrowserScreen(
     onOpenEntry: (RemoteFileEntry) -> Unit,
     onDownload: (sessionId: String, remotePath: String, destination: Uri) -> Unit,
     onDownloadDirectory: (sessionId: String, remotePath: String, destinationTree: Uri) -> Unit,
-    onUpload: (Uri, String) -> Unit,
-    onUploadDirectory: (Uri, String) -> Unit,
+    onUpload: (sessionId: String, remoteDirectory: String, source: Uri, displayName: String) -> Unit,
+    onUploadDirectory: (sessionId: String, remoteDirectory: String, sourceTree: Uri, displayName: String) -> Unit,
     onDismissPreview: () -> Unit,
     onClose: () -> Unit,
     onEditText: (String) -> Unit = {},
@@ -140,6 +140,10 @@ fun RemoteFileBrowserScreen(
     var pendingDownloadSession by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDirectoryPath by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDirectorySession by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingUploadSession by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingUploadDirectory by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingUploadTreeSession by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingUploadTreeDirectory by rememberSaveable { mutableStateOf<String?>(null) }
     val downloadLauncher = rememberAppDocumentLauncher(
         DownloadDocumentContract(),
     ) { uri ->
@@ -161,24 +165,32 @@ fun RemoteFileBrowserScreen(
         if (uri != null && remotePath != null && sessionId != null) onDownloadDirectory(sessionId, remotePath, uri)
     }
     val uploadLauncher = rememberAppDocumentLauncher(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
+        val sessionId = pendingUploadSession
+        val directory = pendingUploadDirectory
+        pendingUploadSession = null
+        pendingUploadDirectory = null
+        if (uri != null && sessionId != null && directory != null) {
             scope.launch {
                 val name = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     uri.displayName(context)
                 }
-                onUpload(uri, name)
+                onUpload(sessionId, directory, uri, name)
             }
         }
     }
     val directoryUploadLauncher = rememberAppDocumentLauncher(
         ActivityResultContracts.OpenDocumentTree(),
     ) { uri ->
-        if (uri != null) {
+        val sessionId = pendingUploadTreeSession
+        val directory = pendingUploadTreeDirectory
+        pendingUploadTreeSession = null
+        pendingUploadTreeDirectory = null
+        if (uri != null && sessionId != null && directory != null) {
             scope.launch {
                 val name = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     uri.treeDisplayName(context)
                 }
-                onUploadDirectory(uri, name)
+                onUploadDirectory(sessionId, directory, uri, name)
             }
         }
     }
@@ -221,8 +233,16 @@ fun RemoteFileBrowserScreen(
                 busy = operationBusy,
                 onClose = onClose,
                 onHome = onHome,
-                onUploadFile = { uploadLauncher.launch(arrayOf("*/*")) },
-                onUploadFolder = { directoryUploadLauncher.launch(null) },
+                onUploadFile = {
+                    pendingUploadSession = state.sessionId
+                    pendingUploadDirectory = state.path
+                    uploadLauncher.launch(arrayOf("*/*"))
+                },
+                onUploadFolder = {
+                    pendingUploadTreeSession = state.sessionId
+                    pendingUploadTreeDirectory = state.path
+                    directoryUploadLauncher.launch(null)
+                },
                 onTasks = onTasks,
                 onAction = manage,
                 onSelectAll = onSelectAll,

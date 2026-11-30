@@ -65,7 +65,7 @@ class DirectoryDownloadPickerInstrumentedTest {
         compose.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) { MaterialTheme {
                 RemoteFileBrowserScreen(initial, {}, {}, {}, {}, {}, { _, _, _ -> },
-                    { session, path, uri -> results += Triple(session, path, uri) }, { _, _ -> }, { _, _ -> }, {}, {})
+                    { session, path, uri -> results += Triple(session, path, uri) }, { _, _, _, _ -> }, { _, _, _, _ -> }, {}, {})
             } }
         }
         download()
@@ -88,7 +88,7 @@ class DirectoryDownloadPickerInstrumentedTest {
         compose.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) { MaterialTheme {
                 RemoteFileBrowserScreen(state.value, {}, {}, {}, {}, {}, { _, _, _ -> },
-                    { session, path, uri -> results += Triple(session, path, uri) }, { _, _ -> }, { _, _ -> }, {}, {})
+                    { session, path, uri -> results += Triple(session, path, uri) }, { _, _, _, _ -> }, { _, _, _, _ -> }, {}, {})
             } }
         }
         download()
@@ -111,7 +111,7 @@ class DirectoryDownloadPickerInstrumentedTest {
         restoration.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) { MaterialTheme {
                 RemoteFileBrowserScreen(state.value, {}, {}, {}, {}, {}, { _, _, _ -> },
-                    { session, path, uri -> results += Triple(session, path, uri) }, { _, _ -> }, { _, _ -> }, {}, {})
+                    { session, path, uri -> results += Triple(session, path, uri) }, { _, _, _, _ -> }, { _, _, _, _ -> }, {}, {})
             } }
         }
         download()

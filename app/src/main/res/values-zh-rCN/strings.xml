@@ -995,4 +995,13 @@
     <string name="resource_timeout">资源查询超时。</string>
     <string name="resource_connection_unavailable">资源查询连接不可用，请刷新重试。</string>
     <string name="resource_unsupported">资源查询需要 Linux，或具备 PowerShell 5.1 的 Windows，并允许通过 SSH 执行命令。</string>
+    <string name="settings_security_screen_protection_title">禁止截图与最近任务预览</string>
+    <string name="settings_security_screen_protection_summary">在应用打开期间阻止系统截屏、录屏，并隐藏最近任务列表缩略图。</string>
+    <string name="app_lock_disable">停用 PIN 锁</string>
+    <string name="app_lock_disable_confirm_title">停用 PIN 锁？</string>
+    <string name="app_lock_disable_confirm_message">这将清除本设备上的应用 PIN、生物识别解锁以及自动锁定设置。</string>
+    <string name="backup_webdav_password_keep_empty">留空则保留已保存的密码。</string>
+    <string name="port_forward_dynamic_public_bind_warning">监听非本机回环地址将在对应网络接口上暴露未认证的 SOCKS5 代理。</string>
+    <string name="port_forward_auth_notification_title">端口转发等待确认</string>
+    <string name="port_forward_auth_notification_text">请打开 MangoSSH 以确认重新连接受保护的端口转发。</string>
 </resources>

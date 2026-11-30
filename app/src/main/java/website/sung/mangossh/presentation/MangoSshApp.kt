@@ -340,7 +340,8 @@ fun MangoSshApp(
     val activePortForwards by viewModel.activePortForwards.collectAsStateWithLifecycle()
     val scpTransfers by viewModel.scpTransfers.collectAsStateWithLifecycle()
     val resourceStates by viewModel.resourceStates.collectAsStateWithLifecycle()
-    val webDavConfig by viewModel.webDavConfig.collectAsStateWithLifecycle()
+    val webDavSummary by viewModel.webDavSummary.collectAsStateWithLifecycle()
+    val blockScreenshots by viewModel.blockScreenshots.collectAsStateWithLifecycle()
     val backupOperation by viewModel.backupOperation.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val updateCallbacks = remember(viewModel) {
@@ -468,7 +469,10 @@ fun MangoSshApp(
     // abandon the terminal, its prompt dialog, and its emulator view without
     // emitting anything in their place.
     val terminalTarget = activeSessionId
-        ?.let { id -> sessions.firstOrNull { it.id == id } ?: endedTerminals.firstOrNull { it.session.id == id }?.session }
+        ?.let { id ->
+            sessions.firstOrNull { it.id == id && it.kind == SessionKind.TERMINAL }
+                ?: endedTerminals.firstOrNull { it.session.id == id && it.session.kind == SessionKind.TERMINAL }?.session
+        }
         ?.let { session -> viewModel.terminalEmulator(session.id)?.let { session to it } }
     HideTerminalImeOnHostListReturn(
         terminalVisible = terminalTarget != null,
@@ -806,8 +810,8 @@ fun MangoSshApp(
                                         streamingCacheLimitMebibytes = streamingCacheLimitMebibytes,
                                         streamingCacheUsage = streamingCacheUsage,
                                     ),
-                                    security = SecuritySettingsState(lock = appLockConfiguration, lockBusy = appLockBusy),
-                                    backup = BackupSettingsState(vaultStatus = vaultStatus, webDavConfig = webDavConfig, operation = backupOperation),
+                                    security = SecuritySettingsState(lock = appLockConfiguration, lockBusy = appLockBusy, blockScreenshots = blockScreenshots),
+                                    backup = BackupSettingsState(vaultStatus = vaultStatus, webDavSummary = webDavSummary, operation = backupOperation),
                                     snippets = SnippetSettingsState(snippets = snippets),
                                     tsnet = TsnetSettingsState(
                                         status = embeddedTsnetStatus,
@@ -1575,6 +1579,8 @@ private fun PortForwardsScreen(
     }
 }
 
+private val LOOPBACK_BIND_HOSTS = setOf("127.0.0.1", "localhost", "::1")
+
 /** Edits forwarding endpoints without overwriting saved or user-entered addresses. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -1640,6 +1646,9 @@ internal fun PortForwardRuleDialog(
                     value = bindHost,
                     onValueChange = { bindHost = it },
                     label = { Text(stringResource(if (type == PortForwardType.REMOTE) R.string.port_forward_server_bind else R.string.port_forward_phone_bind)) },
+                    supportingText = if (type == PortForwardType.DYNAMIC && bindHost.trim().let { it.isNotEmpty() && it.lowercase() !in LOOPBACK_BIND_HOSTS }) {
+                        { Text(stringResource(R.string.port_forward_dynamic_public_bind_warning), color = MaterialTheme.colorScheme.error) }
+                    } else null,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("forward_bind_address"),
                 )
