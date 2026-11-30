@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
 package website.sung.mangossh.presentation
 
 import android.net.Uri
@@ -26,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import website.sung.mangossh.R
 import website.sung.mangossh.data.keys.KeyEditRequest
 import website.sung.mangossh.data.keys.KeyPassphraseChange
+import website.sung.mangossh.data.keys.SshKeyGenerationType
 import website.sung.mangossh.data.vault.SshKeySummary
 
 /** Which half of a stored key pair an export carries. */
@@ -285,6 +288,208 @@ internal fun EditKeyDialog(
                 },
             ) {
                 Text(stringResource(R.string.common_save))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
+    )
+}
+
+@Composable
+internal fun GenerateKeyDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (type: SshKeyGenerationType, label: String, passphrase: String, rememberPassphrase: Boolean) -> Unit,
+) {
+    var algorithm by rememberSaveable { mutableStateOf(KeyGenerationAlgorithm.ED25519) }
+    var keyLength by rememberSaveable { mutableIntStateOf(algorithm.defaultLength) }
+    var label by rememberSaveable {
+        mutableStateOf(defaultGeneratedKeyLabel(algorithm, keyLength))
+    }
+    // Passphrases stay out of saved instance state.
+    var passphrase by remember { mutableStateOf("") }
+    var confirmation by remember { mutableStateOf("") }
+    var rememberPassphrase by rememberSaveable { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.ui_generate_ssh_key)) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                KeyGenerationDropdown(
+                    label = stringResource(R.string.ui_key_algorithm),
+                    selected = algorithm,
+                    options = KeyGenerationAlgorithm.entries,
+                    displayText = KeyGenerationAlgorithm::uiLabel,
+                    onSelected = { selected ->
+                        val previousDefault = defaultGeneratedKeyLabel(algorithm, keyLength)
+                        algorithm = selected
+                        keyLength = selected.defaultLength
+                        if (label == previousDefault) {
+                            label = defaultGeneratedKeyLabel(algorithm, keyLength)
+                        }
+                    },
+                )
+                KeyGenerationDropdown(
+                    label = stringResource(R.string.ui_key_length),
+                    selected = keyLength,
+                    options = algorithm.availableLengths,
+                    displayText = Int::toString,
+                    onSelected = { selected ->
+                        val previousDefault = defaultGeneratedKeyLabel(algorithm, keyLength)
+                        keyLength = selected
+                        if (label == previousDefault) {
+                            label = defaultGeneratedKeyLabel(algorithm, keyLength)
+                        }
+                    },
+                )
+                OutlinedTextField(
+                    value = label,
+                    onValueChange = { label = it },
+                    label = { Text(stringResource(R.string.ui_key_name)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                NewPassphraseFields(passphrase, { passphrase = it }, confirmation, { confirmation = it },
+                    stringResource(R.string.ui_key_passphrase_optional))
+                RememberPassphraseRow(rememberPassphrase && passphrase.isNotEmpty(), passphrase.isNotEmpty()) {
+                    rememberPassphrase = it
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = passphrase == confirmation,
+                onClick = {
+                    onConfirm(algorithm.toGenerationType(keyLength), label.trim(), passphrase,
+                        rememberPassphrase && passphrase.isNotEmpty())
+                },
+            ) {
+                Text(stringResource(R.string.ui_generate))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
+    )
+}
+
+@Composable
+private fun <T> KeyGenerationDropdown(
+    label: String,
+    selected: T,
+    options: List<T>,
+    displayText: (T) -> String,
+    onSelected: (T) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+    ) {
+        OutlinedTextField(
+            value = displayText(selected),
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            modifier = Modifier
+                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                .fillMaxWidth(),
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(displayText(option)) },
+                    onClick = {
+                        onSelected(option)
+                        expanded = false
+                    },
+                )
+            }
+        }
+    }
+}
+
+private enum class KeyGenerationAlgorithm(
+    val defaultLength: Int,
+    val availableLengths: List<Int>,
+) {
+    ED25519(256, listOf(256)),
+    ECDSA(256, listOf(256, 384, 521)),
+    RSA(3072, listOf(2048, 3072, 4096));
+
+    fun uiLabel(): String = when (this) {
+        ED25519 -> "Ed25519"
+        ECDSA -> "ECDSA"
+        RSA -> "RSA"
+    }
+
+    fun toGenerationType(keyLength: Int): SshKeyGenerationType = when (this) {
+        ED25519 -> SshKeyGenerationType.ED25519
+        ECDSA -> when (keyLength) {
+            256 -> SshKeyGenerationType.ECDSA_P256
+            384 -> SshKeyGenerationType.ECDSA_P384
+            521 -> SshKeyGenerationType.ECDSA_P521
+            else -> error("Unsupported ECDSA key length: $keyLength")
+        }
+        RSA -> when (keyLength) {
+            2048 -> SshKeyGenerationType.RSA_2048
+            3072 -> SshKeyGenerationType.RSA_3072
+            4096 -> SshKeyGenerationType.RSA_4096
+            else -> error("Unsupported RSA key length: $keyLength")
+        }
+    }
+}
+
+private fun defaultGeneratedKeyLabel(algorithm: KeyGenerationAlgorithm, keyLength: Int): String =
+    when (algorithm) {
+        KeyGenerationAlgorithm.ED25519 -> "MangoSSH Ed25519"
+        KeyGenerationAlgorithm.ECDSA -> "MangoSSH ECDSA P-$keyLength"
+        KeyGenerationAlgorithm.RSA -> "MangoSSH RSA $keyLength"
+    }
+
+@Composable
+internal fun ImportKeyDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (label: String, passphrase: String, rememberPassphrase: Boolean) -> Unit,
+) {
+    val defaultLabel = stringResource(R.string.ui_imported_private_key)
+    var label by rememberSaveable { mutableStateOf(defaultLabel) }
+    // The passphrase stays out of saved instance state, like the key contents themselves.
+    var passphrase by remember { mutableStateOf("") }
+    var rememberPassphrase by rememberSaveable { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.ui_import_private_key)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    stringResource(R.string.ui_openssh_and_pem_private_keys_are_supported_leave_the_passphrase_blank_fo),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(
+                    value = label,
+                    onValueChange = { label = it },
+                    label = { Text(stringResource(R.string.ui_key_name)) },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = passphrase,
+                    onValueChange = { passphrase = it },
+                    label = { Text(stringResource(R.string.ui_private_key_passphrase_optional)) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                )
+                RememberPassphraseRow(rememberPassphrase && passphrase.isNotEmpty(), passphrase.isNotEmpty()) {
+                    rememberPassphrase = it
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(label.trim(), passphrase, rememberPassphrase && passphrase.isNotEmpty()) }) {
+                Text(stringResource(R.string.ui_import))
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },

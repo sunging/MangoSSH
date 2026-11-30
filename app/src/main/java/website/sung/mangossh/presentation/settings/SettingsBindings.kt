@@ -29,7 +29,7 @@ internal fun rememberSettingsCallbacks(
     tsnetDeviceActions: TsnetDeviceActions,
 ): SettingsCallbacks {
     val context = LocalContext.current
-    return remember(viewModel, onSetAppLanguage, onRemoveSnippet, tsnetDeviceActions) {
+    return remember(viewModel, context, onSetAppLanguage, onRemoveSnippet, tsnetDeviceActions) {
         SettingsCallbacks(
             appearance = AppearanceSettingsCallbacks(
                 onSetLanguage = onSetAppLanguage,
