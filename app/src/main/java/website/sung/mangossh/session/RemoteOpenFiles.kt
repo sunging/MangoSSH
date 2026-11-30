@@ -77,9 +77,13 @@ internal class RemoteOpenCache(
     private val root: File,
     private val availableBytes: () -> Long,
     private val now: () -> Long = System::currentTimeMillis,
+    private val maxCacheBytes: Long = DEFAULT_MAX_CACHE_BYTES,
 ) {
+    private val cacheLock = Any()
+
     /** Creates the destination for a [size]-byte download, or fails when storage is short. */
-    fun newFile(name: String, size: Long?): File {
+    fun newFile(name: String, size: Long?): File = synchronized(cacheLock) {
+        trimToBudget(reserveBytes = size ?: 0L)
         val needed = (size ?: 0L) + RESERVE_BYTES
         val available = availableBytes()
         if (needed > available) throw OpenCacheSpaceException(needed - available)
@@ -90,13 +94,31 @@ internal class RemoteOpenCache(
 
     /** Deletes a download that failed or was cancelled. */
     fun discard(file: File) {
-        file.parentFile?.takeIf { it.parentFile == root }?.deleteRecursively()
+        synchronized(cacheLock) {
+            file.parentFile?.takeIf { it.parentFile == root }?.deleteRecursively()
+        }
     }
 
-    /** Removes entries older than [maxAgeMillis]. */
+    /** Removes entries older than [maxAgeMillis], then enforces [maxCacheBytes]. */
     fun prune(maxAgeMillis: Long) {
-        val cutoff = now() - maxAgeMillis
-        root.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.deleteRecursively() }
+        synchronized(cacheLock) {
+            val cutoff = now() - maxAgeMillis
+            root.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.deleteRecursively() }
+            trimToBudget(reserveBytes = 0L)
+        }
+    }
+
+    private fun trimToBudget(reserveBytes: Long) {
+        val entries = root.listFiles()?.filter { it.isDirectory }
+            ?.map { dir -> dir to dir.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
+            ?.sortedBy { (dir, _) -> dir.lastModified() }
+            ?: return
+        var total = entries.sumOf { it.second }
+        val limit = (maxCacheBytes - reserveBytes).coerceAtLeast(0L)
+        for ((dir, bytes) in entries) {
+            if (total <= limit) break
+            if (dir.deleteRecursively()) total -= bytes
+        }
     }
 
     companion object {
@@ -105,6 +127,9 @@ internal class RemoteOpenCache(
 
         /** Free space left for the rest of the system after a download. */
         const val RESERVE_BYTES = 64L * 1024 * 1024
+
+        /** Maximum retained remote-open cache size before oldest entries are evicted. */
+        const val DEFAULT_MAX_CACHE_BYTES = 128L * 1024 * 1024
     }
 }
 

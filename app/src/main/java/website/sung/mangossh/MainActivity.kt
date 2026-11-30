@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.os.Build
 import android.view.KeyEvent
+import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -65,12 +66,23 @@ class MainActivity : AppCompatActivity() {
         enableEdgeToEdge()
         setContent {
             val themePreferences by mangoViewModel.appTheme.collectAsStateWithLifecycle()
+            val blockScreenshots by mangoViewModel.blockScreenshots.collectAsStateWithLifecycle()
+            val appLocked by mangoViewModel.appLocked.collectAsStateWithLifecycle()
             val darkTheme = resolveAppDarkTheme(themePreferences)
+            val protectScreen = blockScreenshots || appLocked
             // enableEdgeToEdge() above already ran with system-only dark-mode detection, before
             // the persisted theme preference could be read. Re-running it here with an explicit
             // detectDarkMode keeps system-bar icon contrast correct when the app theme opposes
             // the device theme (e.g. Light forced on a Dark system).
             SideEffect {
+                if (protectScreen) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    setRecentsScreenshotEnabled(!protectScreen)
+                }
                 enableEdgeToEdge(
                     statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { darkTheme },
                     navigationBarStyle = SystemBarStyle.auto(NAVIGATION_BAR_LIGHT_SCRIM, NAVIGATION_BAR_DARK_SCRIM) { darkTheme },

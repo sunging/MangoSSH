@@ -80,6 +80,21 @@ class RemoteOpenFilesTest {
         assertFalse(fresh.parentFile!!.exists())
     }
 
+    @Test fun cacheBudgetEvictsOldestEntriesFirst() {
+        var now = 1_000_000L
+        val cache = RemoteOpenCache(root, availableBytes = { Long.MAX_VALUE }, now = { now }, maxCacheBytes = 100L)
+        val oldest = cache.newFile("a.bin", 40).apply { writeBytes(ByteArray(40)) }
+        oldest.parentFile!!.setLastModified(now)
+        now += 1_000L
+        val middle = cache.newFile("b.bin", 40).apply { writeBytes(ByteArray(40)) }
+        middle.parentFile!!.setLastModified(now)
+        now += 1_000L
+        val newest = cache.newFile("c.bin", 30)
+        assertFalse(oldest.exists())
+        assertTrue(middle.exists())
+        assertTrue(newest.parentFile!!.exists())
+    }
+
     @Test fun streamingCacheChoicesKeepAnOffGridStoredValue() {
         assertEquals(StreamingPreferencesStore.CACHE_LIMIT_CHOICES_MIB, StreamingPreferencesStore.cacheLimitChoices(64))
         assertTrue(48 in StreamingPreferencesStore.cacheLimitChoices(48))

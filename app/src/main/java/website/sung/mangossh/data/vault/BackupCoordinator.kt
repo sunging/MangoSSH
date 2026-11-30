@@ -139,7 +139,7 @@ internal class BackupCoordinator(
                 prepared.bytes.fill(0)
                 export = null
                 preparedExpiration?.cancel()
-                update { it.copy(exportReady = false) }
+                clearTransientState(prepared.approval.epoch) { it.copy(exportReady = false) }
             }
         }
     }
@@ -343,7 +343,7 @@ internal class BackupCoordinator(
             current?.bytes?.fill(0)
             clearUpload()
             preparedExpiration?.cancel()
-            update { it.copy(remoteConflictId = null) }
+            clearTransientState(approval.epoch) { it.copy(remoteConflictId = null) }
         }
     }
 
@@ -491,6 +491,12 @@ internal class BackupCoordinator(
             throw BackupException(BackupFailure.CHANGED)
         }
         if (!approvalIsLive(approval)) throw BackupException(BackupFailure.LOCKED)
+    }
+
+    /** Clears transient backup flags without checking lock state inside `finally` cleanup paths. */
+    @Synchronized
+    private fun clearTransientState(epoch: Long, updateState: (BackupOperationState) -> BackupOperationState) {
+        if (generation == epoch) mutable.value = updateState(mutable.value)
     }
 
     private suspend fun update(transform: (BackupOperationState) -> BackupOperationState) {

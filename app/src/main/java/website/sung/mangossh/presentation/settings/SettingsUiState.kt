@@ -6,7 +6,7 @@ import website.sung.mangossh.data.vault.CommandSnippet
 import website.sung.mangossh.data.vault.SshKeySummary
 import website.sung.mangossh.data.vault.AuthenticationSummary
 import website.sung.mangossh.data.vault.VaultStatus
-import website.sung.mangossh.data.vault.WebDavConfig
+import website.sung.mangossh.data.vault.WebDavSummary
 import website.sung.mangossh.domain.AppLockDelay
 import website.sung.mangossh.domain.AppThemeMode
 import website.sung.mangossh.domain.AppThemePreferences
@@ -83,13 +83,14 @@ internal data class ConnectionSettingsState(
 internal data class SecuritySettingsState(
     val lock: AppLockConfiguration,
     val lockBusy: Boolean = false,
+    val blockScreenshots: Boolean = false,
 )
 
 /** State shown on the Backup & sync detail page. */
 @Immutable
 internal data class BackupSettingsState(
     val vaultStatus: VaultStatus,
-    val webDavConfig: WebDavConfig?,
+    val webDavSummary: WebDavSummary?,
     val operation: website.sung.mangossh.data.vault.BackupOperationState = website.sung.mangossh.data.vault.BackupOperationState(),
 )
 
@@ -179,11 +180,12 @@ internal data class SecuritySettingsCallbacks(
     val onSetAutoLockDelay: (AppLockDelay) -> Unit,
     val onSetReauthentication: (website.sung.mangossh.security.ReauthenticationMode) -> Unit = {},
     val onClearEditorDrafts: () -> Unit = {},
+    val onSetBlockScreenshots: (Boolean) -> Unit = {},
 )
 
 @Immutable
 internal data class BackupSettingsCallbacks(
-    val onSaveWebDav: (endpoint: String, username: String, password: String, remoteFileName: String) -> Unit,
+    val onSaveWebDav: (endpoint: String, username: String, password: String, remoteFileName: String, operation: website.sung.mangossh.presentation.EditorSaveOperation) -> Unit,
     val onClearWebDav: () -> Unit,
     val onPrepareExport: (String?, Boolean, Boolean) -> Unit,
     val onWriteExport: (android.net.Uri?) -> Unit,

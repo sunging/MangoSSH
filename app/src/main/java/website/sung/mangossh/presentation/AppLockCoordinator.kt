@@ -117,7 +117,8 @@ internal class AppLockCoordinator(
 
     /** Derives the verifier off the main thread and preserves any intervening background lock. */
     fun configurePin(pin: String) {
-        if (busy.value || !authorizeSensitive { configurePin(pin) }) return
+        val requireCurrent = if (configuration.value.pinConfigured) true else null
+        if (busy.value || !authorizeSensitive(override = requireCurrent) { configurePin(pin) }) return
         setBusy(true)
         val generation = access.generation
         val chars = pin.toCharArray()
@@ -137,9 +138,10 @@ internal class AppLockCoordinator(
         }
     }
 
-    /** Disables local protection only after the current sensitive-action policy permits it. */
+    /** Disables local protection only after confirming the existing PIN when one is set. */
     fun clear() {
-        if (busy.value || !authorizeSensitive { clear() }) return
+        val requireCurrent = if (configuration.value.pinConfigured) true else null
+        if (busy.value || !authorizeSensitive(override = requireCurrent) { clear() }) return
         // Invalidate even if a settings screen is removed while a picker or prompt is pending.
         documents.invalidate(); biometricRequest = null
         store.clear(); refresh(); access.setLocked(false)
