@@ -176,7 +176,7 @@ internal fun PinEntry(
         if (!canEdit) return
         scope.launch {
             val clip = clipboard.getClipEntry()?.clipData ?: return@launch
-            val text = clip.getItemAt(0).text ?: return@launch
+            val text = clip.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text ?: return@launch
             // Keep Unicode digits verbatim so existing PINs remain usable.
             val pasteLimit = if (autoSubmitLength == null) MAX_PIN_LENGTH else maxDigits + 1
             val digits = text.asSequence().filter(Char::isDigit).take(pasteLimit).joinToString("")

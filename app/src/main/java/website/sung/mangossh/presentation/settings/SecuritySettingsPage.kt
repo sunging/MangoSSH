@@ -1,8 +1,9 @@
 package website.sung.mangossh.presentation.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
@@ -31,6 +32,7 @@ import website.sung.mangossh.ui.components.SettingsChoiceRow
 import website.sung.mangossh.ui.components.SettingsSwitchRow
 
 /** Security & lock detail page: app PIN, lock-now, biometric unlock, auto-lock delay, and editor drafts. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SecuritySettingsPage(
     state: SecuritySettingsState,
@@ -76,7 +78,10 @@ internal fun SecuritySettingsPage(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     OutlinedButton(onClick = { showPinEditor = true }, enabled = !state.lockBusy) {
                         Text(if (lock.pinConfigured) stringResource(R.string.ui_change_pin) else stringResource(R.string.ui_set_pin))
                     }

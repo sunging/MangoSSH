@@ -52,14 +52,14 @@ runs:
       uses: actions/cache@v6
       with:
         path: build/native/cache
-        key: native-components-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/toolchains.json', 'tools/fdroid-sources.lock', 'native/mosh/recipes/**', 'tools/native/**', 'tools/build-tsnet-android.sh', 'tools/normalize-tsnet-aar.py', 'tools/lib/go-toolchain.sh', 'native/tsnetbridge/**') }}
+        key: native-components-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/toolchains.json', 'tools/fdroid-sources.lock', 'native/mosh/recipes/**', 'tools/native/build.py', 'tools/native/artifacts.py', 'tools/native/state.py', 'tools/native/termlib.py', 'tools/native/gradle-entry.sh', 'tools/build-tsnet-android.sh', 'tools/normalize-tsnet-aar.py', 'tools/generate-tsnet-notices.py', 'tools/lib/*.sh', 'tools/patches/tailscale-*.patch', 'native/tsnetbridge/**') }}
         restore-keys: native-components-v1-${{ runner.os }}-${{ runner.arch }}-
     - name: Restore local component outputs
       if: inputs.component-cache == 'restore'
       uses: actions/cache/restore@v6
       with:
         path: build/native/cache
-        key: native-components-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/toolchains.json', 'tools/fdroid-sources.lock', 'native/mosh/recipes/**', 'tools/native/**', 'tools/build-tsnet-android.sh', 'tools/normalize-tsnet-aar.py', 'tools/lib/go-toolchain.sh', 'native/tsnetbridge/**') }}
+        key: native-components-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/toolchains.json', 'tools/fdroid-sources.lock', 'native/mosh/recipes/**', 'tools/native/build.py', 'tools/native/artifacts.py', 'tools/native/state.py', 'tools/native/termlib.py', 'tools/native/gradle-entry.sh', 'tools/build-tsnet-android.sh', 'tools/normalize-tsnet-aar.py', 'tools/generate-tsnet-notices.py', 'tools/lib/*.sh', 'tools/patches/tailscale-*.patch', 'native/tsnetbridge/**') }}
         restore-keys: native-components-v1-${{ runner.os }}-${{ runner.arch }}-
     - name: Prepare locked source and compiler inputs
       shell: bash

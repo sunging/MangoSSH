@@ -3,6 +3,7 @@ package website.sung.mangossh.presentation
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import kotlinx.coroutines.launch
 import website.sung.mangossh.presentation.rememberAppDocumentLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -119,6 +120,7 @@ fun RemoteFileBrowserScreen(
     operationBusy: Boolean = false,
 ) {
     val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var managementAction by remember(state.sessionId) { mutableStateOf<RemoteManagementAction?>(null) }
     val manage: (RemoteManagementAction) -> Unit = { action ->
         if (action.kind == RemoteOperationKind.DELETE) onOperation(RemoteOperationRequest(state.sessionId, RemoteOperationKind.DELETE, action.paths))
@@ -159,12 +161,26 @@ fun RemoteFileBrowserScreen(
         if (uri != null && remotePath != null && sessionId != null) onDownloadDirectory(sessionId, remotePath, uri)
     }
     val uploadLauncher = rememberAppDocumentLauncher(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) onUpload(uri, uri.displayName(context))
+        if (uri != null) {
+            scope.launch {
+                val name = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    uri.displayName(context)
+                }
+                onUpload(uri, name)
+            }
+        }
     }
     val directoryUploadLauncher = rememberAppDocumentLauncher(
         ActivityResultContracts.OpenDocumentTree(),
     ) { uri ->
-        if (uri != null) onUploadDirectory(uri, uri.treeDisplayName(context))
+        if (uri != null) {
+            scope.launch {
+                val name = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    uri.treeDisplayName(context)
+                }
+                onUploadDirectory(uri, name)
+            }
+        }
     }
     val startDownload: (String) -> Unit = { remotePath ->
         pendingDownloadPath = remotePath

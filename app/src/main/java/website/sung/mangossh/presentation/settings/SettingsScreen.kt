@@ -59,18 +59,19 @@ internal fun SettingsScreen(
     BackHandler(enabled = selectedDestination?.showsBack(twoPane) == true) { viewModel.closeSettingsDestination() }
 
     if (twoPane) {
+        val visible = visibleDestinations(state)
+        val activeDestination = selectedDestination ?: visible.first()
         Row(modifier = modifier.fillMaxSize()) {
             SettingsHub(
                 state = state,
-                selected = selectedDestination?.hubDestination,
+                selected = activeDestination.hubDestination,
                 onOpen = viewModel::openSettingsDestination,
                 modifier = Modifier.width(320.dp).fillMaxHeight(),
             )
             VerticalDivider()
             Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                val visible = visibleDestinations(state)
                 SettingsDetail(
-                    destination = selectedDestination ?: visible.first(),
+                    destination = activeDestination,
                     state = state,
                     callbacks = callbacks,
                 )

@@ -12,16 +12,20 @@ import javax.crypto.spec.PBEKeySpec
 import website.sung.mangossh.domain.AppLockDelay
 
 /** Stores a salted PBKDF2 verifier and its input length; the app PIN is never persisted. */
-class AppLockStore(
+class AppLockStore private constructor(
     context: Context,
-    private val clockMillis: () -> Long = DEFAULT_WALL_CLOCK,
-    private val elapsedMillis: (() -> Long)? = null,
-    private val bootCount: () -> Int = if (elapsedMillis == null && clockMillis !== DEFAULT_WALL_CLOCK) {
-        { -1 }
-    } else {
-        { readBootCount(context.applicationContext) }
-    },
+    private val clockMillis: () -> Long,
+    private val elapsedMillis: (() -> Long)?,
+    private val bootCount: () -> Int,
 ) {
+    /** Keeps default and 2-argument clock injection unambiguous for callers and tests. */
+    constructor(context: Context, clockMillis: () -> Long = DEFAULT_WALL_CLOCK) : this(
+        context = context,
+        clockMillis = clockMillis,
+        elapsedMillis = null,
+        bootCount = if (clockMillis !== DEFAULT_WALL_CLOCK) { { -1 } } else { { readBootCount(context.applicationContext) } },
+    )
+
     private val preferences = context.applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
     private val monotonicClock: () -> Long = elapsedMillis ?: if (clockMillis === DEFAULT_WALL_CLOCK) {
         SystemClock::elapsedRealtime
