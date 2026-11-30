@@ -647,7 +647,7 @@ class SshSessionController internal constructor(
 
     private fun publishForwardIntent(intent: PortForwardRecovery.Intent, phase: PortForwardRuntimePhase, error: Throwable?) {
         val previous = _portForwards.value.firstOrNull { it.runtimeId == intent.runtimeId }
-        val detail = if (error != null) error.toSafeMessage() else context.appString(when (phase) {
+        val detail = if (error != null) error.toSafeSessionMessage(context) else context.appString(when (phase) {
             PortForwardRuntimePhase.WAITING_FOR_NETWORK -> R.string.port_forward_waiting_network
             PortForwardRuntimePhase.RECONNECTING -> R.string.port_forward_reconnecting
             PortForwardRuntimePhase.WAITING_FOR_OPERATION -> R.string.port_forward_waiting_operation
@@ -671,7 +671,7 @@ class SshSessionController internal constructor(
             updatePortForward((previous ?: PortForwardRuntimeState(rule.id, sessionId, rule, PortForwardRuntimePhase.FAILED)).copy(
                 sessionId = sessionId,
                 phase = PortForwardRuntimePhase.FAILED,
-                detail = error.toSafeMessage(),
+                detail = error.toSafeSessionMessage(context),
                 activeConnections = 0,
                 pendingConnections = 0,
                 boundAddress = null,
@@ -1361,7 +1361,7 @@ class SshSessionController internal constructor(
         try {
             prepareConnectionRoute(profile, managed)
             connection.banner = { banner ->
-                    publishNotice(sessionId, "\r\n[MangoSSH] ${banner.sanitizeRemoteBanner()}\r\n")
+                    publishNotice(sessionId, "\r\n[MangoSSH] ${banner.sanitizeRemoteBanner(context)}\r\n")
                 }
             updateSession(
                 sessionId,
@@ -1524,7 +1524,7 @@ class SshSessionController internal constructor(
         try {
             prepareConnectionRoute(profile, managed)
             connection.banner = { banner ->
-                    publishNotice(sessionId, "\r\n[MangoSSH] ${banner.sanitizeRemoteBanner()}\r\n")
+                    publishNotice(sessionId, "\r\n[MangoSSH] ${banner.sanitizeRemoteBanner(context)}\r\n")
                 }
             updateSession(
                 sessionId,
@@ -2460,82 +2460,7 @@ class SshSessionController internal constructor(
         data class Failed(val error: Throwable) : StreamEnd
     }
 
-    private sealed interface ManagedPortForward {
-        /** The listener this rule created; the source of its address and activity. */
-        val handle: SshForward
-
-        fun close() = handle.close()
-
-        /**
-         * What closing proves: a local listener is closed by this app, while a remote
-         * listener's cancellation gets no reply from the server.
-         */
-        val stopOutcome: PortForwardStopOutcome get() = PortForwardStopOutcome.STOPPED
-
-        class Local(override val handle: SshForward) : ManagedPortForward
-
-        class Dynamic(override val handle: SshForward) : ManagedPortForward
-
-        /** Owns the exact listener it created; stopping never looks it up by port. */
-        class Remote(override val handle: SshForward) : ManagedPortForward {
-            override val stopOutcome get() = PortForwardStopOutcome.UNCONFIRMED
-        }
-    }
-
-    /** Retains the host allowlist and checks the session grant before and after user approval. */
-    private class VaultSshAgent(
-        keys: List<StoredSshKey>,
-        keyManager: SshKeyManager,
-        private val authorized: () -> Boolean,
-        private val authorizeSignature: suspend () -> Boolean,
-    ) : SshAgent {
-        private val keys = keys.filter { (!it.requiresPassphrase || it.savedPassphrase != null) && it.algorithm != "ssh-dss" }.mapNotNull { stored ->
-            runCatching { keyManager.decodeKeyPair(stored).let { pair -> Triple(stored.label, SshKeyCodec.publicKey(pair).publicKeyBlob, pair) } }.getOrNull()
-        }
-        override fun identities(): List<SshAgentIdentity> = if (authorized()) keys.map { SshAgentIdentity(it.first, it.second) } else emptyList()
-        override suspend fun keyForSignature(publicKey: ByteArray): KeyPair? = keys.firstOrNull { it.second.contentEquals(publicKey) }?.third
-            ?.takeIf { authorized() && authorizeSignature() && authorized() }
-    }
-
-    private fun Throwable.toSafeMessage(): String = when (this) {
-        is LocalNetworkPermissionDeniedException -> context.appString(R.string.local_network_permission_denied)
-        is java.net.BindException -> context.appString(R.string.port_forward_bind_failed)
-        is website.sung.mangossh.session.ssh.SshFailure -> context.appString(when (category) {
-            website.sung.mangossh.session.ssh.SshFailure.Category.CHANNEL -> R.string.port_forward_bind_failed
-            website.sung.mangossh.session.ssh.SshFailure.Category.HOST_KEY -> R.string.session_ended_connection_failed
-            else -> R.string.session_ended_connection_lost
-        })
-        is SshAuthenticationFailure -> context.appString(when (category) {
-            SshAuthenticationFailure.Category.REJECTED -> R.string.session_ended_authentication_failed
-            SshAuthenticationFailure.Category.NO_MATCHING_METHOD -> R.string.session_ended_authentication_method_unavailable
-            SshAuthenticationFailure.Category.LOCAL_KEY -> R.string.session_ended_authentication_key_failed
-            SshAuthenticationFailure.Category.PROTOCOL -> R.string.session_ended_authentication_protocol_failed
-        })
-        is SshAuthenticationException -> context.appString(R.string.session_ended_authentication_failed)
-        is KeyPassphraseRequiredException -> context.appString(R.string.message_key_passphrase_required)
-        is website.sung.mangossh.data.keys.UnsupportedDsaKeyException -> context.appString(R.string.ssh_dsa_unsupported)
-        is website.sung.mangossh.data.keys.UnsupportedKeyEncryptionException -> context.appString(R.string.ssh_key_encryption_unsupported)
-        else -> context.appString(R.string.session_ended_connection_lost)
-    }
-
-    private fun String.sanitizeRemoteBanner(): String =
-        buildString {
-            this@sanitizeRemoteBanner.forEach { character ->
-                if (character == '\n' || character == '\r' || character == '\t' || !character.isISOControl()) {
-                    append(character)
-                }
-            }
-        }.trim().take(MAX_REMOTE_BANNER_CHARS).ifBlank {
-            context.appString(R.string.authentication_banner_received)
-        }
-
     /** Authentication rejection intentionally carries a user-safe message only. */
-
-    /** Signals that the remote command did not return a valid Mosh bootstrap record. */
-    private class MoshBootstrapException(cause: Throwable? = null) : Exception(cause)
-
-    /** Hides native/asset exception details from terminal UI while preserving them for safe logging. */
-    private class MoshRuntimeException(cause: Throwable) : Exception(cause)
 
     private companion object {
         /** Files opened in another app are kept this long before the next open deletes them. */
@@ -2550,7 +2475,6 @@ class SshSessionController internal constructor(
         const val SSH_STREAM_COUNT = 2
         const val TRUST_APPROVAL = "trust"
         const val MAX_ERROR_LENGTH = 240
-        const val MAX_REMOTE_BANNER_CHARS = 2_048
         const val MAX_RESOURCE_REPORT_CHARS = 32 * 1024
         const val MAX_MOSH_BOOTSTRAP_LINES = 32
         const val TSNET_LOOPBACK_HOST = "127.0.0.1"

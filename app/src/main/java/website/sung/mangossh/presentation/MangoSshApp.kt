@@ -165,15 +165,6 @@ import website.sung.mangossh.presentation.settings.TsnetSettingsState
 import website.sung.mangossh.presentation.settings.rememberSettingsCallbacks
 import website.sung.mangossh.presentation.update.distributionUpdateBadgeDescription
 
-internal sealed interface PendingRemovalRequest {
-    val id: String
-
-    data class Host(override val id: String) : PendingRemovalRequest
-    data class Authentication(override val id: String) : PendingRemovalRequest
-    data class PortForward(override val id: String) : PendingRemovalRequest
-    data class Snippet(override val id: String) : PendingRemovalRequest
-}
-
 @Composable
 fun MangoSshApp(
     viewModel: MangoSshViewModel,
@@ -185,23 +176,10 @@ fun MangoSshApp(
     val endedTerminals by viewModel.endedTerminals.collectAsStateWithLifecycle()
     val appLocked by viewModel.appLocked.collectAsState()
     val appLockConfiguration by viewModel.appLockConfiguration.collectAsStateWithLifecycle()
-    val appLockBusy by viewModel.appLockBusy.collectAsStateWithLifecycle()
     val userMessage by viewModel.userMessage.collectAsStateWithLifecycle()
     val sessions by viewModel.sessions.collectAsStateWithLifecycle()
     val sessionAttention by viewModel.sessionAttention.collectAsStateWithLifecycle()
     val sessionNavigationRequest by viewModel.sessionNavigationRequest.collectAsStateWithLifecycle()
-    val embeddedTsnetStatus by viewModel.embeddedTsnetStatus.collectAsStateWithLifecycle()
-    val embeddedTsnetNetwork by viewModel.embeddedTsnetNetwork.collectAsStateWithLifecycle()
-    val embeddedTsnetNodeName by viewModel.embeddedTsnetNodeName.collectAsStateWithLifecycle()
-    val embeddedTsnetControlUrl by viewModel.embeddedTsnetControlUrl.collectAsStateWithLifecycle()
-    val terminalAppearance by viewModel.terminalAppearance.collectAsStateWithLifecycle()
-    val sessionFontSizeOverrides by viewModel.sessionFontSizeOverrides.collectAsStateWithLifecycle()
-    val terminalBehavior by viewModel.terminalBehavior.collectAsStateWithLifecycle()
-    val terminalShortcutConfig by viewModel.terminalShortcuts.collectAsStateWithLifecycle()
-    val appThemePreferences by viewModel.appTheme.collectAsStateWithLifecycle()
-    val connectionPreferences by viewModel.connectionPreferences.collectAsStateWithLifecycle()
-    val streamingCacheLimitMebibytes by viewModel.streamingCacheLimitMebibytes.collectAsStateWithLifecycle()
-    val streamingCacheUsage by viewModel.streamingCacheUsage.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var activeSessionId by rememberSaveable { mutableStateOf<String?>(null) }
     var leaveSessionId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -336,34 +314,7 @@ fun MangoSshApp(
     val selectedSection by viewModel.selectedSection.collectAsStateWithLifecycle()
     val settingsDestination by viewModel.settingsDestination.collectAsStateWithLifecycle()
     val vaultStatus by viewModel.vaultStatus.collectAsStateWithLifecycle()
-    val portForwardRules by viewModel.portForwardRules.collectAsStateWithLifecycle()
-    val activePortForwards by viewModel.activePortForwards.collectAsStateWithLifecycle()
     val scpTransfers by viewModel.scpTransfers.collectAsStateWithLifecycle()
-    val resourceStates by viewModel.resourceStates.collectAsStateWithLifecycle()
-    val webDavSummary by viewModel.webDavSummary.collectAsStateWithLifecycle()
-    val blockScreenshots by viewModel.blockScreenshots.collectAsStateWithLifecycle()
-    val backupOperation by viewModel.backupOperation.collectAsStateWithLifecycle()
-    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
-    val updateCallbacks = remember(viewModel) {
-        UpdateCardCallbacks(
-            onCheckNow = viewModel::checkForUpdates,
-            onDownload = viewModel::downloadUpdate,
-            onCancelDownload = viewModel::cancelUpdateDownload,
-            onInstall = { viewModel.installReadyUpdate(context) },
-            onDismissNotice = viewModel::dismissUpdateNotice,
-            onSetAutomaticCheck = viewModel::setAutomaticUpdateCheckEnabled,
-            onOpenReleasePage = {
-                val uri = runCatching { viewModel.releasePageUrl()?.toUri() }.getOrNull()
-                if (uri?.scheme != "https" || uri.host != "github.com") {
-                    viewModel.reportReleasePageOpenFailed()
-                } else {
-                    runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                    }.onFailure { viewModel.reportReleasePageOpenFailed() }
-                }
-            },
-        )
-    }
     var editingHostId by rememberSaveable { mutableStateOf<String?>(null) }
     // Saveable: the dialog owns an open file picker whose result arrives after recreation.
     var showSshConfigImport by rememberSaveable { mutableStateOf(false) }
@@ -482,122 +433,21 @@ fun MangoSshApp(
         LaunchedEffect(activeSessionId) { activeSessionId = null }
     }
     if (terminalTarget != null) {
-        val (activeSession, terminalEmulator) = terminalTarget
-        var showDiagnostics by remember(activeSession.id) { mutableStateOf(false) }
-        var showWorkspaces by remember(activeSession.id) { mutableStateOf(false) }
-        if (showDiagnostics) ConnectionDiagnosticsDialog({ viewModel.diagnostics(activeSession.id) }) { showDiagnostics = false }
-        if (showWorkspaces) WorkspaceDialog(load = { viewModel.listWorkspaces(activeSession.id) },
-            onOpen = { workspace -> viewModel.openWorkspace(activeSession.id, workspace)?.let { activeSessionId = it }; showWorkspaces = false },
-            onDismiss = { showWorkspaces = false })
-        var showReconnect by rememberTerminalReconnectRequest(activeSession.id, activeSession.phase)
-        val endedTerminal = endedTerminals.firstOrNull { it.session.id == activeSession.id }
-        if (showReconnect && userMessage == null) {
-            TerminalReconnectDialog(
-                hasWorkspace = endedTerminal?.workspace != null,
-                hasStartupSnippet = hosts.firstOrNull { it.id == activeSession.profileId }?.startupSnippetId
-                    ?.let { id -> snippets.any { it.id == id } } == true,
-                terminalColors = terminalAppearance.colorScheme,
-                failure = endedTerminal?.let { resolveSessionEndMessage(it) },
-                onConfirm = { allowStartupSnippet ->
-                    viewModel.reconnectEnded(activeSession.id, allowStartupSnippet)?.let { activeSessionId = it }
-                    showReconnect = false
-                },
-                onDismiss = { showReconnect = false },
-            )
-        }
-        val activePrompt = sessionPrompts.firstOrNull { it.sessionId == activeSession.id }
-        val visiblePrompt = activePrompt ?: sessionPrompts.firstOrNull { it.sessionId != activeSession.id }
-        // A physical keyboard's Esc arrives here as a Back invocation, not a key event
-        // (the platform rewrites an unconsumed KEYCODE_ESCAPE, and on newer Android Back
-        // never travels through dispatchKeyEvent at all). While a hardware keyboard is
-        // attached and the shell is live, treat Back as that Esc and send it to the
-        // terminal; touch users, with no hardware keyboard, keep the leave-session prompt.
-        // The toolbar back arrow (onRequestLeave) is unaffected and still opens the prompt.
-        val configuration = LocalConfiguration.current
-        val hardwareKeyboardAttached = remember(configuration.keyboard, configuration.hardKeyboardHidden) {
-            configuration.keyboard == Configuration.KEYBOARD_QWERTY &&
-                configuration.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
-        }
-        val backSendsEscape = hardwareKeyboardAttached &&
-            activeSession.phase == TerminalSessionPhase.OPEN
-        BackHandler(enabled = visiblePrompt == null) {
-            if (backSendsEscape) {
-                terminalEmulator.dispatchKey(0, VTermKey.ESCAPE)
-            } else {
-                if (activeSession.phase == TerminalSessionPhase.CLOSED) activeSessionId = null else leaveSessionId = activeSession.id
-            }
-        }
-        // A notification can switch sessions while this screen is showing. Rebuild it per
-        // session so no focus target, IME view or modifier state from the previous session
-        // keeps receiving keyboard input.
-        androidx.compose.runtime.key(activeSession.id) {
-            TerminalSessionScreen(
-                session = activeSession,
-                attention = sessionAttention[activeSession.id] ?: SessionAttention.NONE,
-                terminalEmulator = terminalEmulator,
-                appearance = terminalAppearance,
-                behavior = terminalBehavior,
-                shortcutConfig = terminalShortcutConfig,
-                clipboardCopies = viewModel.terminalClipboardCopies,
-                pasteGeneration = {
-                    if (activeSessionId == activeSession.id) {
-                        viewModel.terminalPasteGeneration(activeSession.id, terminalEmulator)
-                    } else null
-                },
-                resourceState = resourceStates[activeSession.id] ?: website.sung.mangossh.session.ServerResourceState(),
-                onRequestResources = { viewModel.requestServerResources(activeSession.id) },
-                onResourceMonitoringChange = { viewModel.setServerResourceMonitoring(activeSession.id, it) },
-                onOpenFileBrowser = { viewModel.openRemoteBrowser(activeSession.id) },
-                onRequestLeave = { if (activeSession.phase == TerminalSessionPhase.CLOSED) activeSessionId = null else leaveSessionId = activeSession.id },
-                onReconnect = { showReconnect = true },
-                onWorkspaces = { showWorkspaces = true },
-                onDiagnostics = { showDiagnostics = true },
-                sessionFontSizeSp = sessionFontSizeOverrides[activeSession.id],
-                onSessionFontSizeChange = { fontSizeSp ->
-                    viewModel.setSessionTerminalFontSize(activeSession.id, fontSizeSp)
-                },
-            )
-        }
-        visiblePrompt?.let { prompt ->
-            SessionPromptDialog(
-                prompt = prompt,
-                onRespond = { values -> viewModel.respondToSessionPrompt(prompt, values) },
-            )
-        }
-        if (leaveSessionId == activeSession.id) {
-            AlertDialog(
-                onDismissRequest = { leaveSessionId = null },
-                title = { Text(stringResource(R.string.session_leave_title)) },
-                text = { Text(stringResource(R.string.session_leave_message)) },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            viewModel.disconnect(activeSession.id)
-                            activeSessionId = null
-                            leaveSessionId = null
-                        },
-                    ) {
-                        Text(stringResource(R.string.session_leave_disconnect))
-                    }
-                },
-                dismissButton = {
-                    Row {
-                        TextButton(
-                            onClick = {
-                                activeSessionId = null
-                                leaveSessionId = null
-                            },
-                        ) {
-                            Text(stringResource(R.string.session_leave_background))
-                        }
-                        TextButton(onClick = { leaveSessionId = null }) {
-                            Text(stringResource(R.string.session_leave_cancel))
-                        }
-                    }
-                },
-            )
-        }
-        userMessage?.let { UserMessageDialog(it, viewModel::dismissUserMessage) }
+        ActiveTerminalContent(
+            viewModel = viewModel,
+            activeSession = terminalTarget.first,
+            terminalEmulator = terminalTarget.second,
+            hosts = hosts,
+            snippets = snippets,
+            sessionAttention = sessionAttention,
+            endedTerminals = endedTerminals,
+            sessionPrompts = sessionPrompts,
+            userMessage = userMessage,
+            activeSessionId = activeSessionId,
+            leaveSessionId = leaveSessionId,
+            onChangeActiveSessionId = { activeSessionId = it },
+            onChangeLeaveSessionId = { leaveSessionId = it },
+        )
         return
     }
 
@@ -712,6 +562,7 @@ fun MangoSshApp(
                 }
             },
             bottomBar = {
+                val updateState by viewModel.updateState.collectAsStateWithLifecycle()
                 MangoNavigationBar(
                     selectedSection = selectedSection,
                     onSelectSection = viewModel::selectSection,
@@ -765,74 +616,27 @@ fun MangoSshApp(
                             busy = viewModel.authenticationOperationBusy.collectAsStateWithLifecycle().value ||
                                 viewModel.keyOperationBusy.collectAsStateWithLifecycle().value,
                         )
-                        AppSection.FORWARDS -> PortForwardsScreen(
+                        AppSection.FORWARDS -> PortForwardsRoute(
+                            viewModel = viewModel,
                             hosts = hosts,
-                            rules = portForwardRules,
-                            activeForwards = activePortForwards,
                             sessions = sessions,
-                            onSaveRule = viewModel::savePortForward,
                             onRemoveRule = { pendingRemoval = PendingRemovalRequest.PortForward(it) },
-                            onStartRule = viewModel::startPortForward,
-                            onStartOnNewConnection = viewModel::startPortForwardOnNewConnection,
-                            onStopRule = viewModel::stopPortForward,
-                            onRefreshActivity = viewModel::refreshPortForwardActivity,
                         )
-                        AppSection.SETTINGS -> {
-                            val settingsCallbacks = rememberSettingsCallbacks(
-                                viewModel = viewModel,
-                                onSetAppLanguage = onSetAppLanguage,
-                                onRemoveSnippet = { pendingRemoval = PendingRemovalRequest.Snippet(it) },
-                                tsnetDeviceActions = TsnetDeviceActions(
-                                    onConnectSavedHost = { host ->
-                                        val connect = { activeSessionId = viewModel.connect(host) }
-                                        onRequestNotificationPermission?.invoke(connect) ?: connect()
-                                    },
-                                    onQuickConnect = { profile ->
-                                        val connect = { activeSessionId = viewModel.quickConnectTsnetDevice(profile) }
-                                        onRequestNotificationPermission?.invoke(connect) ?: connect()
-                                    },
-                                    onSaveAsHost = { profile -> openHostEditor(prefill = profile) },
-                                ),
-                            )
-                            SettingsScreen(
-                                viewModel = viewModel,
-                                state = SettingsScreenState(
-                                    vaultStatus = vaultStatus,
-                                    appearance = AppearanceSettingsState(
-                                        language = selectedAppLanguage,
-                                        themePreferences = appThemePreferences,
-                                        dynamicColorSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
-                                    ),
-                                    terminal = TerminalSettingsState(appearance = terminalAppearance, behavior = terminalBehavior),
-                                    shortcuts = ShortcutSettingsState(config = terminalShortcutConfig, behavior = terminalBehavior),
-                                    connection = ConnectionSettingsState(
-                                        preferences = connectionPreferences,
-                                        streamingCacheLimitMebibytes = streamingCacheLimitMebibytes,
-                                        streamingCacheUsage = streamingCacheUsage,
-                                    ),
-                                    security = SecuritySettingsState(lock = appLockConfiguration, lockBusy = appLockBusy, blockScreenshots = blockScreenshots),
-                                    backup = BackupSettingsState(vaultStatus = vaultStatus, webDavSummary = webDavSummary, operation = backupOperation),
-                                    snippets = SnippetSettingsState(snippets = snippets),
-                                    tsnet = TsnetSettingsState(
-                                        status = embeddedTsnetStatus,
-                                        controlUrl = embeddedTsnetControlUrl,
-                                        nodeName = embeddedTsnetNodeName,
-                                        network = embeddedTsnetNetwork,
-                                        hosts = hosts,
-                                        keys = keys,
-                                        authentications = authentications,
-                                    ),
-                                    update = updateState,
-                                    about = AboutSettingsState(
-                                        versionName = viewModel.installedVersionName,
-                                        versionCode = viewModel.installedVersionCode,
-                                        buildRevision = viewModel.buildRevision,
-                                        distribution = viewModel.buildDistribution,
-                                    ),
-                                ),
-                                callbacks = settingsCallbacks,
-                            )
-                        }
+                        AppSection.SETTINGS -> SettingsRoute(
+                            viewModel = viewModel,
+                            vaultStatus = vaultStatus,
+                            appLockConfiguration = appLockConfiguration,
+                            hosts = hosts,
+                            keys = keys,
+                            authentications = authentications,
+                            snippets = snippets,
+                            selectedAppLanguage = selectedAppLanguage,
+                            onSetAppLanguage = onSetAppLanguage,
+                            onRequestNotificationPermission = onRequestNotificationPermission,
+                            onOpenSession = { activeSessionId = it },
+                            onOpenHostEditor = { profile -> openHostEditor(prefill = profile) },
+                            onRemoveSnippet = { pendingRemoval = PendingRemovalRequest.Snippet(it) },
+                        )
                     }
                 }
             }
@@ -875,6 +679,7 @@ fun MangoSshApp(
         onDismiss = { showSshConfigImport = false })
 
     if (showHostEditor && (editingHostId == null || hosts.any { it.id == editingHostId })) {
+        val connectionPreferences by viewModel.connectionPreferences.collectAsStateWithLifecycle()
         HostEditorDialog(
             hosts = hosts,
             defaults = connectionPreferences,
@@ -911,6 +716,261 @@ fun MangoSshApp(
     }
 
     userMessage?.let { UserMessageDialog(it, viewModel::dismissUserMessage) }
+}
+
+/** Terminal branch that collects high-frequency terminal & resource flows only while a terminal is visible. */
+@Composable
+private fun ActiveTerminalContent(
+    viewModel: MangoSshViewModel,
+    activeSession: website.sung.mangossh.session.TerminalSessionState,
+    terminalEmulator: org.connectbot.terminal.TerminalEmulator,
+    hosts: List<ConnectionProfile>,
+    snippets: List<CommandSnippet>,
+    sessionAttention: Map<String, SessionAttention>,
+    endedTerminals: List<website.sung.mangossh.session.EndedTerminalRecord>,
+    sessionPrompts: List<SessionPrompt>,
+    userMessage: UiText?,
+    activeSessionId: String?,
+    leaveSessionId: String?,
+    onChangeActiveSessionId: (String?) -> Unit,
+    onChangeLeaveSessionId: (String?) -> Unit,
+) {
+    val resourceStates by viewModel.resourceStates.collectAsStateWithLifecycle()
+    val sessionFontSizeOverrides by viewModel.sessionFontSizeOverrides.collectAsStateWithLifecycle()
+    val terminalAppearance by viewModel.terminalAppearance.collectAsStateWithLifecycle()
+    val terminalBehavior by viewModel.terminalBehavior.collectAsStateWithLifecycle()
+    val terminalShortcutConfig by viewModel.terminalShortcuts.collectAsStateWithLifecycle()
+    var showDiagnostics by remember(activeSession.id) { mutableStateOf(false) }
+    var showWorkspaces by remember(activeSession.id) { mutableStateOf(false) }
+    if (showDiagnostics) ConnectionDiagnosticsDialog({ viewModel.diagnostics(activeSession.id) }) { showDiagnostics = false }
+    if (showWorkspaces) WorkspaceDialog(
+        load = { viewModel.listWorkspaces(activeSession.id) },
+        onOpen = { workspace -> viewModel.openWorkspace(activeSession.id, workspace)?.let(onChangeActiveSessionId); showWorkspaces = false },
+        onDismiss = { showWorkspaces = false },
+    )
+    var showReconnect by rememberTerminalReconnectRequest(activeSession.id, activeSession.phase)
+    val endedTerminal = endedTerminals.firstOrNull { it.session.id == activeSession.id }
+    if (showReconnect && userMessage == null) {
+        TerminalReconnectDialog(
+            hasWorkspace = endedTerminal?.workspace != null,
+            hasStartupSnippet = hosts.firstOrNull { it.id == activeSession.profileId }?.startupSnippetId
+                ?.let { id -> snippets.any { it.id == id } } == true,
+            terminalColors = terminalAppearance.colorScheme,
+            failure = endedTerminal?.let { resolveSessionEndMessage(it) },
+            onConfirm = { allowStartupSnippet ->
+                viewModel.reconnectEnded(activeSession.id, allowStartupSnippet)?.let(onChangeActiveSessionId)
+                showReconnect = false
+            },
+            onDismiss = { showReconnect = false },
+        )
+    }
+    val activePrompt = sessionPrompts.firstOrNull { it.sessionId == activeSession.id }
+    val visiblePrompt = activePrompt ?: sessionPrompts.firstOrNull { it.sessionId != activeSession.id }
+    val configuration = LocalConfiguration.current
+    val hardwareKeyboardAttached = remember(configuration.keyboard, configuration.hardKeyboardHidden) {
+        configuration.keyboard == Configuration.KEYBOARD_QWERTY &&
+            configuration.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
+    }
+    val backSendsEscape = hardwareKeyboardAttached && activeSession.phase == TerminalSessionPhase.OPEN
+    BackHandler(enabled = visiblePrompt == null) {
+        if (backSendsEscape) {
+            terminalEmulator.dispatchKey(0, VTermKey.ESCAPE)
+        } else {
+            if (activeSession.phase == TerminalSessionPhase.CLOSED) onChangeActiveSessionId(null) else onChangeLeaveSessionId(activeSession.id)
+        }
+    }
+    androidx.compose.runtime.key(activeSession.id) {
+        TerminalSessionScreen(
+            session = activeSession,
+            attention = sessionAttention[activeSession.id] ?: SessionAttention.NONE,
+            terminalEmulator = terminalEmulator,
+            appearance = terminalAppearance,
+            behavior = terminalBehavior,
+            shortcutConfig = terminalShortcutConfig,
+            clipboardCopies = viewModel.terminalClipboardCopies,
+            pasteGeneration = {
+                if (activeSessionId == activeSession.id) {
+                    viewModel.terminalPasteGeneration(activeSession.id, terminalEmulator)
+                } else null
+            },
+            resourceState = resourceStates[activeSession.id] ?: website.sung.mangossh.session.ServerResourceState(),
+            onRequestResources = { viewModel.requestServerResources(activeSession.id) },
+            onResourceMonitoringChange = { viewModel.setServerResourceMonitoring(activeSession.id, it) },
+            onOpenFileBrowser = { viewModel.openRemoteBrowser(activeSession.id) },
+            onRequestLeave = {
+                if (activeSession.phase == TerminalSessionPhase.CLOSED) onChangeActiveSessionId(null) else onChangeLeaveSessionId(activeSession.id)
+            },
+            onReconnect = { showReconnect = true },
+            onWorkspaces = { showWorkspaces = true },
+            onDiagnostics = { showDiagnostics = true },
+            sessionFontSizeSp = sessionFontSizeOverrides[activeSession.id],
+            onSessionFontSizeChange = { fontSizeSp ->
+                viewModel.setSessionTerminalFontSize(activeSession.id, fontSizeSp)
+            },
+        )
+    }
+    visiblePrompt?.let { prompt ->
+        SessionPromptDialog(
+            prompt = prompt,
+            onRespond = { values -> viewModel.respondToSessionPrompt(prompt, values) },
+        )
+    }
+    if (leaveSessionId == activeSession.id) {
+        AlertDialog(
+            onDismissRequest = { onChangeLeaveSessionId(null) },
+            title = { Text(stringResource(R.string.session_leave_title)) },
+            text = { Text(stringResource(R.string.session_leave_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.disconnect(activeSession.id)
+                        onChangeActiveSessionId(null)
+                        onChangeLeaveSessionId(null)
+                    },
+                ) {
+                    Text(stringResource(R.string.session_leave_disconnect))
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            onChangeActiveSessionId(null)
+                            onChangeLeaveSessionId(null)
+                        },
+                    ) {
+                        Text(stringResource(R.string.session_leave_background))
+                    }
+                    TextButton(onClick = { onChangeLeaveSessionId(null) }) {
+                        Text(stringResource(R.string.session_leave_cancel))
+                    }
+                }
+            },
+        )
+    }
+    userMessage?.let { UserMessageDialog(it, viewModel::dismissUserMessage) }
+}
+
+/** Collects port-forward state flows only while the Forwards tab is active. */
+@Composable
+private fun PortForwardsRoute(
+    viewModel: MangoSshViewModel,
+    hosts: List<ConnectionProfile>,
+    sessions: List<website.sung.mangossh.session.TerminalSessionState>,
+    onRemoveRule: (String) -> Unit,
+) {
+    val portForwardRules by viewModel.portForwardRules.collectAsStateWithLifecycle()
+    val activePortForwards by viewModel.activePortForwards.collectAsStateWithLifecycle()
+    PortForwardsScreen(
+        hosts = hosts,
+        rules = portForwardRules,
+        activeForwards = activePortForwards,
+        sessions = sessions,
+        onSaveRule = viewModel::savePortForward,
+        onRemoveRule = onRemoveRule,
+        onStartRule = viewModel::startPortForward,
+        onStartOnNewConnection = viewModel::startPortForwardOnNewConnection,
+        onStopRule = viewModel::stopPortForward,
+        onRefreshActivity = viewModel::refreshPortForwardActivity,
+    )
+}
+
+/** Collects Settings state flows inside the Settings route and memoizes its callback bundles. */
+@Composable
+private fun SettingsRoute(
+    viewModel: MangoSshViewModel,
+    vaultStatus: VaultStatus,
+    appLockConfiguration: website.sung.mangossh.security.AppLockConfiguration,
+    hosts: List<ConnectionProfile>,
+    keys: List<SshKeySummary>,
+    authentications: List<website.sung.mangossh.data.vault.AuthenticationSummary>,
+    snippets: List<CommandSnippet>,
+    selectedAppLanguage: AppLanguage,
+    onSetAppLanguage: (AppLanguage) -> Unit,
+    onRequestNotificationPermission: ((() -> Unit) -> Unit)?,
+    onOpenSession: (String?) -> Unit,
+    onOpenHostEditor: (ConnectionProfile) -> Unit,
+    onRemoveSnippet: (String) -> Unit,
+) {
+    val appLockBusy by viewModel.appLockBusy.collectAsStateWithLifecycle()
+    val embeddedTsnetStatus by viewModel.embeddedTsnetStatus.collectAsStateWithLifecycle()
+    val embeddedTsnetNetwork by viewModel.embeddedTsnetNetwork.collectAsStateWithLifecycle()
+    val embeddedTsnetNodeName by viewModel.embeddedTsnetNodeName.collectAsStateWithLifecycle()
+    val embeddedTsnetControlUrl by viewModel.embeddedTsnetControlUrl.collectAsStateWithLifecycle()
+    val terminalAppearance by viewModel.terminalAppearance.collectAsStateWithLifecycle()
+    val terminalBehavior by viewModel.terminalBehavior.collectAsStateWithLifecycle()
+    val terminalShortcutConfig by viewModel.terminalShortcuts.collectAsStateWithLifecycle()
+    val appThemePreferences by viewModel.appTheme.collectAsStateWithLifecycle()
+    val connectionPreferences by viewModel.connectionPreferences.collectAsStateWithLifecycle()
+    val streamingCacheLimitMebibytes by viewModel.streamingCacheLimitMebibytes.collectAsStateWithLifecycle()
+    val streamingCacheUsage by viewModel.streamingCacheUsage.collectAsStateWithLifecycle()
+    val webDavSummary by viewModel.webDavSummary.collectAsStateWithLifecycle()
+    val blockScreenshots by viewModel.blockScreenshots.collectAsStateWithLifecycle()
+    val backupOperation by viewModel.backupOperation.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+
+    val currentOnRequestNotificationPermission by androidx.compose.runtime.rememberUpdatedState(onRequestNotificationPermission)
+    val currentOnOpenSession by androidx.compose.runtime.rememberUpdatedState(onOpenSession)
+    val currentOnOpenHostEditor by androidx.compose.runtime.rememberUpdatedState(onOpenHostEditor)
+    val currentOnRemoveSnippet by androidx.compose.runtime.rememberUpdatedState(onRemoveSnippet)
+    val stableRemoveSnippet = remember { { id: String -> currentOnRemoveSnippet(id) } }
+    val tsnetDeviceActions = remember(viewModel) {
+        TsnetDeviceActions(
+            onConnectSavedHost = { host ->
+                val connect = { currentOnOpenSession(viewModel.connect(host)) }
+                currentOnRequestNotificationPermission?.invoke(connect) ?: connect()
+            },
+            onQuickConnect = { profile ->
+                val connect = { currentOnOpenSession(viewModel.quickConnectTsnetDevice(profile)) }
+                currentOnRequestNotificationPermission?.invoke(connect) ?: connect()
+            },
+            onSaveAsHost = { profile -> currentOnOpenHostEditor(profile) },
+        )
+    }
+    val settingsCallbacks = rememberSettingsCallbacks(
+        viewModel = viewModel,
+        onSetAppLanguage = onSetAppLanguage,
+        onRemoveSnippet = stableRemoveSnippet,
+        tsnetDeviceActions = tsnetDeviceActions,
+    )
+    SettingsScreen(
+        viewModel = viewModel,
+        state = SettingsScreenState(
+            vaultStatus = vaultStatus,
+            appearance = AppearanceSettingsState(
+                language = selectedAppLanguage,
+                themePreferences = appThemePreferences,
+                dynamicColorSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+            ),
+            terminal = TerminalSettingsState(appearance = terminalAppearance, behavior = terminalBehavior),
+            shortcuts = ShortcutSettingsState(config = terminalShortcutConfig, behavior = terminalBehavior),
+            connection = ConnectionSettingsState(
+                preferences = connectionPreferences,
+                streamingCacheLimitMebibytes = streamingCacheLimitMebibytes,
+                streamingCacheUsage = streamingCacheUsage,
+            ),
+            security = SecuritySettingsState(lock = appLockConfiguration, lockBusy = appLockBusy, blockScreenshots = blockScreenshots),
+            backup = BackupSettingsState(vaultStatus = vaultStatus, webDavSummary = webDavSummary, operation = backupOperation),
+            snippets = SnippetSettingsState(snippets = snippets),
+            tsnet = TsnetSettingsState(
+                status = embeddedTsnetStatus,
+                controlUrl = embeddedTsnetControlUrl,
+                nodeName = embeddedTsnetNodeName,
+                network = embeddedTsnetNetwork,
+                hosts = hosts,
+                keys = keys,
+                authentications = authentications,
+            ),
+            update = updateState,
+            about = AboutSettingsState(
+                versionName = viewModel.installedVersionName,
+                versionCode = viewModel.installedVersionCode,
+                buildRevision = viewModel.buildRevision,
+                distribution = viewModel.buildDistribution,
+            ),
+        ),
+        callbacks = settingsCallbacks,
+    )
 }
 
 /**
@@ -981,739 +1041,6 @@ private fun MangoNavigationBar(
     }
 }
 
-/** Replaces the host list's top bar while search is active; a back arrow restores it. */
-@Composable
-internal fun HostSearchTopBar(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    onClose: () -> Unit,
-    focusRequester: FocusRequester,
-    focusRequested: Boolean,
-    onFocusRequestConsumed: () -> Unit,
-) {
-    // The filter can survive a terminal visit; only opening Search explicitly should
-    // ask for input, not remounting the search bar when the shell exits.
-    LaunchedEffect(focusRequested) {
-        if (focusRequested) {
-            focusRequester.requestFocus()
-            onFocusRequestConsumed()
-        }
-    }
-    TopAppBar(
-        title = {
-            TextField(
-                value = query,
-                onValueChange = onQueryChange,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focusRequester),
-                placeholder = { Text(stringResource(R.string.ui_search_hosts)) },
-                singleLine = true,
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Color.Transparent,
-                    unfocusedContainerColor = Color.Transparent,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                ),
-            )
-        },
-        navigationIcon = {
-            IconButton(onClick = onClose) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.common_close))
-            }
-        },
-        actions = {
-            if (query.isNotEmpty()) {
-                IconButton(onClick = { onQueryChange("") }) {
-                    Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.ui_clear_search))
-                }
-            }
-        },
-    )
-}
-
-/** Top bar overflow menu that switches the host list between manual, name, recency, and usage order. */
-@Composable
-private fun HostSortMenu(sortMode: HostSortMode, onSelect: (HostSortMode) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { expanded = true }) {
-            Icon(Icons.AutoMirrored.Outlined.Sort, contentDescription = stringResource(R.string.ui_sort_hosts))
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            val options = listOf(
-                HostSortMode.MANUAL to R.string.ui_sort_mode_manual,
-                HostSortMode.LABEL to R.string.ui_sort_mode_label,
-                HostSortMode.RECENT to R.string.ui_sort_mode_recent,
-                HostSortMode.MOST_USED to R.string.ui_sort_mode_most_used,
-            )
-            options.forEach { (mode, labelRes) ->
-                DropdownMenuItem(
-                    text = { Text(stringResource(labelRes)) },
-                    leadingIcon = {
-                        if (mode == sortMode) {
-                            Icon(Icons.Outlined.Check, contentDescription = null)
-                        }
-                    },
-                    onClick = {
-                        expanded = false
-                        onSelect(mode)
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-internal fun RemovalConfirmationDialog(
-    request: PendingRemovalRequest,
-    hosts: List<ConnectionProfile>,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
-    authentications: List<website.sung.mangossh.data.vault.AuthenticationSummary> = emptyList(),
-) {
-    val (title, message) = when (request) {
-        is PendingRemovalRequest.Host -> stringResource(R.string.ui_remove_host) to
-            stringResource(R.string.ui_the_host_and_its_port_forwarding_rules_will_be_permanently_removed_this)
-
-        is PendingRemovalRequest.Authentication -> stringResource(R.string.authentication_remove) to
-            stringResource(R.string.authentication_remove_message)
-
-        is PendingRemovalRequest.PortForward -> stringResource(R.string.ui_remove_port_forward) to
-            stringResource(R.string.ui_this_port_forwarding_rule_will_be_permanently_removed_this_cannot_be_und)
-
-        is PendingRemovalRequest.Snippet -> stringResource(R.string.ui_remove_snippet) to
-            stringResource(R.string.ui_this_snippet_will_be_permanently_removed_and_linked_host_profiles_will_s)
-    }
-    val dependencies = hosts.filter { host -> when (request) {
-        is PendingRemovalRequest.Host -> request.id in host.jumpProfileIds
-        is PendingRemovalRequest.Authentication -> host.authenticationId == request.id || authentications.firstOrNull { it.id == request.id }?.keyId?.let { key ->
-            authentications.none { it.id != request.id && it.keyId == key } && key in host.agentPolicy.allowedKeyIds.orEmpty()
-        } == true
-        else -> false
-    } }.joinToString("\n") { it.label }
-    if (request is PendingRemovalRequest.Host && dependencies.isNotEmpty()) {
-        AlertDialog(onDismissRequest = onDismiss, title = { Text(title) },
-            text = { Text(stringResource(R.string.host_dependencies_blocked, dependencies)) },
-            confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_ok)) } })
-        return
-    }
-    DestructiveConfirmationDialog(
-        title = title,
-        message = message + if (dependencies.isNotEmpty()) "\n\n" + stringResource(R.string.host_dependencies, dependencies) else "",
-        onDismiss = onDismiss,
-        onConfirm = onConfirm,
-    )
-}
-
-/**
- * Shared confirmation boundary for irreversible vault mutations.
- *
- * Keeping the final callback behind an explicit confirmation prevents an
- * accidental tap from deleting encrypted profiles, keys, or dependent data.
- */
-@Composable
-internal fun DestructiveConfirmationDialog(
-    title: String,
-    message: String,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
-) {
-    AlertDialog(
-        modifier = Modifier.testTag("removal-confirmation-dialog"),
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { Text(message, Modifier.verticalScroll(rememberScrollState())) },
-        confirmButton = {
-            TextButton(
-                modifier = Modifier.testTag("confirm-removal"),
-                onClick = onConfirm,
-            ) {
-                Text(stringResource(R.string.ui_remove_permanently))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.ui_keep))
-            }
-        },
-    )
-}
-
-@Composable
-internal fun GenerateKeyDialog(
-    onDismiss: () -> Unit,
-    onConfirm: (type: SshKeyGenerationType, label: String, passphrase: String, rememberPassphrase: Boolean) -> Unit,
-) {
-    var algorithm by rememberSaveable { mutableStateOf(KeyGenerationAlgorithm.ED25519) }
-    var keyLength by rememberSaveable { mutableIntStateOf(algorithm.defaultLength) }
-    var label by rememberSaveable {
-        mutableStateOf(defaultGeneratedKeyLabel(algorithm, keyLength))
-    }
-    // Passphrases stay out of saved instance state.
-    var passphrase by remember { mutableStateOf("") }
-    var confirmation by remember { mutableStateOf("") }
-    var rememberPassphrase by rememberSaveable { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.ui_generate_ssh_key)) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                KeyGenerationDropdown(
-                    label = stringResource(R.string.ui_key_algorithm),
-                    selected = algorithm,
-                    options = KeyGenerationAlgorithm.entries,
-                    displayText = KeyGenerationAlgorithm::uiLabel,
-                    onSelected = { selected ->
-                        val previousDefault = defaultGeneratedKeyLabel(algorithm, keyLength)
-                        algorithm = selected
-                        keyLength = selected.defaultLength
-                        if (label == previousDefault) {
-                            label = defaultGeneratedKeyLabel(algorithm, keyLength)
-                        }
-                    },
-                )
-                KeyGenerationDropdown(
-                    label = stringResource(R.string.ui_key_length),
-                    selected = keyLength,
-                    options = algorithm.availableLengths,
-                    displayText = Int::toString,
-                    onSelected = { selected ->
-                        val previousDefault = defaultGeneratedKeyLabel(algorithm, keyLength)
-                        keyLength = selected
-                        if (label == previousDefault) {
-                            label = defaultGeneratedKeyLabel(algorithm, keyLength)
-                        }
-                    },
-                )
-                OutlinedTextField(
-                    value = label,
-                    onValueChange = { label = it },
-                    label = { Text(stringResource(R.string.ui_key_name)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
-                NewPassphraseFields(passphrase, { passphrase = it }, confirmation, { confirmation = it },
-                    stringResource(R.string.ui_key_passphrase_optional))
-                RememberPassphraseRow(rememberPassphrase && passphrase.isNotEmpty(), passphrase.isNotEmpty()) {
-                    rememberPassphrase = it
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = passphrase == confirmation,
-                onClick = {
-                    onConfirm(algorithm.toGenerationType(keyLength), label.trim(), passphrase,
-                        rememberPassphrase && passphrase.isNotEmpty())
-                },
-            ) {
-                Text(stringResource(R.string.ui_generate))
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
-    )
-}
-
-@Composable
-private fun <T> KeyGenerationDropdown(
-    label: String,
-    selected: T,
-    options: List<T>,
-    displayText: (T) -> String,
-    onSelected: (T) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    ExposedDropdownMenuBox(
-        expanded = expanded,
-        onExpandedChange = { expanded = it },
-    ) {
-        OutlinedTextField(
-            value = displayText(selected),
-            onValueChange = {},
-            readOnly = true,
-            label = { Text(label) },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-            modifier = Modifier
-                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
-                .fillMaxWidth(),
-        )
-        ExposedDropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-        ) {
-            options.forEach { option ->
-                DropdownMenuItem(
-                    text = { Text(displayText(option)) },
-                    onClick = {
-                        onSelected(option)
-                        expanded = false
-                    },
-                )
-            }
-        }
-    }
-}
-
-private enum class KeyGenerationAlgorithm(
-    val defaultLength: Int,
-    val availableLengths: List<Int>,
-) {
-    ED25519(256, listOf(256)),
-    ECDSA(256, listOf(256, 384, 521)),
-    RSA(3072, listOf(2048, 3072, 4096));
-
-    fun uiLabel(): String = when (this) {
-        ED25519 -> "Ed25519"
-        ECDSA -> "ECDSA"
-        RSA -> "RSA"
-    }
-
-    fun toGenerationType(keyLength: Int): SshKeyGenerationType = when (this) {
-        ED25519 -> SshKeyGenerationType.ED25519
-        ECDSA -> when (keyLength) {
-            256 -> SshKeyGenerationType.ECDSA_P256
-            384 -> SshKeyGenerationType.ECDSA_P384
-            521 -> SshKeyGenerationType.ECDSA_P521
-            else -> error("Unsupported ECDSA key length: $keyLength")
-        }
-        RSA -> when (keyLength) {
-            2048 -> SshKeyGenerationType.RSA_2048
-            3072 -> SshKeyGenerationType.RSA_3072
-            4096 -> SshKeyGenerationType.RSA_4096
-            else -> error("Unsupported RSA key length: $keyLength")
-        }
-    }
-}
-
-private fun defaultGeneratedKeyLabel(algorithm: KeyGenerationAlgorithm, keyLength: Int): String =
-    when (algorithm) {
-        KeyGenerationAlgorithm.ED25519 -> "MangoSSH Ed25519"
-        KeyGenerationAlgorithm.ECDSA -> "MangoSSH ECDSA P-$keyLength"
-        KeyGenerationAlgorithm.RSA -> "MangoSSH RSA $keyLength"
-    }
-
-@Composable
-internal fun ImportKeyDialog(
-    onDismiss: () -> Unit,
-    onConfirm: (label: String, passphrase: String, rememberPassphrase: Boolean) -> Unit,
-) {
-    val defaultLabel = stringResource(R.string.ui_imported_private_key)
-    var label by rememberSaveable { mutableStateOf(defaultLabel) }
-    // The passphrase stays out of saved instance state, like the key contents themselves.
-    var passphrase by remember { mutableStateOf("") }
-    var rememberPassphrase by rememberSaveable { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.ui_import_private_key)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    stringResource(R.string.ui_openssh_and_pem_private_keys_are_supported_leave_the_passphrase_blank_fo),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                OutlinedTextField(
-                    value = label,
-                    onValueChange = { label = it },
-                    label = { Text(stringResource(R.string.ui_key_name)) },
-                    singleLine = true,
-                )
-                OutlinedTextField(
-                    value = passphrase,
-                    onValueChange = { passphrase = it },
-                    label = { Text(stringResource(R.string.ui_private_key_passphrase_optional)) },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                )
-                RememberPassphraseRow(rememberPassphrase && passphrase.isNotEmpty(), passphrase.isNotEmpty()) {
-                    rememberPassphrase = it
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(label.trim(), passphrase, rememberPassphrase && passphrase.isNotEmpty()) }) {
-                Text(stringResource(R.string.ui_import))
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
-    )
-}
-
-@Composable
-private fun PortForwardsScreen(
-    hosts: List<ConnectionProfile>,
-    rules: List<PortForwardRule>,
-    activeForwards: List<PortForwardRuntimeState>,
-    sessions: List<website.sung.mangossh.session.TerminalSessionState>,
-    onSaveRule: (PortForwardRule, EditorSaveOperation) -> Unit,
-    onRemoveRule: (String) -> Unit,
-    onStartRule: (String, PortForwardRule) -> Unit,
-    onStartOnNewConnection: (ConnectionProfile, PortForwardRule) -> Unit,
-    onStopRule: (String, String) -> Unit,
-    onRefreshActivity: () -> Unit = {},
-) {
-    var editingRuleId by rememberSaveable { mutableStateOf<String?>(null) }
-    var showRuleEditor by rememberSaveable { mutableStateOf(false) }
-    // Connection counts are read from the listeners only while this screen is shown.
-    val anyActive = activeForwards.any { it.phase == PortForwardRuntimePhase.ACTIVE }
-    LaunchedEffect(anyActive) {
-        while (anyActive) {
-            onRefreshActivity()
-            kotlinx.coroutines.delay(2_000)
-        }
-    }
-    // SSH and Mosh terminals both expose an authenticated SSH feature carrier.
-    val openFeatureSessions = sessions.filter {
-        it.phase == TerminalSessionPhase.OPEN &&
-            it.kind == SessionKind.TERMINAL
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item {
-            Text(stringResource(R.string.ui_port_forwarding), style = MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                stringResource(R.string.ui_local_remote_and_socks5_forwards_attach_to_an_open_ssh_session_and_stop),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        item {
-            Button(
-                onClick = {
-                    editingRuleId = null
-                    showRuleEditor = true
-                },
-                enabled = hosts.isNotEmpty(),
-            ) {
-                Icon(Icons.Outlined.Add, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.ui_new_forward))
-            }
-        }
-        if (hosts.isEmpty()) {
-            item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        stringResource(R.string.ui_create_a_host_profile_before_adding_a_port_forward),
-                        modifier = Modifier.padding(16.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-        if (rules.isEmpty() && hosts.isNotEmpty()) {
-            item {
-                Text(
-                    stringResource(R.string.ui_no_port_forwarding_rules_yet_a_rule_can_start_automatically_after_connec),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        items(rules, key = { it.id }) { rule ->
-            val profile = hosts.firstOrNull { it.id == rule.profileId }
-            val running = activeForwards.firstOrNull {
-                it.rule.id == rule.id &&
-                    it.phase.isRunning
-            }
-            val failed = activeForwards.lastOrNull {
-                it.rule.id == rule.id && it.phase == PortForwardRuntimePhase.FAILED
-            }
-            // A remote stop the server never confirms stays visible so it is not mistaken for proof.
-            val unconfirmedStop = activeForwards.lastOrNull {
-                it.rule.id == rule.id && it.phase == PortForwardRuntimePhase.STOPPED &&
-                    it.stopOutcome == PortForwardStopOutcome.UNCONFIRMED
-            }
-            val visibleRuntime = running ?: failed ?: unconfirmedStop
-            val eligibleSession = openFeatureSessions.firstOrNull { it.profileId == rule.profileId }
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp)) {
-                    Text(
-                        stringResource(
-                            R.string.port_forward_title,
-                            rule.type.label(),
-                            profile?.label ?: stringResource(R.string.port_forward_deleted_host),
-                        ),
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        rule.displayDescription(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    // A forward without a terminal session runs on a connection
-                    // opened only for it, which is worth showing: it explains why
-                    // the host is connected while no terminal is open.
-                    val carrierText = when (running?.carrier) {
-                        PortForwardCarrier.DEDICATED -> stringResource(R.string.ui_own_connection)
-                        PortForwardCarrier.MOSH_COMPANION -> stringResource(R.string.port_forward_carrier_mosh)
-                        PortForwardCarrier.SSH_SESSION -> stringResource(R.string.port_forward_carrier_ssh)
-                        null -> if (running != null &&
-                            sessions.firstOrNull { it.id == running.sessionId }?.kind == SessionKind.PORT_FORWARD
-                        ) stringResource(R.string.ui_own_connection) else null
-                    }
-                    val status = visibleRuntime?.let { runtime ->
-                        when (runtime.phase) {
-                            PortForwardRuntimePhase.ACTIVE -> stringResource(R.string.ui_running)
-                            PortForwardRuntimePhase.STARTING -> stringResource(R.string.ui_starting)
-                            PortForwardRuntimePhase.WAITING_FOR_NETWORK -> stringResource(R.string.port_forward_waiting_network)
-                            PortForwardRuntimePhase.RECONNECTING -> stringResource(R.string.port_forward_reconnecting)
-                            PortForwardRuntimePhase.WAITING_FOR_OPERATION -> stringResource(R.string.port_forward_waiting_operation)
-                            PortForwardRuntimePhase.STOPPING -> stringResource(R.string.port_forward_stopping)
-                            PortForwardRuntimePhase.FAILED -> stringResource(R.string.ui_failed)
-                            PortForwardRuntimePhase.STOPPED -> stringResource(R.string.port_forward_status_stop_sent)
-                        }
-                    } ?: if (rule.startOnConnect) stringResource(R.string.ui_start_on_connection) else stringResource(R.string.ui_not_started)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        listOfNotNull(status, carrierText).joinToString(" · "),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    // Fixed slot, like the failure detail below: address and activity while
-                    // running, the stop caveat after an unconfirmed remote stop.
-                    val active = running?.takeIf { it.phase == PortForwardRuntimePhase.ACTIVE }
-                    val infoText = when {
-                        active != null -> listOfNotNull(
-                            active.boundAddress?.let { stringResource(R.string.port_forward_bound, it) },
-                            stringResource(R.string.port_forward_connections, active.activeConnections, active.totalConnections),
-                            active.lastActivityEpochMillis?.let { at ->
-                                stringResource(R.string.port_forward_last_activity,
-                                    android.text.format.DateUtils.getRelativeTimeSpanString(at).toString())
-                            },
-                        ).joinToString("\n")
-                        visibleRuntime === unconfirmedStop && unconfirmedStop != null -> unconfirmedStop.detail.orEmpty()
-                        else -> ""
-                    }
-                    Text(
-                        text = infoText,
-                        modifier = if (infoText.isEmpty()) Modifier.height(0.dp) else Modifier.padding(top = 4.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    // A dedicated connection publishes its session and forward state back-to-back.
-                    // Keep these dynamic slots in the lazy item instead of removing several child
-                    // groups in one frame, which can corrupt Compose's pending node removals.
-                    val failureDetail = visibleRuntime
-                        ?.takeIf { it.phase == PortForwardRuntimePhase.FAILED }
-                        ?.detail
-                        ?.takeIf(String::isNotBlank)
-                        .orEmpty()
-                    Spacer(Modifier.height(if (failureDetail.isEmpty()) 0.dp else 4.dp))
-                    Text(
-                        text = failureDetail,
-                        modifier = if (failureDetail.isEmpty()) Modifier.height(0.dp) else Modifier,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    val canStart = profile != null
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val startText = stringResource(R.string.common_start)
-                        val stopText = stringResource(R.string.common_stop)
-                        Button(
-                            onClick = {
-                                val runtime = running
-                                if (runtime != null) {
-                                    onStopRule(runtime.sessionId, rule.id)
-                                } else {
-                                    val session = eligibleSession
-                                    if (session != null) {
-                                        onStartRule(session.id, rule)
-                                    } else if (profile != null) {
-                                        onStartOnNewConnection(profile, rule)
-                                    }
-                                }
-                            },
-                            enabled = running != null || canStart,
-                        ) { Text(if (running == null) startText else stopText) }
-                        OutlinedButton(
-                            onClick = {
-                                editingRuleId = rule.id
-                                showRuleEditor = true
-                            },
-                        ) { Text(stringResource(R.string.common_edit)) }
-                        TextButton(onClick = { onRemoveRule(rule.id) }) { Text(stringResource(R.string.common_remove)) }
-                    }
-                    val showDedicatedConnectionHint = running == null && canStart && eligibleSession == null
-                    val dedicatedConnectionHint =
-                        stringResource(R.string.ui_starting_opens_a_connection_dedicated_to_this_forward_so_no_terminal_is)
-                    Spacer(Modifier.height(if (showDedicatedConnectionHint) 8.dp else 0.dp))
-                    Text(
-                        text = if (showDedicatedConnectionHint) dedicatedConnectionHint else "",
-                        modifier = if (showDedicatedConnectionHint) Modifier else Modifier.height(0.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-    }
-
-    if (showRuleEditor) {
-        val editingRule = editingRuleId?.let { id -> rules.firstOrNull { it.id == id } }
-        if (editingRuleId != null && editingRule == null) {
-            LaunchedEffect(editingRuleId) {
-                showRuleEditor = false
-                editingRuleId = null
-            }
-        } else {
-            PortForwardRuleDialog(
-                initial = editingRule,
-                hosts = hosts,
-                onDismiss = {
-                    showRuleEditor = false
-                    editingRuleId = null
-                },
-                onSave = onSaveRule,
-            )
-        }
-    }
-}
-
-private val LOOPBACK_BIND_HOSTS = setOf("127.0.0.1", "localhost", "::1")
-
-/** Edits forwarding endpoints without overwriting saved or user-entered addresses. */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-internal fun PortForwardRuleDialog(
-    initial: PortForwardRule?,
-    hosts: List<ConnectionProfile>,
-    onDismiss: () -> Unit,
-    onSave: (PortForwardRule, EditorSaveOperation) -> Unit,
-) {
-    val save = remember { EditorSaveOperation(onDismiss) }
-    DisposableEffect(save) { onDispose { save.dispose() } }
-    var profileId by rememberSaveable(initial?.id) { mutableStateOf(initial?.profileId ?: hosts.firstOrNull()?.id.orEmpty()) }
-    var type by rememberSaveable(initial?.id) { mutableStateOf(initial?.type ?: PortForwardType.LOCAL) }
-    var bindHost by rememberSaveable(initial?.id) { mutableStateOf(initial?.bindHost ?: "127.0.0.1") }
-    var bindPort by rememberSaveable(initial?.id) { mutableStateOf(initial?.bindPort?.toString().orEmpty()) }
-    var destinationHost by rememberSaveable(initial?.id) { mutableStateOf(if (initial == null) "127.0.0.1" else initial.destinationHost.orEmpty()) }
-    var destinationPort by rememberSaveable(initial?.id) { mutableStateOf(initial?.destinationPort?.toString().orEmpty()) }
-    var startOnConnect by rememberSaveable(initial?.id) { mutableStateOf(initial?.startOnConnect ?: false) }
-    val hostsById = remember(hosts) { hosts.associateBy { it.id } }
-    val selectedHost = hostsById[profileId]
-    val bindPortValue = bindPort.toIntOrNull()
-    val destinationPortValue = destinationPort.toIntOrNull()
-    val validDestination = type == PortForwardType.DYNAMIC ||
-        (destinationHost.isNotBlank() && destinationPortValue in 1..65535)
-    val canSave = selectedHost != null && bindPortValue in 1..65535 && validDestination
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) stringResource(R.string.ui_new_port_forward) else stringResource(R.string.ui_edit_port_forward)) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                HostEditorChoice(
-                    title = stringResource(R.string.ui_host),
-                    summary = selectedHost?.label ?: stringResource(R.string.port_forward_select_host),
-                    selected = profileId,
-                    options = hosts.map { it.id },
-                    optionLabel = { id -> hostsById.getValue(id).let { "${it.label}\n${it.username}@${it.endpoint}" } },
-                    onSelect = { profileId = it },
-                    tag = "forward_host",
-                    searchable = true,
-                    error = selectedHost == null,
-                )
-                Text(stringResource(R.string.ui_type), style = MaterialTheme.typography.titleSmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PortForwardType.entries.forEach { option ->
-                        FilterChip(
-                            selected = type == option,
-                            onClick = { type = option },
-                            label = { Text(option.label()) },
-                            modifier = Modifier.testTag("forward_type_${option.name}"),
-                        )
-                    }
-                }
-                Text(stringResource(when (type) {
-                    PortForwardType.LOCAL -> R.string.port_forward_local_summary
-                    PortForwardType.REMOTE -> R.string.port_forward_remote_summary
-                    PortForwardType.DYNAMIC -> R.string.port_forward_dynamic_summary
-                }), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(
-                    value = bindHost,
-                    onValueChange = { bindHost = it },
-                    label = { Text(stringResource(if (type == PortForwardType.REMOTE) R.string.port_forward_server_bind else R.string.port_forward_phone_bind)) },
-                    supportingText = if (type == PortForwardType.DYNAMIC && bindHost.trim().let { it.isNotEmpty() && it.lowercase() !in LOOPBACK_BIND_HOSTS }) {
-                        { Text(stringResource(R.string.port_forward_dynamic_public_bind_warning), color = MaterialTheme.colorScheme.error) }
-                    } else null,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("forward_bind_address"),
-                )
-                OutlinedTextField(
-                    value = bindPort,
-                    onValueChange = { bindPort = it.filter(Char::isDigit).take(5) },
-                    label = { Text(stringResource(if (type == PortForwardType.REMOTE) R.string.port_forward_server_port else R.string.port_forward_phone_port)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    isError = bindPort.isNotEmpty() && bindPortValue !in 1..65535,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (type != PortForwardType.DYNAMIC) {
-                    OutlinedTextField(
-                        value = destinationHost,
-                        onValueChange = { destinationHost = it },
-                        label = { Text(stringResource(if (type == PortForwardType.REMOTE) R.string.port_forward_phone_destination else R.string.port_forward_server_destination)) },
-                        supportingText = { Text(stringResource(if (type == PortForwardType.REMOTE) R.string.port_forward_phone_destination_summary else R.string.port_forward_server_destination_summary)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("forward_destination_address"),
-                    )
-                    OutlinedTextField(
-                        value = destinationPort,
-                        onValueChange = { destinationPort = it.filter(Char::isDigit).take(5) },
-                        label = { Text(stringResource(R.string.ui_destination_port)) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        isError = destinationPort.isNotEmpty() && destinationPortValue !in 1..65535,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    Text(stringResource(R.string.ui_a_socks5_proxy_does_not_need_a_destination_host_or_port), style = MaterialTheme.typography.bodySmall)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = startOnConnect, onCheckedChange = { startOnConnect = it })
-                    Text(stringResource(R.string.ui_start_on_connection))
-                }
-            }
-        },
-        confirmButton = {
-            Column {
-            save.error?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
-            TextButton(
-                onClick = {
-                    onSave(
-                        PortForwardRule(
-                            id = initial?.id ?: java.util.UUID.randomUUID().toString(),
-                            profileId = profileId,
-                            type = type,
-                            bindHost = bindHost.trim().ifEmpty { "127.0.0.1" },
-                            bindPort = requireNotNull(bindPortValue),
-                            destinationHost = destinationHost.trim().takeIf { type != PortForwardType.DYNAMIC && it.isNotEmpty() },
-                            destinationPort = destinationPortValue.takeIf { type != PortForwardType.DYNAMIC },
-                            startOnConnect = startOnConnect,
-                        ), save,
-                    )
-                },
-                enabled = canSave && !save.busy,
-            ) { Text(stringResource(if (save.busy) R.string.vault_saving else R.string.common_save)) }
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
-    )
-}
-
 internal fun android.net.Uri.displayName(context: android.content.Context): String = runCatching {
     context.contentResolver
         .query(this, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
@@ -1722,18 +1049,6 @@ internal fun android.net.Uri.displayName(context: android.content.Context): Stri
             if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
         }
 }.getOrNull().orEmpty()
-
-@Composable
-private fun PortForwardRule.displayDescription(): String {
-    fun endpoint(host: String, port: String) = if (':' in host) "[$host]:$port" else "$host:$port"
-    val bind = endpoint(bindHost, bindPort.toString())
-    val destination = endpoint(destinationHost.orEmpty(), destinationPort?.toString() ?: "?")
-    return when (type) {
-        PortForwardType.LOCAL -> stringResource(R.string.port_forward_local_direction, bind, destination)
-        PortForwardType.REMOTE -> stringResource(R.string.port_forward_remote_direction, bind, destination)
-        PortForwardType.DYNAMIC -> stringResource(R.string.port_forward_dynamic_direction, bind)
-    }
-}
 
 /** Route changes preserve the established Tailnet authentication semantics. */
 internal fun authenticationAfterRouteSelection(
@@ -1745,147 +1060,6 @@ internal fun authenticationAfterRouteSelection(
     current == AuthenticationMethod.TAILSCALE_SSH ->
         AuthenticationMethod.AUTOMATIC
     else -> current
-}
-
-@Composable
-internal fun SessionPromptDialog(
-    prompt: SessionPrompt,
-    onRespond: (List<String>?) -> Unit,
-) {
-    val promptDensity = LocalDensity.current
-    when (prompt) {
-        is SessionPrompt.LocalNetworkPermission -> androidx.compose.runtime.key(prompt.requestId) {
-            LocalNetworkPermissionPrompt(onRespond)
-        }
-        is SessionPrompt.HostKeyVerification -> {
-            AlertDialog(
-                onDismissRequest = { onRespond(null) },
-                title = {
-                    Text(
-                        stringResource(
-                            when (prompt.kind) {
-                                HostKeyPromptKind.FIRST_USE -> R.string.ui_verify_server_fingerprint
-                                HostKeyPromptKind.CHANGED -> R.string.ui_server_fingerprint_changed
-                                HostKeyPromptKind.NEW_KEY_TYPE -> R.string.ui_server_key_type_new
-                            },
-                        ),
-                    )
-                },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            stringResource(
-                                when (prompt.kind) {
-                                    HostKeyPromptKind.FIRST_USE ->
-                                        R.string.ui_this_is_the_first_connection_to_this_server_verify_the_fingerprint_with
-                                    HostKeyPromptKind.CHANGED ->
-                                        R.string.ui_the_saved_server_key_differs_from_this_connection_continue_only_after_co
-                                    HostKeyPromptKind.NEW_KEY_TYPE -> R.string.ui_server_key_type_new_message
-                                },
-                            ),
-                        )
-                        Text("${prompt.hostname}:${prompt.port} · ${prompt.algorithm}")
-                        SelectionContainer {
-                            Text(prompt.fingerprint, style = MaterialTheme.typography.bodySmall)
-                        }
-                        prompt.previousFingerprint?.let { previous ->
-                            Text(
-                                stringResource(R.string.ui_previous_fingerprint) + previous,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        if (prompt.trustedKeys.isNotEmpty()) {
-                            Text(
-                                stringResource(R.string.ui_already_trusted_keys) +
-                                    prompt.trustedKeys.joinToString(separator = "\n", prefix = "\n"),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { onRespond(listOf("trust")) }) {
-                        Text(
-                            stringResource(
-                                when (prompt.kind) {
-                                    HostKeyPromptKind.FIRST_USE -> R.string.ui_trust_and_connect
-                                    HostKeyPromptKind.CHANGED -> R.string.ui_replace_and_trust
-                                    HostKeyPromptKind.NEW_KEY_TYPE -> R.string.ui_trust_additional_key
-                                },
-                            ),
-                        )
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { onRespond(null) }) { Text(stringResource(R.string.common_cancel)) }
-                },
-            )
-        }
-
-        is SessionPrompt.Authentication -> {
-            val answers = remember(prompt.requestId) {
-                mutableStateListOf<String>().apply {
-                    prompt.fields.forEach { add(if (it.toggle && it.initiallyChecked) AuthenticationField.TOGGLE_ON else "") }
-                }
-            }
-            AlertDialog(
-                onDismissRequest = { onRespond(null) },
-                title = { Text(prompt.title.asString()) },
-                text = {
-                    CompositionLocalProvider(LocalDensity provides promptDensity) {
-                        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            prompt.instruction?.let { instruction ->
-                                SelectionContainer { Text(instruction.asString()) }
-                            }
-                            prompt.fields.forEachIndexed { index, field ->
-                                if (field.toggle) {
-                                    val checked = answers[index] == AuthenticationField.TOGGLE_ON
-                                    Row(
-                                        Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("authentication_prompt_toggle_$index").toggleable(value = checked, role = Role.Checkbox) {
-                                            answers[index] = if (it) AuthenticationField.TOGGLE_ON else ""
-                                        },
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Checkbox(checked = checked, onCheckedChange = null)
-                                        Text(field.label.asString(), Modifier.padding(start = 8.dp))
-                                    }
-                                    return@forEachIndexed
-                                }
-                                OutlinedTextField(
-                                    modifier = Modifier.fillMaxWidth().testTag("authentication_prompt_field_$index"),
-                                    keyboardOptions = KeyboardOptions(keyboardType = if (field.echo) KeyboardType.Text else KeyboardType.Password,
-                                        autoCorrectEnabled = false),
-                                    value = answers[index],
-                                    onValueChange = { answers[index] = it },
-                                    label = {
-                                        Text(
-                                            field.label.asString().ifBlank {
-                                                stringResource(R.string.ui_enter_value)
-                                            },
-                                        )
-                                    },
-                                    singleLine = true,
-                                    visualTransformation = if (field.echo) {
-                                        VisualTransformation.None
-                                    } else {
-                                        PasswordVisualTransformation()
-                                    },
-                                )
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { onRespond(answers.toList()) }, modifier = Modifier.testTag("authentication_prompt_submit")) {
-                        Text(if (prompt.fields.isEmpty()) stringResource(R.string.common_continue) else stringResource(R.string.common_submit))
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { onRespond(null) }, modifier = Modifier.testTag("authentication_prompt_cancel")) { Text(stringResource(R.string.common_cancel)) }
-                },
-            )
-        }
-    }
 }
 
 private fun AppSection.icon(): ImageVector = when (this) {
@@ -1951,45 +1125,3 @@ internal fun AuthenticationMethod.label(): String = stringResource(
         AuthenticationMethod.TAILSCALE_SSH -> R.string.authentication_tailscale_ssh
     },
 )
-
-@Composable
-private fun PortForwardType.label(): String = stringResource(
-    when (this) {
-        PortForwardType.LOCAL -> R.string.port_forward_type_local
-        PortForwardType.REMOTE -> R.string.port_forward_type_remote
-        PortForwardType.DYNAMIC -> R.string.port_forward_type_dynamic
-    },
-)
-
-@Composable
-private fun SessionPromptText.asString(): String = when (this) {
-    is SessionPromptText.Verbatim -> value
-    is SessionPromptText.Joined -> parts.map { it.asString() }.joinToString("\n\n")
-    is SessionPromptText.App -> when (kind) {
-        SessionPromptTextKind.WORKSPACE_UNAVAILABLE -> stringResource(R.string.workspace_unavailable)
-        SessionPromptTextKind.WORKSPACE_FALLBACK -> stringResource(R.string.workspace_fallback)
-        SessionPromptTextKind.AGENT_TITLE -> stringResource(R.string.agent_signature_title, requireNotNull(argument))
-        SessionPromptTextKind.AGENT_INSTRUCTION -> stringResource(R.string.agent_signature_instruction)
-        SessionPromptTextKind.PASSWORD_TITLE ->
-            stringResource(R.string.authentication_password_title, requireNotNull(argument))
-        SessionPromptTextKind.PASSWORD_INSTRUCTION ->
-            stringResource(R.string.authentication_password_instruction)
-        SessionPromptTextKind.PASSWORD_FIELD ->
-            stringResource(R.string.authentication_password_field)
-        SessionPromptTextKind.KEY_PASSWORD_FALLBACK_INSTRUCTION -> stringResource(R.string.authentication_key_password_fallback)
-        SessionPromptTextKind.INTERACTIVE_FALLBACK_INSTRUCTION -> stringResource(R.string.authentication_interactive_fallback)
-        SessionPromptTextKind.REMEMBER_PASSWORD -> stringResource(R.string.authentication_remember_password)
-        SessionPromptTextKind.UNLOCK_KEY_TITLE ->
-            stringResource(R.string.authentication_unlock_key_title, requireNotNull(argument))
-        SessionPromptTextKind.KEY_PASSPHRASE_INSTRUCTION ->
-            stringResource(R.string.authentication_key_passphrase_instruction)
-        SessionPromptTextKind.KEY_PASSPHRASE_FIELD ->
-            stringResource(R.string.authentication_key_passphrase_field)
-        SessionPromptTextKind.REMEMBER_KEY_PASSPHRASE ->
-            stringResource(R.string.ui_remember_passphrase)
-        SessionPromptTextKind.TAILSCALE_LOGIN_TITLE ->
-            stringResource(R.string.authentication_tailscale_login_title)
-        SessionPromptTextKind.INTERACTIVE_LOGIN_TITLE ->
-            stringResource(R.string.authentication_interactive_login_title)
-    }
-}
