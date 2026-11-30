@@ -21,6 +21,7 @@ import website.sung.mangossh.presentation.EditorSaveOperation
 import website.sung.mangossh.presentation.asString
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,7 +44,7 @@ internal fun SnippetSettingsPage(
     callbacks: SnippetSettingsCallbacks,
     modifier: Modifier = Modifier,
 ) {
-    var editingSnippet by remember { mutableStateOf<CommandSnippet?>(null) }
+    var editingSnippetId by rememberSaveable { mutableStateOf<String?>(null) }
     var showSnippetEditor by rememberSaveable { mutableStateOf(false) }
     val snippets = state.snippets
 
@@ -67,7 +68,7 @@ internal fun SnippetSettingsPage(
                 )
                 OutlinedButton(
                     onClick = {
-                        editingSnippet = null
+                        editingSnippetId = null
                         showSnippetEditor = true
                     },
                 ) { Text(stringResource(R.string.ui_new_snippet_2)) }
@@ -91,7 +92,7 @@ internal fun SnippetSettingsPage(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = {
-                                editingSnippet = snippet
+                                editingSnippetId = snippet.id
                                 showSnippetEditor = true
                             },
                         ) { Text(stringResource(R.string.common_edit)) }
@@ -103,16 +104,24 @@ internal fun SnippetSettingsPage(
     }
 
     if (showSnippetEditor) {
-        CommandSnippetDialog(
-            initial = editingSnippet,
-            onDismiss = {
+        val editingSnippet = editingSnippetId?.let { id -> snippets.firstOrNull { it.id == id } }
+        if (editingSnippetId != null && editingSnippet == null) {
+            LaunchedEffect(editingSnippetId) {
                 showSnippetEditor = false
-                editingSnippet = null
-            },
-            onSave = { label, script, appendNewline, save ->
-                callbacks.onSaveSnippet(editingSnippet?.id, label, script, appendNewline, save)
-            },
-        )
+                editingSnippetId = null
+            }
+        } else {
+            CommandSnippetDialog(
+                initial = editingSnippet,
+                onDismiss = {
+                    showSnippetEditor = false
+                    editingSnippetId = null
+                },
+                onSave = { label, script, appendNewline, save ->
+                    callbacks.onSaveSnippet(editingSnippet?.id, label, script, appendNewline, save)
+                },
+            )
+        }
     }
 }
 

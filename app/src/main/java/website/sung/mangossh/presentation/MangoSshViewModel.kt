@@ -439,6 +439,7 @@ class MangoSshViewModel @JvmOverloads constructor(
     // so a slow server cannot overwrite a newer destination.
     private var browserJob: Job? = null
     private var previewJob: Job? = null
+    private var symlinkJob: Job? = null
     private var openJob: Job? = null
     private var openOperation: website.sung.mangossh.session.BlockingOperation? = null
 
@@ -928,8 +929,13 @@ class MangoSshViewModel @JvmOverloads constructor(
         ?.phase == TerminalSessionPhase.OPEN
 
     private suspend fun openHomeDirectory(sessionId: String) {
-        val home = runCatching { sessionController.resolveRemoteHome(sessionId) }
-            .getOrElse { RemoteFilePaths.ROOT }
+        val home = try {
+            sessionController.resolveRemoteHome(sessionId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            RemoteFilePaths.ROOT
+        }
         _remoteBrowser.update { state ->
             if (state?.sessionId == sessionId) state.copy(homePath = home) else state
         }
@@ -948,6 +954,8 @@ class MangoSshViewModel @JvmOverloads constructor(
     fun navigateRemoteBrowser(path: String) {
         val current = _remoteBrowser.value ?: return
         if (path != current.path) remoteEditorCoordinator.cancelOpen()
+        symlinkJob?.cancel()
+        symlinkJob = null
         browserJob?.cancel()
         browserJob = viewModelScope.launch { loadRemoteDirectory(current.sessionId, path) }
     }
@@ -969,6 +977,8 @@ class MangoSshViewModel @JvmOverloads constructor(
         val current = _remoteBrowser.value
         remoteEditorCoordinator.cancelReads()
         remoteEditorCoordinator.flushDraft()
+        symlinkJob?.cancel()
+        symlinkJob = null
         browserJob?.cancel()
         browserJob = null
         previewJob?.cancel()
@@ -991,13 +1001,22 @@ class MangoSshViewModel @JvmOverloads constructor(
         val current = _remoteBrowser.value ?: return
         when (entry.kind) {
             RemoteFileKind.DIRECTORY -> navigateRemoteBrowser(entry.path)
-            RemoteFileKind.SYMLINK -> viewModelScope.launch {
-                val kind = runCatching { sessionController.resolveRemoteKind(current.sessionId, entry.path) }
-                    .getOrDefault(RemoteFileKind.FILE)
-                if (kind == RemoteFileKind.DIRECTORY) {
-                    navigateRemoteBrowser(entry.path)
-                } else {
-                    openRemoteFile(entry.path)
+            RemoteFileKind.SYMLINK -> {
+                symlinkJob?.cancel()
+                symlinkJob = viewModelScope.launch {
+                    val kind = try {
+                        sessionController.resolveRemoteKind(current.sessionId, entry.path)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        RemoteFileKind.FILE
+                    }
+                    if (_remoteBrowser.value?.sessionId != current.sessionId) return@launch
+                    if (kind == RemoteFileKind.DIRECTORY) {
+                        navigateRemoteBrowser(entry.path)
+                    } else {
+                        openRemoteFile(entry.path)
+                    }
                 }
             }
 
@@ -1217,8 +1236,13 @@ class MangoSshViewModel @JvmOverloads constructor(
             profileId = session.profileId.takeIf { session.kind == SessionKind.FILE_TRANSFER },
         )
         browserJob = viewModelScope.launch {
-            val home = runCatching { sessionController.resolveRemoteHome(transfer.sessionId) }
-                .getOrElse { RemoteFilePaths.ROOT }
+            val home = try {
+                sessionController.resolveRemoteHome(transfer.sessionId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                RemoteFilePaths.ROOT
+            }
             _remoteBrowser.update { state ->
                 if (state?.sessionId == transfer.sessionId) state.copy(homePath = home) else state
             }
@@ -1437,10 +1461,13 @@ class MangoSshViewModel @JvmOverloads constructor(
     /** [controlUrl] is a normalized server URL; "" signs in to Tailscale's own control plane. */
     fun beginEmbeddedTsnetBrowserEnrollment(controlUrl: String = "") {
         viewModelScope.launch {
-            runCatching { embeddedTsnetManager.beginBrowserEnrollment(controlUrl) }
-                .onFailure {
-                    _userMessage.value = uiText(R.string.embedded_tsnet_browser_start_failed)
-                }
+            try {
+                embeddedTsnetManager.beginBrowserEnrollment(controlUrl)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _userMessage.value = uiText(R.string.embedded_tsnet_browser_start_failed)
+            }
         }
     }
 
@@ -1448,10 +1475,11 @@ class MangoSshViewModel @JvmOverloads constructor(
     fun beginEmbeddedTsnetAuthKeyEnrollment(authKey: CharArray, controlUrl: String = "") {
         viewModelScope.launch {
             try {
-                runCatching { embeddedTsnetManager.beginAuthKeyEnrollment(authKey, controlUrl) }
-                    .onFailure {
-                        _userMessage.value = uiText(R.string.embedded_tsnet_auth_key_failed)
-                    }
+                embeddedTsnetManager.beginAuthKeyEnrollment(authKey, controlUrl)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _userMessage.value = uiText(R.string.embedded_tsnet_auth_key_failed)
             } finally {
                 authKey.fill('\u0000')
             }

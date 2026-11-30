@@ -87,7 +87,13 @@ internal fun HostsScreen(
     onClearEnded: () -> Unit = {},
     sessionAttention: Map<String, website.sung.mangossh.session.SessionAttention> = emptyMap(),
 ) {
-    if (hosts.isEmpty() && sessions.isEmpty() && endedTerminals.isEmpty()) {
+    // Transfer-only and forwarding-only connections have no shell to open,
+    // so they are owned by the file browser and the forwarding rules rather
+    // than listed as sessions the user can enter.
+    val visibleSessions = sessions.filter {
+        it.phase != TerminalSessionPhase.CLOSED && it.kind == SessionKind.TERMINAL
+    }
+    if (hosts.isEmpty() && visibleSessions.isEmpty() && endedTerminals.isEmpty()) {
         if (hasAnyHost) {
             NoHostsMatchSearch()
         } else {
@@ -129,12 +135,6 @@ internal fun HostsScreen(
     ) {
         if (vaultStatus !is VaultStatus.Ready) {
             item(key = "security-banner") { SecurityBanner(vaultStatus) }
-        }
-        // Transfer-only and forwarding-only connections have no shell to open,
-        // so they are owned by the file browser and the forwarding rules rather
-        // than listed as sessions the user can enter.
-        val visibleSessions = sessions.filter {
-            it.phase != TerminalSessionPhase.CLOSED && it.kind == SessionKind.TERMINAL
         }
         if (visibleSessions.isNotEmpty()) {
             item(key = "active-sessions-header") {

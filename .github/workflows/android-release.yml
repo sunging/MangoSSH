@@ -1,6 +1,6 @@
-# Release Please is the sole writer of version tags and GitHub Releases. Signed
-# artifacts are built in this same workflow because events created with the
-# built-in GITHUB_TOKEN do not reliably trigger a second release workflow.
+# Release Please is the sole writer of version tags and GitHub Releases. Verified
+# unsigned release packages are built in an unprivileged job and then handed off
+# to an isolated environment-gated signing job that holds no repo checkout or Gradle.
 name: Android signed release
 
 on:
@@ -42,19 +42,22 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
-  sign-and-publish:
-    name: Sign and publish Android release
+  build-release:
+    name: Build and verify unsigned Android release
     needs: release-please
     if: >-
       ${{
         always() &&
+        github.ref == 'refs/heads/main' &&
         (github.event_name == 'workflow_dispatch' ||
          needs.release-please.outputs.release_created == 'true')
       }}
     runs-on: ubuntu-26.04
     timeout-minutes: 180
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      artifact_version: ${{ steps.version.outputs.artifact_version }}
     env:
       # The offline dry-run must check the same graph that the release build runs.
       RELEASE_GRADLE_TASKS: >-
@@ -62,6 +65,9 @@ jobs:
         :app:testFdroidDebugUnitTest
         :app:lintGithubDebug
         :app:lintFdroidDebug
+        :third_party:termlib:testDebugUnitTest
+        :third_party:cbssh:test
+        :third_party:cbssh:protocol:test
         :app:assembleGithubRelease
         :app:bundleGithubRelease
         :app:assembleFdroidRelease
@@ -147,6 +153,7 @@ jobs:
           ./gradlew --no-daemon --offline --dry-run -PmangosshOfflineBuild=true "${release_tasks[@]}"
 
       - name: Select artifact version
+        id: version
         env:
           RELEASE_TAG: ${{ needs.release-please.outputs.tag_name || inputs.release_tag }}
         run: |
@@ -155,6 +162,7 @@ jobs:
           else
             artifact_version="manual-${GITHUB_SHA:0:12}"
           fi
+          echo "artifact_version=$artifact_version" >> "$GITHUB_OUTPUT"
           echo "MANGOSSH_ARTIFACT_VERSION=$artifact_version" >> "$GITHUB_ENV"
 
       - name: Install 16 KiB-aware Android zipalign
@@ -163,29 +171,11 @@ jobs:
           test -x "$sdkmanager_bin"
           "$sdkmanager_bin" "build-tools;36.0.0"
 
-      - name: Restore release signing key
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - name: Test build-logic offline
         run: |
-          for secret_name in \
-            ANDROID_KEYSTORE_BASE64 \
-            ANDROID_KEYSTORE_PASSWORD \
-            ANDROID_KEY_ALIAS \
-            ANDROID_KEY_PASSWORD; do
-            if [[ -z "${!secret_name}" ]]; then
-              echo "::error::$secret_name is not configured"
-              exit 1
-            fi
-          done
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/mangossh-release.keystore"
-          test -s "$RUNNER_TEMP/mangossh-release.keystore"
+          ./gradlew --no-daemon --offline --no-configuration-cache -p build-logic test
 
       - name: Test, lint, and build both unsigned distributions
-        env:
-          MANGOSSH_GO_ROOT: ${{ github.workspace }}/.tools/go/1.27.3
         run: |
           read -ra release_tasks <<< "$RELEASE_GRADLE_TASKS"
           ./gradlew --no-daemon --offline --no-build-cache --profile \
@@ -202,61 +192,30 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      # Build Tools 34 is deliberately used for the APK signature because its
-      # v2/v3 signing block is compatible with F-Droid's apksigcopier-based
-      # reproducible-build verification.
-      - name: Sign APK and AAB with the developer key
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          build_tools_dir="$ANDROID_HOME/build-tools/34.0.0"
-          test -x "$build_tools_dir/apksigner"
-          for distribution in github fdroid; do
-            "$build_tools_dir/apksigner" sign \
-              --ks "$RUNNER_TEMP/mangossh-release.keystore" \
-              --ks-key-alias "$ANDROID_KEY_ALIAS" \
-              --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
-              --key-pass env:ANDROID_KEY_PASSWORD \
-              --out "app/build/outputs/apk/$distribution/release/app-$distribution-release.apk" \
-              "app/build/outputs/apk/$distribution/release/app-$distribution-release-unsigned.apk"
-          done
-          mv app/build/outputs/bundle/githubRelease/app-github-release.aab \
-            app/build/outputs/bundle/githubRelease/app-github-release-unsigned.aab
-          jarsigner \
-            -keystore "$RUNNER_TEMP/mangossh-release.keystore" \
-            -storepass:env ANDROID_KEYSTORE_PASSWORD \
-            -keypass:env ANDROID_KEY_PASSWORD \
-            -signedjar app/build/outputs/bundle/githubRelease/app-github-release.aab \
-            app/build/outputs/bundle/githubRelease/app-github-release-unsigned.aab \
-            "$ANDROID_KEY_ALIAS"
-          rm app/build/outputs/bundle/githubRelease/app-github-release-unsigned.aab
-
       - name: Ensure source-built artifacts did not modify tracked files
         run: git diff --exit-code
 
-      - name: Verify signed APK and 16 KiB native alignment
+      - name: Verify unsigned release packages and 16 KiB native alignment
         run: |
-          signing_tools_dir="$ANDROID_HOME/build-tools/34.0.0"
           alignment_tools_dir="$ANDROID_HOME/build-tools/36.0.0"
-          test -x "$signing_tools_dir/apksigner"
           test -x "$alignment_tools_dir/zipalign"
           for apk in \
-            app/build/outputs/apk/github/release/app-github-release.apk \
-            app/build/outputs/apk/fdroid/release/app-fdroid-release.apk; do
-            "$signing_tools_dir/apksigner" verify --verbose "$apk"
+            app/build/outputs/apk/github/release/app-github-release-unsigned.apk \
+            app/build/outputs/apk/fdroid/release/app-fdroid-release-unsigned.apk; do
             "$alignment_tools_dir/zipalign" -c -P 16 -v 4 "$apk"
             bash tools/check-16kb-elf.sh "$apk"
             python3 tools/native/verify-apk.py "$apk"
           done
           python3 tools/check-ed25519-apk.py --dexdump "$alignment_tools_dir/dexdump" \
-            app/build/outputs/apk/github/release/app-github-release.apk \
-            app/build/outputs/apk/fdroid/release/app-fdroid-release.apk
+            app/build/outputs/apk/github/release/app-github-release-unsigned.apk \
+            app/build/outputs/apk/fdroid/release/app-fdroid-release-unsigned.apk
           AAPT2="$alignment_tools_dir/aapt2" \
-            bash tools/check-fdroid-apk.sh app/build/outputs/apk/fdroid/release/app-fdroid-release.apk
+            bash tools/check-fdroid-apk.sh app/build/outputs/apk/fdroid/release/app-fdroid-release-unsigned.apk
+          python3 tools/check-ssh-migration.py \
+            app/build/outputs/apk/github/release/app-github-release-unsigned.apk \
+            app/build/outputs/apk/fdroid/release/app-fdroid-release-unsigned.apk
 
-      - name: Upload native provenance and debug symbols
+      - name: Upload native provenance, debug symbols, and R8 mappings
         uses: actions/upload-artifact@v7
         with:
           name: MangoSSH-release-native-${{ github.sha }}
@@ -267,19 +226,121 @@ jobs:
             app/build/outputs/native-debug-symbols
             app/build/outputs/apk/**/*.native.json
             app/build/generated/native/mosh/symbols
+            app/build/outputs/mapping/*/mapping.txt
           if-no-files-found: error
           retention-days: 90
 
-      - name: Create versioned release artifacts and checksums
+      - name: Upload verified unsigned release packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: MangoSSH-release-unsigned-${{ github.sha }}
+          path: |
+            app/build/outputs/apk/*/release/*-unsigned.apk
+            app/build/outputs/bundle/githubRelease/app-github-release.aab
+          if-no-files-found: error
+          retention-days: 1
+
+  sign-and-publish:
+    name: Sign and publish Android release
+    needs: [release-please, build-release]
+    if: >-
+      ${{
+        always() &&
+        needs.build-release.result == 'success' &&
+        github.ref == 'refs/heads/main' &&
+        (github.event_name == 'workflow_dispatch' ||
+         needs.release-please.outputs.release_created == 'true')
+      }}
+    runs-on: ubuntu-latest
+    environment: production-release
+    timeout-minutes: 15
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download verified unsigned release packages
+        uses: actions/download-artifact@v8
+        with:
+          name: MangoSSH-release-unsigned-${{ github.sha }}
+          path: unsigned
+          digest-mismatch: error
+
+      - name: Install Android signing and alignment tools
         run: |
-          release_dir="app/build/outputs/release"
-          apk_name="MangoSSH-$MANGOSSH_ARTIFACT_VERSION.apk"
-          fdroid_apk_name="MangoSSH-$MANGOSSH_ARTIFACT_VERSION-fdroid.apk"
-          aab_name="MangoSSH-$MANGOSSH_ARTIFACT_VERSION.aab"
+          sdkmanager_bin="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager_bin"
+          "$sdkmanager_bin" "build-tools;34.0.0" "build-tools;36.0.0"
+
+      # Build Tools 34 is deliberately used for the APK signature because its
+      # v2/v3 signing block is compatible with F-Droid's apksigcopier-based
+      # reproducible-build verification.
+      - name: Sign, verify, and checksum APK and AAB with Android SDK tools
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ARTIFACT_VERSION: ${{ needs.build-release.outputs.artifact_version }}
+        run: |
+          set -euo pipefail
+          for secret_name in \
+            ANDROID_KEYSTORE_BASE64 \
+            ANDROID_KEYSTORE_PASSWORD \
+            ANDROID_KEY_ALIAS \
+            ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!secret_name}" ]]; then
+              echo "::error::$secret_name is not configured"
+              exit 1
+            fi
+          done
+          key_file="$RUNNER_TEMP/mangossh-release.keystore"
+          trap 'rm -f -- "$key_file"' EXIT
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$key_file"
+          test -s "$key_file"
+
+          signing_tools_dir="$ANDROID_HOME/build-tools/34.0.0"
+          alignment_tools_dir="$ANDROID_HOME/build-tools/36.0.0"
+          test -x "$signing_tools_dir/apksigner"
+          test -x "$alignment_tools_dir/zipalign"
+
+          release_dir="release"
           mkdir -p "$release_dir"
-          cp app/build/outputs/apk/github/release/app-github-release.apk "$release_dir/$apk_name"
-          cp app/build/outputs/apk/fdroid/release/app-fdroid-release.apk "$release_dir/$fdroid_apk_name"
-          cp app/build/outputs/bundle/githubRelease/app-github-release.aab "$release_dir/$aab_name"
+          apk_name="MangoSSH-$ARTIFACT_VERSION.apk"
+          fdroid_apk_name="MangoSSH-$ARTIFACT_VERSION-fdroid.apk"
+          aab_name="MangoSSH-$ARTIFACT_VERSION.aab"
+
+          "$alignment_tools_dir/zipalign" -c -P 16 -v 4 "unsigned/apk/github/release/app-github-release-unsigned.apk"
+          "$signing_tools_dir/apksigner" sign \
+            --ks "$key_file" \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$release_dir/$apk_name" \
+            "unsigned/apk/github/release/app-github-release-unsigned.apk"
+          "$signing_tools_dir/apksigner" verify --verbose "$release_dir/$apk_name"
+          "$alignment_tools_dir/zipalign" -c -P 16 -v 4 "$release_dir/$apk_name"
+
+          "$alignment_tools_dir/zipalign" -c -P 16 -v 4 "unsigned/apk/fdroid/release/app-fdroid-release-unsigned.apk"
+          "$signing_tools_dir/apksigner" sign \
+            --ks "$key_file" \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$release_dir/$fdroid_apk_name" \
+            "unsigned/apk/fdroid/release/app-fdroid-release-unsigned.apk"
+          "$signing_tools_dir/apksigner" verify --verbose "$release_dir/$fdroid_apk_name"
+          "$alignment_tools_dir/zipalign" -c -P 16 -v 4 "$release_dir/$fdroid_apk_name"
+
+          jarsigner \
+            -keystore "$key_file" \
+            -storepass:env ANDROID_KEYSTORE_PASSWORD \
+            -keypass:env ANDROID_KEY_PASSWORD \
+            -signedjar "$release_dir/$aab_name" \
+            "unsigned/bundle/githubRelease/app-github-release.aab" \
+            "$ANDROID_KEY_ALIAS"
+          jarsigner -verify -strict "$release_dir/$aab_name"
+
           (
             cd "$release_dir"
             sha256sum "$apk_name" "$fdroid_apk_name" "$aab_name" > SHA256SUMS
@@ -290,9 +351,9 @@ jobs:
         with:
           name: MangoSSH-signed-${{ github.sha }}
           path: |
-            app/build/outputs/release/MangoSSH-*.apk
-            app/build/outputs/release/MangoSSH-*.aab
-            app/build/outputs/release/SHA256SUMS
+            release/MangoSSH-*.apk
+            release/MangoSSH-*.aab
+            release/SHA256SUMS
           if-no-files-found: error
           retention-days: 90
 
@@ -311,9 +372,9 @@ jobs:
         run: |
           test -n "$RELEASE_TAG"
           gh release upload "$RELEASE_TAG" \
-            "app/build/outputs/release/MangoSSH-$RELEASE_TAG.apk" \
-            "app/build/outputs/release/MangoSSH-$RELEASE_TAG-fdroid.apk" \
-            "app/build/outputs/release/MangoSSH-$RELEASE_TAG.aab" \
-            app/build/outputs/release/SHA256SUMS \
+            "release/MangoSSH-$RELEASE_TAG.apk" \
+            "release/MangoSSH-$RELEASE_TAG-fdroid.apk" \
+            "release/MangoSSH-$RELEASE_TAG.aab" \
+            "release/SHA256SUMS" \
             --clobber
           gh release edit "$RELEASE_TAG" --draft=false

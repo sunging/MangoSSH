@@ -29,14 +29,16 @@ import website.sung.mangossh.session.RemoteWorkspace
 internal fun ConnectionDiagnosticsDialog(load: () -> ConnectionDiagnostics?, onDismiss: () -> Unit) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
-    val value by produceState(load()) {
+    val poll by produceState(load() to System.nanoTime()) {
         while (true) {
             kotlinx.coroutines.delay(1_000)
-            this.value = load()
+            this.value = load() to System.nanoTime()
         }
     }
+    val value = poll.first
+    val nowNanos = poll.second
     val unknown = stringResource(R.string.diagnostics_unknown)
-    fun age(stamp: Long?): String = stamp?.let { ((System.nanoTime() - it).coerceAtLeast(0) / 1_000_000_000L).toString() } ?: unknown
+    fun age(stamp: Long?): String = stamp?.let { ((nowNanos - it).coerceAtLeast(0) / 1_000_000_000L).toString() } ?: unknown
     AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.connection_diagnostics)) },
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.diagnostics_route_note))

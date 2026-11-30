@@ -164,6 +164,7 @@ jobs:
             app/build/outputs/native-debug-symbols
             app/build/outputs/apk/**/*.native.json
             app/build/generated/native/mosh/symbols
+            app/build/outputs/mapping/*/mapping.txt
           if-no-files-found: warn
           retention-days: 14
 

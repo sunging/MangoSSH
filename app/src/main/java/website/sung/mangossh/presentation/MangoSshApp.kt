@@ -429,10 +429,27 @@ fun MangoSshApp(
             onTasks = { showTransfers = true },
             operationBusy = remoteOperations.any { it.request.sessionId == browserState.sessionId && it.active },
         )
-        if (showTransfers) FileTransfersSheet(scpTransfers, viewModel::pauseTransfer, viewModel::resumeTransfer,
-            viewModel::cancelTransfer, viewModel::retryTransfer, viewModel::openRemoteDirectoryFromTransfer,
-            viewModel::clearFinishedTransfers, { showTransfers = false }, operations = remoteOperations,
-            onCancelOperation = viewModel::cancelRemoteOperation)
+        if (showTransfers && (scpTransfers.isNotEmpty() || remoteOperations.isNotEmpty())) {
+            FileTransfersSheet(
+                transfers = scpTransfers,
+                operations = remoteOperations,
+                onCancelOperation = viewModel::cancelRemoteOperation,
+                onPause = viewModel::pauseTransfer,
+                onResume = viewModel::resumeTransfer,
+                onCancel = viewModel::cancelTransfer,
+                onRetry = viewModel::retryTransfer,
+                onOpenRemoteDirectory = { transfer ->
+                    showTransfers = false
+                    viewModel.openRemoteDirectoryFromTransfer(transfer)
+                },
+                onClearFinished = viewModel::clearFinishedTransfers,
+                onDismiss = { showTransfers = false },
+                onReconnect = { transfer ->
+                    showTransfers = false
+                    viewModel.reconnectForTransfer(transfer)
+                },
+            )
+        }
         visiblePrompt?.let { prompt ->
             SessionPromptDialog(
                 prompt = prompt,
@@ -613,12 +630,17 @@ fun MangoSshApp(
                 } else {
                     // Only Settings has a detail level below its tab: hosts, keys, and
                     // forwards are each already a single screen.
-                    val selectedSettingsDetail = settingsDestination.takeIf {
-                        selectedSection == AppSection.SETTINGS
+                    val twoPaneSettings = LocalWindowInfo.current.containerDpSize.width >=
+                        website.sung.mangossh.presentation.settings.SETTINGS_TWO_PANE_MIN_WIDTH
+                    val selectedSettingsDetail = if (selectedSection == AppSection.SETTINGS) {
+                        settingsDestination
+                            ?: website.sung.mangossh.presentation.settings.SettingsDestination.APPEARANCE.takeIf { twoPaneSettings }
+                    } else {
+                        null
                     }
-                    val showSettingsBack = selectedSettingsDetail?.showsBack(
-                        LocalWindowInfo.current.containerDpSize.width >= SETTINGS_TWO_PANE_MIN_WIDTH,
-                    ) == true
+                    val showSettingsBack = settingsDestination?.takeIf {
+                        selectedSection == AppSection.SETTINGS
+                    }?.showsBack(twoPaneSettings) == true
                     CenterAlignedTopAppBar(
                         navigationIcon = {
                             if (showSettingsBack) {
@@ -1330,7 +1352,7 @@ private fun PortForwardsScreen(
     onStopRule: (String, String) -> Unit,
     onRefreshActivity: () -> Unit = {},
 ) {
-    var editingRule by remember { mutableStateOf<PortForwardRule?>(null) }
+    var editingRuleId by rememberSaveable { mutableStateOf<String?>(null) }
     var showRuleEditor by rememberSaveable { mutableStateOf(false) }
     // Connection counts are read from the listeners only while this screen is shown.
     val anyActive = activeForwards.any { it.phase == PortForwardRuntimePhase.ACTIVE }
@@ -1362,7 +1384,7 @@ private fun PortForwardsScreen(
         item {
             Button(
                 onClick = {
-                    editingRule = null
+                    editingRuleId = null
                     showRuleEditor = true
                 },
                 enabled = hosts.isNotEmpty(),
@@ -1511,7 +1533,7 @@ private fun PortForwardsScreen(
                         ) { Text(if (running == null) startText else stopText) }
                         OutlinedButton(
                             onClick = {
-                                editingRule = rule
+                                editingRuleId = rule.id
                                 showRuleEditor = true
                             },
                         ) { Text(stringResource(R.string.common_edit)) }
@@ -1533,15 +1555,23 @@ private fun PortForwardsScreen(
     }
 
     if (showRuleEditor) {
-        PortForwardRuleDialog(
-            initial = editingRule,
-            hosts = hosts,
-            onDismiss = {
+        val editingRule = editingRuleId?.let { id -> rules.firstOrNull { it.id == id } }
+        if (editingRuleId != null && editingRule == null) {
+            LaunchedEffect(editingRuleId) {
                 showRuleEditor = false
-                editingRule = null
-            },
-            onSave = onSaveRule,
-        )
+                editingRuleId = null
+            }
+        } else {
+            PortForwardRuleDialog(
+                initial = editingRule,
+                hosts = hosts,
+                onDismiss = {
+                    showRuleEditor = false
+                    editingRuleId = null
+                },
+                onSave = onSaveRule,
+            )
+        }
     }
 }
 
@@ -1675,15 +1705,14 @@ internal fun PortForwardRuleDialog(
     )
 }
 
-internal fun android.net.Uri.displayName(context: android.content.Context): String {
-    val fromProvider = context.contentResolver
+internal fun android.net.Uri.displayName(context: android.content.Context): String = runCatching {
+    context.contentResolver
         .query(this, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
         ?.use { cursor ->
             val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
             if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
         }
-    return fromProvider.orEmpty()
-}
+}.getOrNull().orEmpty()
 
 @Composable
 private fun PortForwardRule.displayDescription(): String {

@@ -151,7 +151,8 @@ internal fun AuthenticationEditorDialog(authentication: AuthenticationSummary?, 
             try { importContents = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use {
                 BoundedProtocolReader.bytes(it, 1024 * 1024).decodeToString()
             } }; if (importContents == null) error = uiText(R.string.message_key_import_failed)
-            } catch (_: Exception) { error = uiText(R.string.message_key_import_failed) }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { error = uiText(R.string.message_key_import_failed) }
             finally { preparing = false }
         }
     }
