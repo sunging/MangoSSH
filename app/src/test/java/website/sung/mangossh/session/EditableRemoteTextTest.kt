@@ -31,4 +31,19 @@ class EditableRemoteTextTest {
         val rejected = assertThrows(RemoteFileException::class.java) { source.encode(exact + "b") }
         assertEquals(RemoteFileFailure.TOO_LARGE, rejected.failure)
     }
+
+    @Test fun encodedSizeMatchesEncodedByteLengthWithoutAllocation() {
+        val samples = listOf(
+            "",
+            "plain\nascii\r\nlines\n",
+            "café \u0416 中文 \u20AC \uD83D\uDE00\n",
+            "unpaired-\uD83D-high-\uDE00-low-\uD83D",
+            "keep\r\nexisting\r\ncrlf",
+        )
+        listOf(source("init\r\n", bom = true), source("init\n", bom = false)).forEach { model ->
+            samples.forEach { sample ->
+                assertEquals(model.encode(sample).size, model.encodedSize(sample))
+            }
+        }
+    }
 }

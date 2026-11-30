@@ -37,4 +37,20 @@ class StagingBudgetTest {
         assertThrows(StagingSpaceException::class.java) { budget.output(file, output).write(ByteArray(10)) }
         assertEquals(0, output.size())
     }
+
+    @Test fun hotWritePathThrottlesAvailableSpaceQueriesUntilRefreshWindow() {
+        var queries = 0
+        var free = 32L * 1024 * 1024
+        val budget = StagingBudget({ queries++; free }, reserveBytes = 1024L * 1024)
+        val file = File("synthetic-throttled")
+        budget.reserve(file, 1024L * 1024)
+        assertEquals(1, queries)
+        val stream = budget.output(file, object : ByteArrayOutputStream() {
+            override fun write(bytes: ByteArray, offset: Int, length: Int) { free -= length }
+        })
+        repeat(15) { stream.write(ByteArray(32 * 1024)) }
+        assertEquals(1, queries)
+        stream.write(ByteArray(32 * 1024))
+        assertEquals(2, queries)
+    }
 }

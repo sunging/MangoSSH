@@ -37,7 +37,7 @@ internal object SftpPipeline {
         startOffset: Long,
         readAt: suspend (offset: Long, count: Int) -> ByteArray?,
         shouldContinue: () -> Boolean,
-        deliver: (data: ByteArray, offsetAfter: Long) -> Unit,
+        deliver: suspend (data: ByteArray, offsetAfter: Long) -> Unit,
     ): Long = coroutineScope {
         require(depth >= 1 && chunkBytes >= 1)
         val inFlight = ArrayDeque<Pair<Long, Deferred<Result<ByteArray?>>>>()
