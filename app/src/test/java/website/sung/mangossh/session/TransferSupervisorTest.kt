@@ -21,5 +21,14 @@ class TransferSupervisorTest {
         other.cancelAndJoin()
         first.cancelAndJoin()
         withTimeout(2_000) { siblingEntered.await(); sibling.join() }
+        assertEquals(0, supervisor.activeSessionCount)
+    }
+
+    @Test fun completedSessionsAreEvictedFromSupervisorMap() = runBlocking {
+        val supervisor = TransferSupervisor()
+        repeat(10) { index ->
+            supervisor.run("session-$index") {}
+        }
+        assertEquals(0, supervisor.activeSessionCount)
     }
 }

@@ -94,6 +94,23 @@ internal class RemoteFileClient {
             SourceIdentity(path, attributes.size, attributes.mtime?.times(1_000L))
         }
 
+    /** Verifies every entry in [expected] over a single SFTP channel instead of opening one per file. */
+    suspend fun verifyIdentities(
+        connection: SshConnection,
+        expected: List<SourceIdentity>,
+        control: TransferControl? = null,
+    ) {
+        if (expected.isEmpty()) return
+        withClient(connection, control) { client ->
+            expected.forEach { entry ->
+                val attributes = client.lstat(entry.locator)
+                if (attributes.toKind() != RemoteFileKind.FILE) throw SourceChangedException()
+                entry.requireMatches(SourceIdentity(entry.locator, attributes.size, attributes.mtime?.times(1_000L)), true)
+                control?.progressed()
+            }
+        }
+    }
+
     suspend fun statKind(connection: SshConnection, path: String): RemoteFileKind = withClient(connection) { client ->
         client.stat(path).toKind()
     }
@@ -611,6 +628,21 @@ internal class RemoteFileClient {
      * swallowed when a follow-up stat proves a directory now exists.
      */
     suspend fun mkdirIfMissing(connection: SshConnection, path: String, control: TransferControl? = null) = withClient(connection, control) { client ->
+        mkdirOneIfMissing(client, path)
+    }
+
+    /** Creates all [paths] in order over a single SFTP channel. */
+    suspend fun mkdirsIfMissing(connection: SshConnection, paths: List<String>, control: TransferControl? = null) {
+        if (paths.isEmpty()) return
+        withClient(connection, control) { client ->
+            paths.forEach { path ->
+                mkdirOneIfMissing(client, path)
+                control?.progressed()
+            }
+        }
+    }
+
+    private suspend fun mkdirOneIfMissing(client: SshFiles, path: String) {
         try {
             client.mkdir(path, DIRECTORY_PERMISSIONS)
         } catch (error: IOException) {

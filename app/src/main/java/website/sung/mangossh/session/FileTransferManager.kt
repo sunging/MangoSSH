@@ -739,10 +739,12 @@ internal class FileTransferManager(
             )
         }
 
-        if (resuming) walk.files.forEach { entry ->
-            SourceIdentity(entry.absolutePath, entry.sizeBytes, entry.modifiedEpochMillis)
-                .requireMatches(remoteFiles.identity(connection, entry.absolutePath, handle.control()), true)
-            handle.control().progressed()
+        if (resuming) {
+            remoteFiles.verifyIdentities(
+                connection,
+                walk.files.map { entry -> SourceIdentity(entry.absolutePath, entry.sizeBytes, entry.modifiedEpochMillis) },
+                handle.control(),
+            )
         }
         val resolver = context.contentResolver
         val treeUri = request.destinationTree
@@ -855,12 +857,11 @@ internal class FileTransferManager(
                 destinationDirectory = remoteRoot)
             handle.directoryApproved = true
         }
-        remoteFiles.mkdirIfMissing(connection, remoteRoot, handle.control())
-        handle.control().progressed()
-        walk.directories.forEach { relative ->
-            remoteFiles.mkdirIfMissing(connection, RemoteFilePaths.resolve(remoteRoot, relative), handle.control())
-            handle.control().progressed()
-        }
+        remoteFiles.mkdirsIfMissing(
+            connection,
+            listOf(remoteRoot) + walk.directories.map { relative -> RemoteFilePaths.resolve(remoteRoot, relative) },
+            handle.control(),
+        )
 
         var transferred = startOffset
         var completed = completedItems

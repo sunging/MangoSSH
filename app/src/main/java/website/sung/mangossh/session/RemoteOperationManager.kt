@@ -281,10 +281,29 @@ internal class RemoteOperationManager(
                                 outcome(id, node.path, RemoteItemOutcome.PARTIAL)
                                 copiedDirectories += node to copied
                             } else {
-                                backend.copy(node, copied, if (relative.isEmpty()) previous else null,
-                                    if (relative.isEmpty()) targetHash else null, direct,
-                                    progress = { count -> update(id) { it.copy(transferredBytes = it.transferredBytes + count) } },
-                                    committing = { action -> commit(id, run, action) })
+                                var pendingProgress = 0L
+                                var lastProgressAt = 0L
+                                try {
+                                    backend.copy(node, copied, if (relative.isEmpty()) previous else null,
+                                        if (relative.isEmpty()) targetHash else null, direct,
+                                        progress = { count ->
+                                            pendingProgress += count
+                                            val now = System.nanoTime() / 1_000_000L
+                                            if (now - lastProgressAt >= PROGRESS_INTERVAL_MILLIS) {
+                                                val delta = pendingProgress
+                                                pendingProgress = 0L
+                                                lastProgressAt = now
+                                                update(id) { it.copy(transferredBytes = it.transferredBytes + delta) }
+                                            }
+                                        },
+                                        committing = { action -> commit(id, run, action) })
+                                } finally {
+                                    if (pendingProgress > 0L) {
+                                        val delta = pendingProgress
+                                        pendingProgress = 0L
+                                        update(id) { it.copy(transferredBytes = it.transferredBytes + delta) }
+                                    }
+                                }
                                 outcome(id, node.path, RemoteItemOutcome.COMPLETED)
                             }
                         }
@@ -353,4 +372,8 @@ internal class RemoteOperationManager(
         catch (_: IllegalArgumentException) { throw RemoteOperationException(RemoteOperationFailure.INVALID_NAME) }
     private fun requireMutable(path: String) { try { RemoteOperationRules.requireMutable(path) }
         catch (_: IllegalArgumentException) { throw RemoteOperationException(RemoteOperationFailure.ROOT) } }
+
+    private companion object {
+        const val PROGRESS_INTERVAL_MILLIS = 150L
+    }
 }
