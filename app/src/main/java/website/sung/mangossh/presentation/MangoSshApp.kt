@@ -7,7 +7,6 @@ import androidx.compose.runtime.DisposableEffect
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
-import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -1040,15 +1039,6 @@ private fun MangoNavigationBar(
         }
     }
 }
-
-internal fun android.net.Uri.displayName(context: android.content.Context): String = runCatching {
-    context.contentResolver
-        .query(this, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-        ?.use { cursor ->
-            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
-        }
-}.getOrNull().orEmpty()
 
 /** Route changes preserve the established Tailnet authentication semantics. */
 internal fun authenticationAfterRouteSelection(

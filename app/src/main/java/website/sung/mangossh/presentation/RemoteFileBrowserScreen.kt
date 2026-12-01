@@ -1,10 +1,7 @@
 package website.sung.mangossh.presentation
 
-import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import kotlinx.coroutines.launch
-import website.sung.mangossh.presentation.rememberAppDocumentLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -69,7 +66,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import website.sung.mangossh.R
-import website.sung.mangossh.session.LocalDocumentTree
 import website.sung.mangossh.session.MAX_REMOTE_DIRECTORY_ENTRIES
 import website.sung.mangossh.session.RemoteFileEntry
 import website.sung.mangossh.session.RemoteFileKind
@@ -100,8 +96,8 @@ fun RemoteFileBrowserScreen(
     onOpenEntry: (RemoteFileEntry) -> Unit,
     onDownload: (sessionId: String, remotePath: String, destination: Uri) -> Unit,
     onDownloadDirectory: (sessionId: String, remotePath: String, destinationTree: Uri) -> Unit,
-    onUpload: (sessionId: String, remoteDirectory: String, source: Uri, displayName: String) -> Unit,
-    onUploadDirectory: (sessionId: String, remoteDirectory: String, sourceTree: Uri, displayName: String) -> Unit,
+    onUpload: (sessionId: String, remoteDirectory: String, source: Uri) -> Unit,
+    onUploadDirectory: (sessionId: String, remoteDirectory: String, sourceTree: Uri) -> Unit,
     onDismissPreview: () -> Unit,
     onClose: () -> Unit,
     onEditText: (String) -> Unit = {},
@@ -120,7 +116,6 @@ fun RemoteFileBrowserScreen(
     operationBusy: Boolean = false,
 ) {
     val context = LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var managementAction by remember(state.sessionId) { mutableStateOf<RemoteManagementAction?>(null) }
     val manage: (RemoteManagementAction) -> Unit = { action ->
         if (action.kind == RemoteOperationKind.DELETE) onOperation(RemoteOperationRequest(state.sessionId, RemoteOperationKind.DELETE, action.paths))
@@ -169,14 +164,7 @@ fun RemoteFileBrowserScreen(
         val directory = pendingUploadDirectory
         pendingUploadSession = null
         pendingUploadDirectory = null
-        if (uri != null && sessionId != null && directory != null) {
-            scope.launch {
-                val name = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    uri.displayName(context)
-                }
-                onUpload(sessionId, directory, uri, name)
-            }
-        }
+        if (uri != null && sessionId != null && directory != null) onUpload(sessionId, directory, uri)
     }
     val directoryUploadLauncher = rememberAppDocumentLauncher(
         ActivityResultContracts.OpenDocumentTree(),
@@ -185,14 +173,7 @@ fun RemoteFileBrowserScreen(
         val directory = pendingUploadTreeDirectory
         pendingUploadTreeSession = null
         pendingUploadTreeDirectory = null
-        if (uri != null && sessionId != null && directory != null) {
-            scope.launch {
-                val name = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    uri.treeDisplayName(context)
-                }
-                onUploadDirectory(sessionId, directory, uri, name)
-            }
-        }
+        if (uri != null && sessionId != null && directory != null) onUploadDirectory(sessionId, directory, uri)
     }
     val startDownload: (String) -> Unit = { remotePath ->
         pendingDownloadPath = remotePath
@@ -416,16 +397,6 @@ private fun OpenElsewhereMenuItems(
         modifier = Modifier.testTag("remote-open-stream"),
     )
 }
-
-/**
- * Display name of a folder the user picked with the tree contract.
- *
- * A tree URI is not openable, so the name comes from the document it points at
- * rather than from [OpenableColumns].
- */
-private fun Uri.treeDisplayName(context: Context): String = runCatching {
-    LocalDocumentTree.displayName(context.contentResolver, LocalDocumentTree.rootOf(this))
-}.getOrNull().orEmpty()
 
 /**
  * Keeps the current directory visible after navigation or a width change without
