@@ -63,4 +63,30 @@ class SshConfigImportTest {
         assertTrue(result.issues.any { it.directive == "host" })
         assertTrue(result.issues.none { it.directive == "hostname-expansion" })
     }
+
+    @Test fun invalidHostSectionsDoNotReusePreviousSection() {
+        for (invalid in listOf("Host", "Host \"\"", "Host !", "hOsT=\"unfinished", "Host name\\", "HOST " + "a".repeat(4096))) {
+            val result = SshConfigImport.parse("""
+                $invalid
+                  HostName ignored.invalid
+                Host first
+                  User first-user
+                $invalid
+                  Port 1234
+                  IdentityFile ignored-key
+                Host second
+                  HostName second.invalid
+                  Port 2222
+            """.trimIndent())
+
+            val (first, second) = result.candidates
+            assertEquals("first", first.hostname)
+            assertEquals(22, first.port)
+            assertTrue(first.identityFiles.isEmpty())
+            assertEquals("second.invalid", second.hostname)
+            assertEquals(2222, second.port)
+            val headers = result.issues.filter { it.directive in setOf("host", "syntax", "line-too-long") }
+            assertEquals(listOf(1, 5), headers.map { it.line })
+        }
+    }
 }
