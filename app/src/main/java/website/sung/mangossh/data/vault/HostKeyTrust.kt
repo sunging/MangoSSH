@@ -6,6 +6,22 @@ internal fun hostKeyFamily(algorithm: String): String = when (algorithm) {
     else -> algorithm
 }
 
+internal fun TrustedHostKey.hostKeySlot(): Triple<String, Int, String> =
+    Triple(hostname, port, hostKeyFamily(algorithm))
+
+/** Duplicate records for one exact algorithm are invalid even if their key blobs agree. */
+internal fun validateHostKeyAlgorithms(known: List<TrustedHostKey>) {
+    if (known.distinctBy { Triple(it.hostname, it.port, it.algorithm) }.size != known.size) {
+        throw BackupException(BackupFailure.INVALID)
+    }
+}
+
+/** Keeps the first alias for each public key while preserving disagreements in a family. */
+internal fun normalizeHostKeyAliases(known: List<TrustedHostKey>): List<TrustedHostKey> {
+    validateHostKeyAlgorithms(known)
+    return known.distinctBy { it.hostKeySlot() to it.keyBlobBase64 }
+}
+
 /** Trust stays scoped to the exact endpoint and public-key family, independently of signature choice. */
 internal fun TrustedHostKey.sameHostKeySlot(hostname: String, port: Int, algorithm: String): Boolean =
     this.hostname == hostname && this.port == port && hostKeyFamily(this.algorithm) == hostKeyFamily(algorithm)
