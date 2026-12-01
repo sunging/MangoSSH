@@ -123,7 +123,22 @@ PUSH "A\e[8mB"
   csi 0x6d 8
   text 0x42
 
-!Excess CSI parameters are discarded
+!All sixteen CSI parameters are retained
+PUSH "\e[1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16m"
+  csi 0x6d 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16
+
+!Excess CSI parameters are discarded without modifying the final stored value
+PUSH "\e[1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;1"
+PUSH "6;"
+PUSH "17:18;19m\e[20m"
+  csi 0x6d 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16
+  csi 0x6d 20
+
+!The final retained CSI subparameter does not continue into discarded input
+PUSH "\e[1:2:3:4:5:6:7:8:9:10:11:12:13:14:15:16:17m"
+  csi 0x6d 1+,2+,3+,4+,5+,6+,7+,8+,9+,10+,11+,12+,13+,14+,15+,16
+
+!Excess empty CSI parameters are discarded
 PUSH "\e[;;;;;;;;;;;;;;;;;;;;;mOK"
   csi 0x6d *,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*
   text 0x4f, 0x4b

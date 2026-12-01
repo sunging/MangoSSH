@@ -9,6 +9,7 @@
     "third_party/termlib/native-patches/keyboard-protocols.patch",
     "third_party/termlib/native-patches/altscreen-resize-scrollback.patch",
     "third_party/termlib/native-patches/altscreen-resize-default-pen.patch",
-    "third_party/termlib/native-patches/screen-resize-size-arithmetic.patch"
+    "third_party/termlib/native-patches/screen-resize-size-arithmetic.patch",
+    "third_party/termlib/native-patches/csi-final-argument.patch"
   ]
 }
