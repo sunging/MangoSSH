@@ -204,7 +204,7 @@ class DownloadDocumentContractInstrumentedTest {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) { MaterialTheme {
                 RemoteFileBrowserScreen(state.value, {}, {}, {}, {}, {},
                     { session, path, uri -> results += Triple(session, path, uri) }, { _, _, _ -> },
-                    { _, _, _, _ -> }, { _, _, _, _ -> }, {}, {})
+                    { _, _, _ -> }, { _, _, _ -> }, {}, {})
             } }
         }
         fun download() {

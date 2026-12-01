@@ -1,9 +1,11 @@
 package website.sung.mangossh.presentation
 
+import android.content.ContentResolver
 import android.net.Uri
 import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -12,9 +14,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import website.sung.mangossh.R
 import website.sung.mangossh.domain.ConnectionProfile
+import website.sung.mangossh.security.AppAccessState
 import website.sung.mangossh.session.BlockingOperation
+import website.sung.mangossh.session.LocalDocumentTree
 import website.sung.mangossh.session.RemoteClipboard
 import website.sung.mangossh.session.RemoteFileEntry
 import website.sung.mangossh.session.RemoteFileKind
@@ -41,6 +46,8 @@ import website.sung.mangossh.session.remoteMimeType
  */
 internal class RemoteBrowserCoordinator(
     private val scope: CoroutineScope,
+    private val resolver: ContentResolver,
+    private val access: AppAccessState,
     private val sessionController: SshSessionController,
     private val sessions: StateFlow<List<TerminalSessionState>>,
     private val profiles: () -> List<ConnectionProfile>,
@@ -298,16 +305,23 @@ internal class RemoteBrowserCoordinator(
             .onFailure { error -> reportMessage(sessionController.remoteFileMessage(error).toUiText()) }
     }
 
-    fun uploadFile(sessionId: String, remoteDirectory: String, source: Uri, displayName: String) {
-        if (!pickerSessionStillOpen(sessionId)) return
-        runCatching { sessionController.uploadRemoteFile(sessionId, source, displayName, remoteDirectory) }
-            .onFailure { error -> reportMessage(sessionController.remoteFileMessage(error).toUiText()) }
+    fun uploadFile(sessionId: String, remoteDirectory: String, source: Uri) {
+        enqueueUpload(sessionId, source, isDirectory = false) { displayName ->
+            sessionController.uploadRemoteFile(sessionId, source, displayName, remoteDirectory)
+        }
     }
 
-    fun uploadDirectory(sessionId: String, remoteDirectory: String, sourceTree: Uri, displayName: String) {
-        if (!pickerSessionStillOpen(sessionId)) return
-        runCatching { sessionController.uploadRemoteDirectory(sessionId, sourceTree, displayName, remoteDirectory) }
-            .onFailure { error -> reportMessage(sessionController.remoteFileMessage(error).toUiText()) }
+    fun uploadDirectory(sessionId: String, remoteDirectory: String, sourceTree: Uri) {
+        enqueueUpload(sessionId, sourceTree, isDirectory = true) { displayName ->
+            sessionController.uploadRemoteDirectory(sessionId, sourceTree, displayName, remoteDirectory)
+        }
+    }
+
+    private fun enqueueUpload(sessionId: String, source: Uri, isDirectory: Boolean, upload: (String) -> Unit) {
+        launchRemoteBrowserUpload(scope, access, resolver, sessionId, source, isDirectory, ::pickerSessionStillOpen) { displayName ->
+            runCatching { upload(displayName) }
+                .onFailure { error -> reportMessage(sessionController.remoteFileMessage(error).toUiText()) }
+        }
     }
 
     private fun pickerSessionStillOpen(sessionId: String): Boolean {
@@ -472,5 +486,34 @@ internal class RemoteBrowserCoordinator(
 
     private companion object {
         const val PROGRESS_INTERVAL_MILLIS = 200L
+    }
+}
+
+/**
+ * Accepts a consumed picker result into the view model's scope and keeps permission
+ * tied to that result's lock generation and original open session during the query.
+ */
+internal fun launchRemoteBrowserUpload(
+    scope: CoroutineScope,
+    access: AppAccessState,
+    resolver: ContentResolver,
+    sessionId: String,
+    source: Uri,
+    isDirectory: Boolean,
+    isSessionOpen: (String) -> Boolean,
+    submit: (String) -> Unit,
+): Job? {
+    val generation = synchronized(access) { access.generation.takeUnless { access.locked.value } } ?: return null
+    if (!isSessionOpen(sessionId)) return null
+    return scope.launch {
+        val displayName = withContext(Dispatchers.IO) {
+            val document = if (isDirectory) runCatching { LocalDocumentTree.rootOf(source) }.getOrNull() else source
+            document?.let { LocalDocumentTree.displayName(resolver, it) }.orEmpty()
+        }
+        synchronized(access) {
+            if (!access.locked.value && access.generation == generation && isSessionOpen(sessionId)) {
+                submit(displayName)
+            }
+        }
     }
 }

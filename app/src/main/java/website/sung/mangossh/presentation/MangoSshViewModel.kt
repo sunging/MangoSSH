@@ -415,6 +415,8 @@ class MangoSshViewModel @JvmOverloads constructor(
 
     private val remoteBrowserCoordinator = RemoteBrowserCoordinator(
         scope = viewModelScope,
+        resolver = application.contentResolver,
+        access = runtime.accessState,
         sessionController = sessionController,
         sessions = sessions,
         profiles = { vault.snapshot.value.profiles },
@@ -889,12 +891,12 @@ class MangoSshViewModel @JvmOverloads constructor(
         remoteBrowserCoordinator.downloadDirectory(sessionId, remotePath, destinationTree)
 
     /** Uploads a selected document into the session and directory that launched the picker. */
-    fun uploadToRemoteBrowser(sessionId: String, remoteDirectory: String, source: Uri, displayName: String) =
-        remoteBrowserCoordinator.uploadFile(sessionId, remoteDirectory, source, displayName)
+    fun uploadToRemoteBrowser(sessionId: String, remoteDirectory: String, source: Uri) =
+        remoteBrowserCoordinator.uploadFile(sessionId, remoteDirectory, source)
 
     /** Uploads a selected local folder into the session and directory that launched the picker. */
-    fun uploadDirectoryToRemoteBrowser(sessionId: String, remoteDirectory: String, sourceTree: Uri, displayName: String) =
-        remoteBrowserCoordinator.uploadDirectory(sessionId, remoteDirectory, sourceTree, displayName)
+    fun uploadDirectoryToRemoteBrowser(sessionId: String, remoteDirectory: String, sourceTree: Uri) =
+        remoteBrowserCoordinator.uploadDirectory(sessionId, remoteDirectory, sourceTree)
 
     fun pauseTransfer(transferId: String) = sessionController.pauseTransfer(transferId)
 
