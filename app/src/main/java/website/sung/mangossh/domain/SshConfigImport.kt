@@ -28,14 +28,21 @@ object SshConfigImport {
         val lines = text.lineSequence().take(2001).toList()
         require(lines.size <= 2000)
         lines.forEachIndexed { index, raw ->
-            if (raw.length > 4096) { issues += SshConfigIssue(index + 1, "line-too-long"); return@forEachIndexed }
-            val tokens = tokenize(raw) ?: run { issues += SshConfigIssue(index + 1, "syntax"); return@forEachIndexed }
+            val tooLong = raw.length > 4096
+            val tokens = if (tooLong) null else tokenize(raw)
+            if (tokens == null) {
+                // A malformed section header still ends the preceding section.
+                val keyword = tokenize(raw, keywordOnly = true)?.firstOrNull()?.lowercase()
+                if (keyword == "host" || keyword == "match") unsupportedBlock = true
+                issues += SshConfigIssue(index + 1, if (tooLong) "line-too-long" else "syntax")
+                return@forEachIndexed
+            }
             if (tokens.isEmpty()) return@forEachIndexed
             val name = tokens.first().lowercase()
             val values = tokens.drop(1)
             if (name == "host") {
-                unsupportedBlock = false
-                if (values.isEmpty() || values.any { it.isBlank() || it == "!" }) {
+                unsupportedBlock = values.isEmpty() || values.any { it.isBlank() || it == "!" }
+                if (unsupportedBlock) {
                     issues += SshConfigIssue(index + 1, name)
                 } else {
                     sections += Section(values)
@@ -149,7 +156,7 @@ object SshConfigImport {
         return p == pattern.length
     }
 
-    private fun tokenize(line: String): List<String>? {
+    private fun tokenize(line: String, keywordOnly: Boolean = false): List<String>? {
         val tokens = mutableListOf<String>()
         val token = StringBuilder()
         var quote: Char? = null
@@ -167,6 +174,7 @@ object SshConfigImport {
                 char == '=' && tokens.isEmpty() -> flush()
                 else -> { token.append(char); started = true }
             }
+            if (keywordOnly && tokens.isNotEmpty()) return tokens
         }
         if (escaped || quote != null) return null
         flush()
