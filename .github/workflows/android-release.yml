@@ -339,7 +339,8 @@ jobs:
             -signedjar "$release_dir/$aab_name" \
             "unsigned/bundle/githubRelease/app-github-release.aab" \
             "$ANDROID_KEY_ALIAS"
-          jarsigner -verify -strict "$release_dir/$aab_name"
+          jarsigner -verify -strict -keystore "$key_file" \
+            -storepass:env ANDROID_KEYSTORE_PASSWORD "$release_dir/$aab_name" "$ANDROID_KEY_ALIAS"
 
           (
             cd "$release_dir"
@@ -368,6 +369,7 @@ jobs:
           }}
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.release-please.outputs.tag_name || inputs.release_tag }}
         run: |
           test -n "$RELEASE_TAG"
