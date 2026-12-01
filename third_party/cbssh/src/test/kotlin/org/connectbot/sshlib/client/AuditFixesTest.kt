@@ -18,14 +18,17 @@
 package org.connectbot.sshlib.client
 
 import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.close
 import io.ktor.utils.io.readAvailable
+import io.ktor.utils.io.readFully
 import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -42,6 +45,7 @@ import org.connectbot.sshlib.crypto.PacketCipher
 import org.connectbot.sshlib.crypto.PacketMac
 import org.connectbot.sshlib.protocol.SshAgentEnums.MessageType
 import org.connectbot.sshlib.protocol.SshEnums
+import org.connectbot.sshlib.protocol.SshChannelState
 import org.connectbot.sshlib.transport.PacketIO
 import org.connectbot.sshlib.transport.PipedTransport
 import org.connectbot.sshlib.transport.Transport
@@ -52,6 +56,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -212,6 +217,101 @@ class AuditFixesTest {
             assertEquals(reply.size, total)
             assertContentEquals(reply, received)
             withTimeout(1_000) { finished.await() }
+        } finally {
+            connection.close()
+        }
+    }
+
+    @Test
+    fun `ssh close drains the tail and ends an open tcp upload`() = runTest {
+        for (eofFirst in listOf(false, true)) {
+            withForwardingChannel(remoteWindowSize = if (eofFirst) 64L * 1024 else 0L) { channel, server ->
+                val tcpRead = ByteChannel(autoFlush = true)
+                val tcpWrite = ByteChannel(autoFlush = true)
+                val finished = CompletableDeferred<Unit>()
+                val forwarder = DataForwarder(backgroundScope, channel, tcpRead, tcpWrite,
+                    onFinished = { finished.complete(Unit) })
+                try {
+                    forwarder.start()
+                    val tail = byteArrayOf(1, 2, 3, 4)
+                    channel.onData(tail.copyOfRange(0, 2))
+                    channel.onData(tail.copyOfRange(2, tail.size))
+                    val upload = byteArrayOf(5, 6)
+                    suspend fun assertTail() {
+                        val received = ByteArray(tail.size)
+                        withTimeout(1_000) { tcpWrite.readFully(received, 0, received.size) }
+                        assertContentEquals(tail, received)
+                        assertEquals(-1, withTimeout(1_000) { tcpWrite.readAvailable(ByteArray(1)) })
+                    }
+
+                    if (eofFirst) {
+                        channel.onEof()
+                        assertTail()
+                        assertFalse(finished.isCompleted)
+                        tcpRead.writeFully(upload, 0, upload.size)
+                        val packet = withTimeout(1_000) { server.awaitChannelData() }
+                        assertContentEquals(upload, packet.data().data())
+                    } else {
+                        // Keep the TCP client open and leave its upload waiting for SSH window credit.
+                        tcpRead.writeFully(upload, 0, upload.size)
+                        runCurrent()
+                    }
+                    channel.onClose()
+                    if (!eofFirst) assertTail()
+                    withTimeout(1_000) { finished.await() }
+                } finally {
+                    forwarder.stop()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `stopping a forward releases both sides without flushing under backpressure`() = runTest {
+        withForwardingChannel { channel, _ ->
+            val flushEntered = CompletableDeferred<Unit>()
+            val tcpBuffer = ByteChannel()
+            val tcpWrite = object : ByteWriteChannel by tcpBuffer {
+                override suspend fun flush() {
+                    flushEntered.complete(Unit)
+                    awaitCancellation()
+                }
+
+                override suspend fun flushAndClose() = awaitCancellation()
+            }
+            var released = 0
+            var finished = 0
+            val forwarder = DataForwarder(backgroundScope, channel, ByteChannel(), tcpWrite,
+                releaseSocket = { released++ }, onFinished = { finished++ })
+            forwarder.start()
+            channel.onData(byteArrayOf(1))
+            withTimeout(1_000) { flushEntered.await() }
+
+            withTimeout(1_000) { forwarder.stop() }
+            forwarder.abort()
+            assertEquals(1, released)
+            assertEquals(1, finished)
+            assertEquals(true, tcpBuffer.isClosedForWrite)
+        }
+    }
+
+    private suspend fun TestScope.withForwardingChannel(
+        remoteWindowSize: Long = 64L * 1024,
+        exercise: suspend (ForwardingChannel, FakeSshServer) -> Unit,
+    ) {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val (client, peer) = PipedTransport.create()
+        val server = FakeSshServer(peer, backgroundScope, dispatcher)
+        server.start()
+        val connection = SshConnection(client, hostKeyVerifier = acceptAllHostKeys,
+            coroutineDispatcher = dispatcher, rekeyIntervalMs = Long.MAX_VALUE)
+        try {
+            assertIs<ConnectResult.Success>(connection.connect())
+            val channel = ForwardingChannel(connection, backgroundScope, 0, 0, 32 * 1024,
+                remoteWindowSizeInitial = remoteWindowSize,
+                lifecycle = connection.newChannelStateMachine(SshChannelState.OPEN))
+            connection.registerForwardingChannel(channel)
+            exercise(channel, server)
         } finally {
             connection.close()
         }

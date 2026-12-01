@@ -18,6 +18,7 @@
 package org.connectbot.sshlib.client
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -37,6 +38,8 @@ internal class ForwardingChannel(
     private val initialWindowSize: Int = 256 * 1024,
     private val lifecycle: SshChannelStateMachine = SshChannelStateMachine(SshChannelState.OPEN),
 ) {
+    internal enum class Termination { PEER_CLOSE, DISCONNECTED }
+
     companion object {
         private val logger = LoggerFactory.getLogger(ForwardingChannel::class.java)
     }
@@ -46,6 +49,8 @@ internal class ForwardingChannel(
         remoteInitial = remoteWindowSizeInitial,
     )
     private val windowAvailable = Channel<Unit>(Channel.CONFLATED)
+    private val termination = CompletableDeferred<Termination>()
+    @Volatile private var peerClosed = false
 
     private val incomingIngress = Channel<ByteArray>(Channel.UNLIMITED)
     private val _incomingData = Channel<ByteArray>(Channel.RENDEZVOUS)
@@ -93,6 +98,11 @@ internal class ForwardingChannel(
 
     val isOpen: Boolean get() = lifecycle.isOpen
 
+    internal val receivedClose: Boolean get() = peerClosed
+
+    /** EOF only seals ingress. A full close or disconnect also ends the outbound pump. */
+    internal suspend fun awaitTermination(): Termination = termination.await()
+
     internal suspend fun onData(data: ByteArray) {
         if (!lifecycle.receiveData { transition ->
                 // After a local CLOSE the peer may still send data until its own CLOSE arrives
@@ -132,6 +142,8 @@ internal class ForwardingChannel(
     internal suspend fun onClose() {
         if (!lifecycle.receiveClose { transition ->
                 logger.debug("Forwarding channel $localChannelNumber closed")
+                peerClosed = true
+                termination.complete(Termination.PEER_CLOSE)
                 finishInboundDelivery()
                 if (SshChannelEffect.SEND_CLOSE in transition.effects) {
                     try {
@@ -152,6 +164,7 @@ internal class ForwardingChannel(
 
     internal suspend fun onDisconnected() {
         lifecycle.disconnect { transition ->
+            termination.complete(Termination.DISCONNECTED)
             abortInboundDelivery()
             windowAvailable.close()
             if (SshChannelEffect.CLOSE_CHANNEL in transition.effects) {
