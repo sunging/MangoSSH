@@ -442,12 +442,11 @@ internal class EmbeddedTsnetManager(
      *
      * Active and pending session leases retain the backend reference until
      * their normal release path decrements the counters. Enrollment-only work
-     * has no such owner, so its backend is detached and closed immediately.
+     * has no such owner, so its backend is detached immediately.
      */
     internal fun onForegroundServiceUnavailable() {
         // Begin undispatched so the service cannot stop before this state has
-        // withdrawn its foreground requirement. Backend close runs after mutex release
-        // so it never deadlocks against a blocked start() call.
+        // withdrawn its foreground requirement.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val detached = mutex.withLock {
                 if (!_foregroundRequired.value || loggingOut) return@withLock null
@@ -459,7 +458,11 @@ internal class EmbeddedTsnetManager(
                     updateStatusLocked(EmbeddedTsnetPhase.FAILED)
                 }
             }
-            detached?.let { closeBackend(it) }
+            if (detached != null) {
+                // The undispatched section can run on the service's main thread even
+                // though the scope uses IO. Dispatch the close after releasing the mutex.
+                launch(Dispatchers.IO) { closeBackend(detached) }
+            }
         }
     }
 
@@ -472,19 +475,16 @@ internal class EmbeddedTsnetManager(
             backendToken = null
             reserveRuntimeLocked() to previousBackend
         }
-        previous?.let { closeBackend(it) }
-        // Publish the keepalive requirement before launching the service. Its
-        // initial StateFlow collection must not observe false and stop itself
-        // during fast enrollment startup.
         try {
+            previous?.let { closeBackend(it) }
+            currentCoroutineContext().ensureActive()
+            mutex.withLock {
+                check(runtimeStarting && runtimeGeneration == generation)
+            }
+            // The reservation publishes the keepalive requirement before the
+            // service starts collecting it.
             foregroundStarter(appContext)
-        } catch (error: RuntimeException) {
-            failEnrollmentPreparation(generation)
-            MangoLog.warn(MangoLogEvent.TSNET_FAILED, error)
-            throw error
-        }
-        // The previous node is closed, so nothing else writes the state now.
-        try {
+            // Close the previous node before changing its stored identity.
             withContext(Dispatchers.IO) {
                 mutex.withLock {
                     check(runtimeStarting && runtimeGeneration == generation)
@@ -557,21 +557,26 @@ internal class EmbeddedTsnetManager(
                 listener = listener,
             )
             object : EmbeddedTsnetBackend by delegate {
-                private val closed = AtomicBoolean(false)
+                private var closed = false
 
+                // tsnet.Server requires Close to wait for Start. This monitor
+                // belongs to the backend so manager state can still change.
+                @Synchronized
                 override fun start(authKey: String) {
-                    if (!closed.get()) delegate.start(authKey)
+                    if (!closed) delegate.start(authKey)
                 }
 
+                @Synchronized
                 override fun logout() {
-                    check(!closed.get())
+                    check(!closed)
                     delegate.logout()
                 }
 
+                @Synchronized
                 override fun close() {
-                    if (closed.compareAndSet(false, true)) {
-                        delegate.close()
-                    }
+                    if (closed) return
+                    closed = true
+                    delegate.close()
                 }
             }
         } catch (error: Exception) {
