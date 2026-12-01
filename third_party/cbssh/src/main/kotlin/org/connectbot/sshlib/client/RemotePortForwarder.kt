@@ -20,6 +20,7 @@ package org.connectbot.sshlib.client
 import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.Socket
 import io.ktor.network.sockets.aSocket
+import io.ktor.network.sockets.awaitClosed
 import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
 import kotlinx.coroutines.CancellationException
@@ -146,6 +147,10 @@ internal class RemotePortForwarder(
                 },
                 onActivity = connections::touch,
                 onFinished = connections::remove,
+                drainSocket = {
+                    connectedSocket.close()
+                    connectedSocket.awaitClosed()
+                },
             )
             handedOff = true
             if (!connections.add(forwarder) { _isActive }) {

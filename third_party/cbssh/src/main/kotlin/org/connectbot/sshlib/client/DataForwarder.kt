@@ -23,20 +23,24 @@ import io.ktor.utils.io.cancel
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Bidirectional data forwarder between a TCP connection (Ktor channels) and an SSH
  * forwarding channel.
  *
- * Runs two coroutines: TCP→SSH and SSH→TCP, cancelling both when either side closes.
+ * Preserves half-closes and drains admitted inbound data after a peer CHANNEL_CLOSE.
  */
 internal class DataForwarder(
     private val scope: CoroutineScope,
@@ -46,61 +50,65 @@ internal class DataForwarder(
     private val releaseSocket: () -> Unit = {},
     /** Called whenever a chunk moves in either direction. */
     private val onActivity: () -> Unit = {},
-    /** Called once after both directions ended and the connection was released. */
+    /** Called once after the TCP resources are released. */
     private val onFinished: (DataForwarder) -> Unit = {},
+    /** Waits for admitted TCP writes before releasing an exclusively owned socket selector. */
+    private val drainSocket: suspend () -> Unit = {},
 ) {
     companion object {
         private val logger = LoggerFactory.getLogger(DataForwarder::class.java)
         private const val BUFFER_SIZE = 32 * 1024
     }
 
-    private var job: Job? = null
+    @Volatile private var job: Job? = null
+    private val finished = AtomicBoolean()
+    private val sshCloseStarted = AtomicBoolean()
 
     fun start() {
-        job = scope.launch {
+        if (finished.get()) return
+        val worker = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var drained = false
             try {
+                ensureActive()
                 coroutineScope {
-                    val scopeJob = coroutineContext[Job]
                     val tcpToSsh = launch {
                         try {
                             forwardTcpToSsh()
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (failure: Exception) {
-                            logger.debug("TCP→SSH failed: ${failure.message}")
-                            scopeJob?.cancel(CancellationException("TCP→SSH failed", failure))
+                            // Peer CLOSE can reject a pending send before the watcher cancels it.
+                            if (!sshChannel.receivedClose) throw failure
                         }
                     }
-                    val sshToTcp = launch {
-                        try {
-                            forwardSshToTcp()
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (failure: Exception) {
-                            logger.debug("SSH→TCP failed: ${failure.message}")
-                            scopeJob?.cancel(CancellationException("SSH→TCP failed", failure))
+                    val sshToTcp = launch { forwardSshToTcp() }
+                    val channelShutdown = launch {
+                        when (sshChannel.awaitTermination()) {
+                            ForwardingChannel.Termination.PEER_CLOSE -> tcpToSsh.cancel()
+                            ForwardingChannel.Termination.DISCONNECTED -> this@coroutineScope.cancel()
                         }
                     }
 
-                    // Support TCP half-close: let each direction drain cleanly until both finish
-                    // unless an error cancels the scope.
                     tcpToSsh.join()
                     sshToTcp.join()
+                    channelShutdown.cancel()
                 }
+                drainSocket()
+                drained = true
             } catch (_: CancellationException) {
                 // Normal shutdown
             } catch (e: Exception) {
                 logger.debug("DataForwarder ended: ${e.message}")
             } finally {
                 try {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                        cleanup()
-                    }
+                    finishSocket(drained)
                 } finally {
-                    onFinished(this@DataForwarder)
+                    withContext(NonCancellable) { closeSshChannel() }
                 }
             }
         }
+        job = worker
+        if (finished.get()) worker.cancel()
     }
 
     private suspend fun forwardTcpToSsh() {
@@ -128,42 +136,46 @@ internal class DataForwarder(
             tcpWrite.flush()
             onActivity()
         }
-        try {
-            tcpWrite.flushAndClose()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {}
+        tcpWrite.flushAndClose()
     }
 
-    private suspend fun cleanup() {
-        try {
-            tcpWrite.flushAndClose()
-        } catch (_: Exception) {}
+    private fun finishSocket(drained: Boolean) {
+        if (!finished.compareAndSet(false, true)) return
+        if (!drained) {
+            try {
+                tcpWrite.cancel(CancellationException("Forwarding ended"))
+            } catch (_: Exception) {}
+        }
         try {
             tcpRead.cancel()
         } catch (_: Exception) {}
         try {
             releaseSocket()
         } catch (_: Exception) {}
+        onFinished(this)
+    }
+
+    private suspend fun closeSshChannel() {
+        if (!sshCloseStarted.compareAndSet(false, true)) return
+        // Retain CLOSE_SENT until the peer acknowledges it. Connection teardown owns any residue.
         try {
-            sshChannel.close()
+            withTimeoutOrNull(1_000) { sshChannel.close() }
         } catch (_: Exception) {}
     }
 
     suspend fun stop() {
-        job?.cancelAndJoin()
+        abort()
+        job?.join()
     }
 
     /** Cancels ownership immediately even when the stopping caller is already cancelled. */
     fun abort() {
-        job?.cancel()
-        releaseSocket()
-        tcpRead.cancel()
-        scope.launch {
-            // Retain CLOSE_SENT in the registry until the peer acknowledges CLOSE.
-            // Removing it here would make in-flight replies terminate sibling channels.
-            try { kotlinx.coroutines.withTimeoutOrNull(1_000) { sshChannel.close() } }
-            catch (_: Exception) { /* Connection teardown owns remaining protocol state. */ }
+        val running = job
+        running?.cancel()
+        try {
+            finishSocket(drained = false)
+        } finally {
+            if (running == null) scope.launch { closeSshChannel() }
         }
     }
 }
