@@ -222,6 +222,7 @@ size_t vterm_input_write(VTerm *vt, const char *bytes, size_t len)
       vt->parser.v.csi.leader[vt->parser.v.csi.leaderlen] = 0;
 
       vt->parser.v.csi.argi = 0;
+      vt->parser.v.csi.args_overflow = false;
       vt->parser.v.csi.args[0] = CSI_ARG_MISSING;
       vt->parser.state = CSI_ARGS;
 
@@ -229,7 +230,7 @@ size_t vterm_input_write(VTerm *vt, const char *bytes, size_t len)
     case CSI_ARGS:
       /* Numerical value of argument */
       if(c >= '0' && c <= '9') {
-        if(vt->parser.v.csi.argi >= CSI_ARGS_MAX-1)
+        if(vt->parser.v.csi.args_overflow)
           break;
         long arg_max = CSI_ARG_MISSING - 1;
         long *arg = &vt->parser.v.csi.args[vt->parser.v.csi.argi];
@@ -243,15 +244,14 @@ size_t vterm_input_write(VTerm *vt, const char *bytes, size_t len)
           *arg = *arg * 10 + digit;
         break;
       }
-      if(c == ':') {
-        if(vt->parser.v.csi.argi >= CSI_ARGS_MAX-1)
+      if(c == ':' || c == ';') {
+        if(vt->parser.v.csi.argi == CSI_ARGS_MAX-1) {
+          /* Discard later parameters without altering the last stored one. */
+          vt->parser.v.csi.args_overflow = true;
           break;
-        vt->parser.v.csi.args[vt->parser.v.csi.argi] |= CSI_ARG_FLAG_MORE;
-        c = ';';
-      }
-      if(c == ';') {
-        if(vt->parser.v.csi.argi >= CSI_ARGS_MAX-1)
-          break;
+        }
+        if(c == ':')
+          vt->parser.v.csi.args[vt->parser.v.csi.argi] |= CSI_ARG_FLAG_MORE;
         vt->parser.v.csi.argi++;
         vt->parser.v.csi.args[vt->parser.v.csi.argi] = CSI_ARG_MISSING;
         break;

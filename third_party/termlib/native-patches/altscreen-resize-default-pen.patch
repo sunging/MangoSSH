@@ -18,7 +18,7 @@ diff --git a/libvterm/src/screen.c b/libvterm/src/screen.c
  static inline ScreenCell *getcell(const VTermScreen *screen, int row, int col)
  {
    if(row < 0 || row >= screen->rows)
-@@ -750,7 +760,7 @@ static void resize_buffer(VTermScreen *screen, int bufidx, int new_rows, int new
+@@ -751,7 +761,7 @@ static void resize_buffer(VTermScreen *screen, int bufidx, int new_rows, int new
        }
  
        while(new_col < new_cols) {
