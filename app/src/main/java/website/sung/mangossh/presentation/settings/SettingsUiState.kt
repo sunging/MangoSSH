@@ -185,7 +185,7 @@ internal data class SecuritySettingsCallbacks(
 
 @Immutable
 internal data class BackupSettingsCallbacks(
-    val onSaveWebDav: (endpoint: String, username: String, password: String, remoteFileName: String, operation: website.sung.mangossh.presentation.EditorSaveOperation) -> Unit,
+    val onSaveWebDav: (endpoint: String, username: String, password: String?, remoteFileName: String, operation: website.sung.mangossh.presentation.EditorSaveOperation) -> Unit,
     val onClearWebDav: () -> Unit,
     val onPrepareExport: (String?, Boolean, Boolean) -> Unit,
     val onWriteExport: (android.net.Uri?) -> Unit,

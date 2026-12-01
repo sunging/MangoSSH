@@ -12,6 +12,20 @@ class WebDavClientTest {
     private fun config(server: MockWebServer) = WebDavConfig(server.url("/vault").toString(), UUID.randomUUID().toString(), UUID.randomUUID().toString())
     private fun bytes() = ByteArray(64).also(java.security.SecureRandom()::nextBytes)
 
+    @Test fun passwordReuseFollowsHttpsOriginAndExactAccount() {
+        val host = "${UUID.randomUUID()}.invalid"
+        val user = UUID.randomUUID().toString()
+        val saved = "https://$host/team"
+        fun matches(endpoint: String, account: String = user) = WebDavClient.sameAccount(endpoint, account, saved, user)
+
+        assertTrue(matches("https://${host.uppercase(java.util.Locale.ROOT)}:443/archive/"))
+        assertFalse(matches("https://$host:8443/team"))
+        assertFalse(matches("https://other.$host/team"))
+        assertFalse(matches("http://$host/team"))
+        assertFalse(matches("invalid"))
+        assertFalse(matches(saved, "$user-2"))
+    }
+
     @Test fun getPreservesEtagAndCreateUsesIfNoneMatch() {
         MockWebServer().use { server ->
             val data = bytes()

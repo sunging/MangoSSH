@@ -1173,27 +1173,27 @@ class MangoSshViewModel @JvmOverloads constructor(
         _userMessage.value = uiText(resourceId, *arguments)
     }
 
+    /** A null password requests reuse for the same account. An empty password explicitly clears it. */
     fun saveWebDavConfig(
         endpoint: String,
         username: String,
-        password: String,
+        password: String?,
         remoteFileName: String,
         operation: EditorSaveOperation = EditorSaveOperation(),
     ) {
         if (!operation.begin()) return
         val normalizedEndpoint = endpoint.trim().trimEnd('/')
         val normalizedFileName = remoteFileName.trim().trimStart('/')
-        if (!normalizedEndpoint.startsWith("https://") || username.isBlank() || normalizedFileName.isBlank()) {
+        if (normalizedEndpoint.isBlank() || username.isBlank() || normalizedFileName.isBlank()) {
             operation.finish(uiText(R.string.message_webdav_fields_required))
             return
         }
-        val effectivePassword = if (password.isEmpty()) vault.snapshot.value.webDavConfig?.password.orEmpty() else password
-        val config = WebDavConfig(normalizedEndpoint, username.trim(), effectivePassword, normalizedFileName)
+        val config = WebDavConfig(normalizedEndpoint, username.trim(), password.orEmpty(), normalizedFileName)
         if (runCatching { WebDavClient.validateConfig(config) }.isFailure) {
             operation.finish(uiText(R.string.message_webdav_invalid_configuration))
             return
         }
-        backupCoordinator.changeWebDavConfig(config)
+        backupCoordinator.changeWebDavConfig(config, keepMatchingPassword = password == null)
         operation.finish(null)
     }
 

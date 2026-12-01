@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import website.sung.mangossh.R
+import website.sung.mangossh.data.sync.WebDavClient
 import website.sung.mangossh.data.vault.*
 import website.sung.mangossh.presentation.EditorSaveOperation
 import website.sung.mangossh.presentation.asString
@@ -392,6 +393,7 @@ private fun PasswordField(
     onChange: (String) -> Unit,
     label: Int,
     supportingText: Int? = null,
+    enabled: Boolean = true,
 ) {
     OutlinedTextField(
         value = value,
@@ -399,6 +401,7 @@ private fun PasswordField(
         modifier = Modifier.fillMaxWidth(),
         label = { Text(stringResource(label)) },
         supportingText = supportingText?.let { id -> { Text(stringResource(id)) } },
+        enabled = enabled,
         singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
     )
@@ -408,14 +411,20 @@ private fun PasswordField(
 private fun WebDavEditor(
     initial: WebDavSummary?,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String, EditorSaveOperation) -> Unit,
+    onSave: (String, String, String?, String, EditorSaveOperation) -> Unit,
 ) {
     val save = remember { EditorSaveOperation(onDismiss) }
     DisposableEffect(save) { onDispose { save.dispose() } }
     var endpoint by rememberSaveable(initial) { mutableStateOf(initial?.endpoint.orEmpty()) }
     var username by rememberSaveable(initial) { mutableStateOf(initial?.username.orEmpty()) }
     var password by remember { mutableStateOf("") }
+    var clearSavedPassword by rememberSaveable(initial) { mutableStateOf(false) }
     var filename by rememberSaveable(initial) { mutableStateOf(initial?.remoteFileName ?: "mangossh-vault.mssh") }
+    val hasMatchingPassword = remember(initial, endpoint, username) {
+        initial?.hasPassword == true &&
+            WebDavClient.sameAccount(endpoint, username.trim(), initial.endpoint, initial.username)
+    }
+    val clearing = hasMatchingPassword && clearSavedPassword
     AlertDialog(
         onDismissRequest = { if (!save.busy) onDismiss() },
         title = { Text(stringResource(R.string.ui_configure_webdav)) },
@@ -428,8 +437,15 @@ private fun WebDavEditor(
                     value = password,
                     onChange = { password = it },
                     label = R.string.backup_webdav_password,
-                    supportingText = if (initial?.hasPassword == true) R.string.backup_webdav_password_keep_empty else null,
+                    supportingText = if (hasMatchingPassword && !clearing) R.string.backup_webdav_password_keep_empty else null,
+                    enabled = !clearing,
                 )
+                if (hasMatchingPassword) {
+                    CheckLine(stringResource(R.string.authentication_clear_password), clearSavedPassword) { clear ->
+                        clearSavedPassword = clear
+                        if (clear) password = ""
+                    }
+                }
                 OutlinedTextField(filename, { filename = it }, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.ui_remote_file_name)) }, singleLine = true)
                 save.error?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
@@ -437,7 +453,10 @@ private fun WebDavEditor(
         confirmButton = {
             TextButton(
                 enabled = !save.busy,
-                onClick = { onSave(endpoint, username, password, filename, save) },
+                onClick = {
+                    val edit = if (clearing) "" else password.takeIf { it.isNotEmpty() }
+                    onSave(endpoint, username, edit, filename, save)
+                },
             ) { Text(stringResource(if (save.busy) R.string.vault_saving else R.string.common_save)) }
         },
         dismissButton = {

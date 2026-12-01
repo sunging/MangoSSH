@@ -191,6 +191,28 @@ class BackupCoordinatorInstrumentedTest {
         assertTrue(local.hasPassword("manual"))
     }
 
+    @Test fun webDavPasswordEditsUseOnlyTheApprovedAccount() = isolated {
+        val saved = requireNotNull(repository.snapshot.value.webDavConfig)
+        suspend fun edit(draft: WebDavConfig, keep: Boolean): WebDavConfig {
+            coordinator.changeWebDavConfig(draft, keepMatchingPassword = keep)
+            val settled = withTimeout(10_000) { coordinator.state.first { !it.authorizing && it.phase == BackupPhase.IDLE } }
+            assertNull(settled.failure)
+            assertTrue(settled.completed)
+            val stored = requireNotNull(repository.snapshot.value.webDavConfig)
+            assertTrue("The approved destination should be persisted before returning to idle",
+                stored.endpoint == draft.endpoint && stored.remoteFileName == draft.remoteFileName && stored.username == draft.username)
+            return stored
+        }
+        val moved = saved.copy(endpoint = saved.endpoint + ":443/archive", remoteFileName = "moved.mssh", password = "")
+        assertTrue(edit(moved, keep = true).password == saved.password)
+        assertTrue(edit(moved.copy(remoteFileName = "cleared.mssh"), keep = false).password.isEmpty())
+        val newPassword = UUID.randomUUID().toString()
+        assertTrue(edit(moved.copy(remoteFileName = "replaced.mssh", password = newPassword), keep = false).password == newPassword)
+        assertTrue(edit(moved.copy(username = UUID.randomUUID().toString()), keep = true).password.isEmpty())
+        edit(saved, keep = false)
+        assertTrue(edit(moved.copy(endpoint = "https://${UUID.randomUUID()}.invalid"), keep = true).password.isEmpty())
+    }
+
     @Test fun uploadDoesNotReadRememberOrPublishUntilApprovedAndCannotReplay() = isolated {
         val target = BackupLocalStore.target(repository.snapshot.value.webDavConfig)
         authorization.hold = true

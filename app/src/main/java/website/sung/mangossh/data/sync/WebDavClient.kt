@@ -3,6 +3,7 @@ package website.sung.mangossh.data.sync
 import okhttp3.Credentials
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -181,6 +182,15 @@ internal class WebDavClient(
     companion object {
         private val HISTORY_NAME = Regex("mssh-[0-9]{1,17}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.mssh")
         fun validateConfig(config: WebDavConfig) { buildUrl(config, allowHttpForTests = false) }
+
+        /** Basic credentials may follow directory changes within the same HTTPS origin and account. */
+        fun sameAccount(endpoint: String, username: String, savedEndpoint: String, savedUsername: String): Boolean {
+            if (username != savedUsername) return false
+            val target = endpoint.trim().toHttpUrlOrNull() ?: return false
+            val saved = savedEndpoint.trim().toHttpUrlOrNull() ?: return false
+            return target.isHttps && saved.isHttps && target.host == saved.host && target.port == saved.port
+        }
+
         private fun buildUrl(config: WebDavConfig, allowHttpForTests: Boolean): HttpUrl {
             val base = config.endpoint.trim().trimEnd('/').toHttpUrl()
             require((base.isHttps || allowHttpForTests) && base.username.isEmpty() && base.password.isEmpty() && base.query == null && base.fragment == null)
