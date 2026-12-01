@@ -20,9 +20,6 @@
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
-#include <vector>
-
-extern char** environ;
 
 namespace {
 
@@ -133,10 +130,6 @@ void reapChild(pid_t pid) {
     }
 }
 
-bool hasEnvPrefix(const char* entry, const char* prefix) {
-    return std::strncmp(entry, prefix, std::strlen(prefix)) == 0;
-}
-
 bool configurePtySize(int fd, int columns, int rows) {
     winsize size{};
     size.ws_col = static_cast<unsigned short>(columns);
@@ -190,33 +183,21 @@ Java_website_sung_mangossh_session_MoshPtyNative_start(
         return nullptr;
     }
 
-    // Build argv and envp before fork(): Android processes are multithreaded, so calling
-    // setenv() or heap-allocating in the child after fork() can deadlock on Bionic locks.
+    // Pass only the settings used by the packaged client. The Android linker
+    // resolves its system libraries directly, and other threads can change environ.
+    // Prepare every string before fork so the child only performs PTY setup and exec.
     const std::string portText = std::to_string(port);
-    std::vector<std::string> envStorage;
-    if (environ != nullptr) {
-        for (char** entry = environ; *entry != nullptr; ++entry) {
-            if (hasEnvPrefix(*entry, "MOSH_KEY=") ||
-                hasEnvPrefix(*entry, "TERM=") ||
-                hasEnvPrefix(*entry, "TERMINFO=") ||
-                hasEnvPrefix(*entry, "LANG=")) {
-                continue;
-            }
-            envStorage.emplace_back(*entry);
-        }
-    }
-    const size_t keyEnvIndex = envStorage.size();
-    envStorage.push_back("MOSH_KEY=" + key);
-    envStorage.push_back("TERM=" + terminal);
-    envStorage.push_back("TERMINFO=" + terminfoDirectory);
-    envStorage.emplace_back("LANG=C.UTF-8");
-
-    std::vector<char*> envPointers;
-    envPointers.reserve(envStorage.size() + 1);
-    for (std::string& entry : envStorage) {
-        envPointers.push_back(const_cast<char*>(entry.c_str()));
-    }
-    envPointers.push_back(nullptr);
+    std::string keyEnv = "MOSH_KEY=" + key;
+    const std::string terminalEnv = "TERM=" + terminal;
+    const std::string terminfoEnv = "TERMINFO=" + terminfoDirectory;
+    char localeEnv[] = "LANG=C.UTF-8";
+    char* const environment[] = {
+        const_cast<char*>(keyEnv.c_str()),
+        const_cast<char*>(terminalEnv.c_str()),
+        const_cast<char*>(terminfoEnv.c_str()),
+        localeEnv,
+        nullptr,
+    };
 
     char* const arguments[] = {
         const_cast<char*>(executable.c_str()),
@@ -225,11 +206,9 @@ Java_website_sung_mangossh_session_MoshPtyNative_start(
         nullptr,
     };
 
-    const auto wipeKey = [&key, &envStorage, keyEnvIndex]() {
+    const auto wipeKey = [&key, &keyEnv]() {
         secureZero(key);
-        if (keyEnvIndex < envStorage.size()) {
-            secureZero(envStorage[keyEnvIndex]);
-        }
+        secureZero(keyEnv);
     };
 
     int masterFd = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
@@ -308,7 +287,7 @@ Java_website_sung_mangossh_session_MoshPtyNative_start(
             _exit(126);
         }
 
-        execve(executable.c_str(), arguments, envPointers.data());
+        execve(executable.c_str(), arguments, environment);
         const int error = errno;
         writeAll(errorPipe[1], &error, sizeof(error));
         _exit(127);
