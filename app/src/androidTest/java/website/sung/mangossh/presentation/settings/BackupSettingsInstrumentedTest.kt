@@ -158,6 +158,33 @@ class BackupSettingsInstrumentedTest {
         compose.runOnIdle { assertEquals(1, removals) }
     }
 
+    @Test fun webDavEditorOffersKeepAndExplicitClearOnlyForTheSameAccount() {
+        val site = "https://${UUID.randomUUID()}.invalid"
+        val saved = WebDavSummary("$site/team", UUID.randomUUID().toString(), hasPassword = true)
+        val edits = mutableListOf<String?>()
+        compose.setContent { MaterialTheme {
+            BackupSettingsPage(BackupSettingsState(VaultStatus.Ready, saved), callbacks().copy(
+                onSaveWebDav = { _, _, password, _, save ->
+                    edits += password
+                    if (save.begin()) save.finish(null)
+                },
+            ))
+        } }
+        fun open() = compose.onNodeWithText(text(R.string.backup_edit_webdav)).performScrollTo().performClick()
+        fun submit() = compose.onNodeWithText(text(R.string.common_save)).performClick()
+        open()
+        compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("$site:443/archive")
+        submit()
+        open()
+        compose.onNodeWithText(text(R.string.authentication_clear_password)).performScrollTo().performClick()
+        submit()
+        open()
+        compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("$site:8443/archive")
+        compose.onNodeWithText(text(R.string.authentication_clear_password)).assertDoesNotExist()
+        submit()
+        compose.runOnIdle { assertEquals(listOf(null, "", null), edits) }
+    }
+
     @Test fun removalConfirmationIsDisabledIfAnOperationStarts() {
         val operation = mutableStateOf(BackupOperationState())
         var removals = 0
