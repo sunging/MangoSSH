@@ -5,18 +5,28 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import website.sung.mangossh.domain.TerminalPasteConfirmationMode
 
 class TerminalPasteTest {
     @Test fun requiresConfirmationAtAnyLineEndingOrMoreThan4096Utf8Bytes() {
-        assertFalse(snapshot("a".repeat(4_096)).needsConfirmation)
-        assertTrue(snapshot("a".repeat(4_097)).needsConfirmation)
-        assertFalse(snapshot("\u00e9".repeat(2_048)).needsConfirmation)
-        assertTrue(snapshot("\u00e9".repeat(2_048) + "b").needsConfirmation)
+        val mode = TerminalPasteConfirmationMode.DEFAULT
+        assertFalse(snapshot("a".repeat(4_096)).requiresConfirmation(mode))
+        assertTrue(snapshot("a".repeat(4_097)).requiresConfirmation(mode))
+        assertFalse(snapshot("\u00e9".repeat(2_048)).requiresConfirmation(mode))
+        assertTrue(snapshot("\u00e9".repeat(2_048) + "b").requiresConfirmation(mode))
         assertEquals(4_096, snapshot("\ud83d\ude00".repeat(1_024)).utf8Bytes)
         listOf("a\nb", "a\rb", "a\r\nb").forEach {
             val snapshot = snapshot(it)
-            assertTrue(snapshot.needsConfirmation)
+            assertTrue(snapshot.requiresConfirmation(mode))
             assertEquals(it, snapshot.text)
+        }
+    }
+
+    @Test fun alwaysAndNeverApplyToBothOrdinaryAndMultilineOrLargeText() {
+        listOf("short text", "first\nsecond", "a".repeat(4_097)).forEach { text ->
+            val snapshot = snapshot(text)
+            assertTrue(snapshot.requiresConfirmation(TerminalPasteConfirmationMode.ALWAYS))
+            assertFalse(snapshot.requiresConfirmation(TerminalPasteConfirmationMode.NEVER))
         }
     }
 

@@ -18,6 +18,7 @@ import website.sung.mangossh.domain.TerminalBehavior
 import website.sung.mangossh.domain.TerminalCustomColors
 import website.sung.mangossh.domain.TerminalDelKeyMode
 import website.sung.mangossh.domain.TerminalFont
+import website.sung.mangossh.domain.TerminalPasteConfirmationMode
 import website.sung.mangossh.domain.TerminalRightAltMode
 import website.sung.mangossh.domain.TerminalShortcutConfig
 import website.sung.mangossh.domain.TerminalThemeId
@@ -152,6 +153,7 @@ internal data class TerminalSettingsCallbacks(
     val onSetAutoDetectUrls: (Boolean) -> Unit,
     val onSetKeepScreenOn: (Boolean) -> Unit,
     val onSetMaxPinchZoomScale: (Float) -> Unit,
+    val onSetPasteConfirmationMode: (TerminalPasteConfirmationMode) -> Unit,
 )
 
 @Immutable

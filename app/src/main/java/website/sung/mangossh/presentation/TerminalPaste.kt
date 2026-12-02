@@ -1,13 +1,21 @@
 package website.sung.mangossh.presentation
 
+import website.sung.mangossh.domain.TerminalPasteConfirmationMode
+
 /** An immutable clipboard snapshot. Confirmation and delivery use precisely this text. */
 internal class TerminalPasteSnapshot private constructor(
     val text: String,
     val utf8Bytes: Int,
-    val needsConfirmation: Boolean,
+    private val isMultilineOrLarge: Boolean,
 ) {
     val previewWasShortened: Boolean get() = text.length > PREVIEW_LIMIT
     fun preview(): String = plainTerminalPreview(text)
+
+    fun requiresConfirmation(mode: TerminalPasteConfirmationMode): Boolean = when (mode) {
+        TerminalPasteConfirmationMode.ALWAYS -> true
+        TerminalPasteConfirmationMode.MULTILINE_OR_LARGE -> isMultilineOrLarge
+        TerminalPasteConfirmationMode.NEVER -> false
+    }
 
     companion object {
         /**

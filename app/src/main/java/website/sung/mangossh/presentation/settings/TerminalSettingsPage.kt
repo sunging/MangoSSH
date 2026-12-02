@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
 import java.util.Locale
 import website.sung.mangossh.R
 import website.sung.mangossh.domain.TerminalBehavior
+import website.sung.mangossh.domain.TerminalPasteConfirmationMode
 import website.sung.mangossh.presentation.TerminalAppearanceCard
 import website.sung.mangossh.ui.components.MangoPreferenceGroup
 import website.sung.mangossh.ui.components.MangoSectionHeader
@@ -65,6 +66,24 @@ private fun TerminalBehaviorCard(
 ) {
     val newSessionsNote = stringResource(R.string.settings_applies_to_new_sessions)
     MangoPreferenceGroup(modifier = Modifier.testTag("terminal_behavior_card")) {
+        SettingsChoiceRow(
+            label = stringResource(R.string.settings_terminal_paste_confirmation_title),
+            options = TerminalPasteConfirmationMode.entries,
+            selected = behavior.pasteConfirmationMode,
+            optionLabel = { mode ->
+                stringResource(
+                    when (mode) {
+                        TerminalPasteConfirmationMode.ALWAYS -> R.string.settings_terminal_paste_confirmation_always
+                        TerminalPasteConfirmationMode.MULTILINE_OR_LARGE ->
+                            R.string.settings_terminal_paste_confirmation_multiline_or_large
+                        TerminalPasteConfirmationMode.NEVER -> R.string.settings_terminal_paste_confirmation_never
+                    },
+                )
+            },
+            onSelect = callbacks.onSetPasteConfirmationMode,
+            optionTestTag = { "settings_paste_confirmation_${it.preferenceValue}" },
+            modifier = Modifier.testTag("settings_paste_confirmation_control"),
+        )
         SettingsChoiceRow(
             label = stringResource(R.string.settings_terminal_scrollback_title),
             options = TerminalBehavior.scrollbackChoices(behavior.scrollbackLines),
