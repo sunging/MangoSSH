@@ -516,6 +516,10 @@
     <string name="settings_security_auto_lock_5_minutes">5 分钟后</string>
     <string name="settings_applies_to_new_sessions">仅对此更改后打开的会话生效，已打开的会话不受影响。</string>
     <string name="settings_terminal_behavior_title">终端行为</string>
+    <string name="settings_terminal_paste_confirmation_title">粘贴确认</string>
+    <string name="settings_terminal_paste_confirmation_always">始终</string>
+    <string name="settings_terminal_paste_confirmation_multiline_or_large">仅多行或大段文本</string>
+    <string name="settings_terminal_paste_confirmation_never">从不</string>
     <string name="settings_terminal_scrollback_title">回滚缓冲区</string>
     <string name="settings_terminal_scrollback_summary">每个会话保留的屏幕外行数。</string>
     <string name="settings_terminal_scrollback_value">%1$d 行</string>

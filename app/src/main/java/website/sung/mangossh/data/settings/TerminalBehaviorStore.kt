@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import website.sung.mangossh.domain.TerminalBehavior
 import website.sung.mangossh.domain.TerminalDelKeyMode
+import website.sung.mangossh.domain.TerminalPasteConfirmationMode
 import website.sung.mangossh.domain.TerminalRightAltMode
 
 /**
@@ -45,6 +46,9 @@ class TerminalBehaviorStore(context: Context) {
 
     fun setMaxPinchZoomScale(scale: Float) = update { it.copy(maxPinchZoomScale = scale) }
 
+    /** Persists the confirmation mode for subsequent paste requests in all terminals. */
+    fun setPasteConfirmationMode(mode: TerminalPasteConfirmationMode) = update { it.copy(pasteConfirmationMode = mode) }
+
     private fun update(transform: (TerminalBehavior) -> TerminalBehavior) {
         val next = transform(_behavior.value).normalized()
         persist(next)
@@ -62,6 +66,8 @@ class TerminalBehaviorStore(context: Context) {
             ?: TerminalDelKeyMode.DEFAULT
         val ctrlEnterSendsLineFeed = readBoolean(KEY_CTRL_ENTER_LINE_FEED, true)
         val maxPinchZoomScale = readFloat(KEY_MAX_PINCH_ZOOM_SCALE, TerminalBehavior.DEFAULT_MAX_PINCH_ZOOM_SCALE)
+        val pasteConfirmationMode = TerminalPasteConfirmationMode.fromPreference(readString(KEY_PASTE_CONFIRMATION_MODE))
+            ?: TerminalPasteConfirmationMode.DEFAULT
         return TerminalBehavior(
             scrollbackLines = scrollbackLines,
             boldAsBright = boldAsBright,
@@ -71,6 +77,7 @@ class TerminalBehaviorStore(context: Context) {
             delKeyMode = delKeyMode,
             ctrlEnterSendsLineFeed = ctrlEnterSendsLineFeed,
             maxPinchZoomScale = maxPinchZoomScale,
+            pasteConfirmationMode = pasteConfirmationMode,
         ).normalized()
     }
 
@@ -104,6 +111,7 @@ class TerminalBehaviorStore(context: Context) {
             putString(KEY_DEL_KEY_MODE, behavior.delKeyMode.preferenceValue)
             putBoolean(KEY_CTRL_ENTER_LINE_FEED, behavior.ctrlEnterSendsLineFeed)
             putFloat(KEY_MAX_PINCH_ZOOM_SCALE, behavior.maxPinchZoomScale)
+            putString(KEY_PASTE_CONFIRMATION_MODE, behavior.pasteConfirmationMode.preferenceValue)
         }
     }
 
@@ -117,5 +125,6 @@ class TerminalBehaviorStore(context: Context) {
         const val KEY_DEL_KEY_MODE = "del_key_mode"
         const val KEY_CTRL_ENTER_LINE_FEED = "ctrl_enter_line_feed"
         const val KEY_MAX_PINCH_ZOOM_SCALE = "max_pinch_zoom_scale"
+        const val KEY_PASTE_CONFIRMATION_MODE = "paste_confirmation_mode"
     }
 }

@@ -47,6 +47,7 @@ import website.sung.mangossh.domain.TerminalAppearance
 import website.sung.mangossh.domain.TerminalCustomColors
 import website.sung.mangossh.domain.TerminalDelKeyMode
 import website.sung.mangossh.domain.TerminalFont
+import website.sung.mangossh.domain.TerminalPasteConfirmationMode
 import website.sung.mangossh.domain.TerminalRightAltMode
 import website.sung.mangossh.domain.SshTerminalType
 import website.sung.mangossh.domain.TerminalShortcutConfig
@@ -672,6 +673,11 @@ class MangoSshViewModel @JvmOverloads constructor(
     /** Applies immediately to the terminal currently on screen. */
     fun setTerminalMaxPinchZoomScale(scale: Float) {
         terminalBehaviorStore.setMaxPinchZoomScale(scale)
+    }
+
+    /** Applies the selected confirmation mode to subsequent terminal paste requests. */
+    fun setTerminalPasteConfirmationMode(mode: TerminalPasteConfirmationMode) {
+        terminalBehaviorStore.setPasteConfirmationMode(mode)
     }
 
     /** Applied to connections opened after this call; zero disables SSH transport keepalives. */

@@ -47,6 +47,7 @@ internal fun rememberSettingsCallbacks(
                 onSetAutoDetectUrls = viewModel::setTerminalAutoDetectUrls,
                 onSetKeepScreenOn = viewModel::setTerminalKeepScreenOn,
                 onSetMaxPinchZoomScale = viewModel::setTerminalMaxPinchZoomScale,
+                onSetPasteConfirmationMode = viewModel::setTerminalPasteConfirmationMode,
             ),
             shortcuts = ShortcutSettingsCallbacks(
                 onSaveShortcuts = viewModel::saveTerminalShortcuts,

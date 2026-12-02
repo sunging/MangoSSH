@@ -536,6 +536,10 @@
     <string name="settings_security_auto_lock_5_minutes">After 5 minutes</string>
     <string name="settings_applies_to_new_sessions">Applies to sessions opened after this change; sessions already open are unaffected.</string>
     <string name="settings_terminal_behavior_title">Terminal behavior</string>
+    <string name="settings_terminal_paste_confirmation_title">Paste confirmation</string>
+    <string name="settings_terminal_paste_confirmation_always">Always</string>
+    <string name="settings_terminal_paste_confirmation_multiline_or_large">Only multiline or large text</string>
+    <string name="settings_terminal_paste_confirmation_never">Never</string>
     <string name="settings_terminal_scrollback_title">Scrollback</string>
     <string name="settings_terminal_scrollback_summary">Off-screen lines kept per session.</string>
     <string name="settings_terminal_scrollback_value" tools:ignore="PluralsCandidate">%1$d lines</string>
