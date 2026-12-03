@@ -61,29 +61,33 @@ jobs:
       - name: Prepare native inputs
         uses: ./.github/actions/prepare-native
 
-      # `assembleDebugAndroidTest` compiles the instrumented tests without a
-      # device. CI has no emulator, so nothing else here would catch an
-      # androidTest source set that no longer builds against the app it tests.
-      - name: Verify version, test, lint, and package both distributions
+      - name: Verify version, unit tests, and lint
         run: |
-          ./gradlew --no-daemon --build-cache --profile -p build-logic test
-          ./gradlew --no-daemon --profile -Pkotlin.build.report.output=file \
+          ./gradlew --no-daemon --build-cache --profile --full-stacktrace -p build-logic test
+          ./gradlew --no-daemon --profile --full-stacktrace -Pkotlin.build.report.output=file \
             :app:verifyReleaseVersion \
             :app:testGithubDebugUnitTest \
             :app:testFdroidDebugUnitTest \
             :app:lintGithubDebug \
             :app:lintFdroidDebug \
-            :app:assembleGithubDebug \
-            :app:assembleFdroidDebug \
-            :app:assembleGithubDebugAndroidTest \
-            :app:assembleFdroidDebugAndroidTest \
             :third_party:termlib:testDebugUnitTest \
             :third_party:termlib:lintDebug \
-            :third_party:termlib:assembleDebugAndroidTest \
             :third_party:cbssh:test \
-            :third_party:cbssh:protocol:test \
-            :app:assembleGithubRelease \
-            :app:assembleFdroidRelease
+            :third_party:cbssh:protocol:test
+
+      # Native APK compression shares the Gradle heap. Keep distributions and
+      # build types in separate JVMs so packaging doesn't compete with the other
+      # variant's dexing, lint, or R8. Keep both instrumentation APK compile gates.
+      - name: Package and compile test APKs for both distributions
+        run: |
+          gradle_args=(--no-daemon --max-workers=2 --profile --full-stacktrace -Pkotlin.build.report.output=file)
+          for distribution in Github Fdroid; do
+            ./gradlew "${gradle_args[@]}" \
+              ":app:assemble${distribution}Debug" \
+              ":app:assemble${distribution}DebugAndroidTest"
+            ./gradlew "${gradle_args[@]}" ":app:assemble${distribution}Release"
+          done
+          ./gradlew "${gradle_args[@]}" :third_party:termlib:assembleDebugAndroidTest
 
       - name: Upload build performance reports
         if: always()
