@@ -2,8 +2,8 @@
 
 ## cbssh
 
-[cbssh 0.6.4](https://github.com/connectbot/cbssh/tree/v0.6.4), commit
-`1a84dc6db2167827defc56f3cadad31f87564acc`, is vendored as source under
+[cbssh 0.6.9](https://github.com/connectbot/cbssh/tree/v0.6.9), commit
+`16ee6084d4a6d86652b4d5abad11f8bd044c4b0b`, is vendored as source under
 `third_party/cbssh`. Its protocol codecs are generated from the pinned Kaitai
 definitions during the JDK 17 build. Source archive SHA-256, import mapping and
 local patches are recorded in `third_party/cbssh/README.md`.
@@ -13,7 +13,7 @@ packaged as `assets/licenses/Apache-2.0-cbssh.txt`. SLF4J uses its no-output
 provider because upstream protocol diagnostics may contain sensitive data.
 
 cbssh's Poly1305 and SNTRUP761 implementations are extracted from Bouncy
-Castle 1.86 (`bcprov-jdk18on`), © The Legion of the Bouncy Castle Inc., under
+Castle 1.87 (`bcprov-jdk18on`), © The Legion of the Bouncy Castle Inc., under
 the MIT License, packaged as `assets/licenses/MIT-BouncyCastle.txt`.
 
 ## OkHttp and Okio
