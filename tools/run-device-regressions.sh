@@ -28,6 +28,14 @@ trap cleanup EXIT
 # CI runs the distributions as parallel jobs; each selects its suites here.
 read -r -a suites <<<"${DEVICE_SUITES:-github fdroid termlib}"
 (( ${#suites[@]} > 0 )) || { echo "No device suites selected" >&2; exit 1; }
+shard="${DEVICE_SHARD:-}"
+if [[ -n "$shard" ]]; then
+  [[ "$shard" =~ ^[01]$ && "${suites[0]}" =~ ^(github|fdroid)$ &&
+    ( "${#suites[@]}" -eq 1 || "${suites[*]}" == 'fdroid termlib' && "$shard" == 0 ) ]] ||
+    { echo "Invalid app shard or termlib assignment" >&2; exit 1; }
+fi
+normal_exclusions=website.sung.mangossh.BiometricEnrollmentInstrumentedTest,website.sung.mangossh.BiometricSensorInstrumentedTest
+listener=website.sung.mangossh.diagnostics.CiRegressionListener
 # The workflow compiles before starting Android so Gradle cannot starve boot.
 # Refuse to turn this entry point back into a build on a running emulator.
 apks=()
@@ -125,9 +133,33 @@ for phase in "${suites[@]}"; do
     adb shell pm set-permission-flags website.sung.mangossh android.permission.POST_NOTIFICATIONS user-set user-fixed
     # Sensor provisioning requires the separately enrolled, task-owned AVD.
     # Every regression selected for this ordinary CI test plan must execute.
+    exclusions="$normal_exclusions"
+    if [[ -n "$shard" ]]; then
+      # Discover from the current installed test APK, without running test bodies.
+      # Both shards discover the whole suite independently, including new classes.
+      adb install -r "app/build/outputs/apk/androidTest/$phase/debug/app-$phase-debug-androidTest.apk"
+      inventory="$diagnostics/$phase-inventory.jsonl"
+      discovery_args=()
+      for argument in "${arguments[@]}"; do
+        entry="${argument#-Pandroid.testInstrumentationRunnerArguments.}"
+        discovery_args+=(-e "${entry%%=*}" "${entry#*=}")
+      done
+      timeout 120s adb shell am instrument -w -r -e log true -e ciInventoryOnly true \
+        -e newRunListenerMode true -e listener "$listener" -e notClass "$exclusions" \
+        -e ciSessionReviewFixture true "${discovery_args[@]}" \
+        website.sung.mangossh.test/androidx.test.runner.AndroidJUnitRunner > "$diagnostics/$phase-discovery.txt"
+      adb pull /sdcard/mangossh-ci-diagnostics/run-events.jsonl "$inventory"
+      adb shell rm -rf /sdcard/mangossh-ci-diagnostics
+      selected="$("$python" tools/check-device-shards.py select "$inventory" tools/device-shard-1.txt)"
+      if [[ "$shard" == 0 ]]; then
+        exclusions+=",$selected"
+      else
+        suite_arguments+=("-Pandroid.testInstrumentationRunnerArguments.class=$selected")
+      fi
+    fi
     suite_arguments+=(
-      -Pandroid.testInstrumentationRunnerArguments.notClass=website.sung.mangossh.BiometricEnrollmentInstrumentedTest,website.sung.mangossh.BiometricSensorInstrumentedTest
-      -Pandroid.testInstrumentationRunnerArguments.listener=website.sung.mangossh.diagnostics.CiRegressionListener
+      "-Pandroid.testInstrumentationRunnerArguments.notClass=$exclusions"
+      "-Pandroid.testInstrumentationRunnerArguments.listener=$listener"
       -Pandroid.testInstrumentationRunnerArguments.newRunListenerMode=true
       -Pandroid.testInstrumentationRunnerArguments.ciSessionReviewFixture=true
     )
@@ -141,6 +173,12 @@ for phase in "${suites[@]}"; do
   if [[ "$phase" != termlib ]]; then
     "$python" tools/check-device-completion.py "$diagnostics/$phase" \
       "app/build/outputs/androidTest-results/connected/debug/flavors/$phase" || gradle_status=1
+    if [[ -n "$shard" && "$gradle_status" == 0 ]]; then
+      mapfile -t journals < <(find "$diagnostics/$phase" -name run-events.jsonl -type f)
+      [[ "${#journals[@]}" == 1 ]] || { echo "Expected exactly one execution journal" >&2; exit 1; }
+      "$python" tools/check-device-shards.py record "$inventory" tools/device-shard-1.txt \
+        "${journals[0]}" "$shard" "$PWD/build/device-shards/shard-$shard.json"
+    fi
   fi
 done
 report_status=0
