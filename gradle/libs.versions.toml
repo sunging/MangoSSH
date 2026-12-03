@@ -12,7 +12,7 @@ espressoCore = "3.7.0"
 material = "1.14.0"
 appcompat = "1.8.0"
 termlib = "0.3.14"
-biometric = "1.4.0-alpha07"
+biometric = "1.4.0"
 json = "20260814"
 slf4j = "2.0.20"
 
