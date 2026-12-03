@@ -1,0 +1,36 @@
+# Classes in shard 1, balanced by median class time in runs 46822454188 and 46904666880.
+# Shard 0 is the complement, so new classes and methods are picked up automatically.
+website.sung.mangossh.NotificationPermissionGateInstrumentedTest
+website.sung.mangossh.data.keys.SshKeyPassphraseInstrumentedTest
+website.sung.mangossh.data.settings.TerminalShortcutStoreInstrumentedTest
+website.sung.mangossh.data.tsnet.AndroidTsnetStateStoreInstrumentedTest
+website.sung.mangossh.data.vault.BackupPersistenceInstrumentedTest
+website.sung.mangossh.presentation.AppLockCoordinatorInstrumentedTest
+website.sung.mangossh.presentation.AuthenticationInstrumentedTest
+website.sung.mangossh.presentation.ConnectionRouteSelectorInstrumentedTest
+website.sung.mangossh.presentation.DownloadDocumentContractInstrumentedTest
+website.sung.mangossh.presentation.ExternalViewerInstrumentedTest
+website.sung.mangossh.presentation.LanguageSettingsRowInstrumentedTest
+website.sung.mangossh.presentation.RemoteBrowserChromeInstrumentedTest
+website.sung.mangossh.presentation.RemoteManagementInstrumentedTest
+website.sung.mangossh.presentation.RemoteUploadPickerInstrumentedTest
+website.sung.mangossh.presentation.TerminalAppearanceCardInstrumentedTest
+website.sung.mangossh.presentation.TerminalReconnectDialogInstrumentedTest
+website.sung.mangossh.presentation.TerminalSessionScreenChromeInstrumentedTest
+website.sung.mangossh.presentation.TerminalShortcutSettingsInstrumentedTest
+website.sung.mangossh.presentation.TransferConflictDialogInstrumentedTest
+website.sung.mangossh.presentation.UpdateSettingsCardInstrumentedTest
+website.sung.mangossh.presentation.settings.BackupSettingsInstrumentedTest
+website.sung.mangossh.presentation.settings.CustomChoiceInstrumentedTest
+website.sung.mangossh.presentation.settings.TsnetSettingsPageInstrumentedTest
+website.sung.mangossh.session.AuthenticationCancellationInstrumentedTest
+website.sung.mangossh.session.DocumentWriteFixtureTest
+website.sung.mangossh.session.FdroidReviewInstrumentedTest
+website.sung.mangossh.session.JumpSocksLockInstrumentedTest
+website.sung.mangossh.session.LegacyAlgorithmsInstrumentedTest
+website.sung.mangossh.session.PortForwardLifecycleInstrumentedTest
+website.sung.mangossh.session.RemoteCancellationInstrumentedTest
+website.sung.mangossh.session.RemoteMetadataInstrumentedTest
+website.sung.mangossh.session.SshMigrationInstrumentedTest
+website.sung.mangossh.session.WindowsSftpUploadInstrumentedTest
+website.sung.mangossh.session.tsnet.EmbeddedTsnetManagerInstrumentedTest
