@@ -16,6 +16,13 @@ This repository still owns the inputs used by that recipe:
   scripts, including the pinned `tools/fdroid-sources.lock`.
 - `fastlane/metadata/android/`: localized descriptions and release notes.
 
+For new build entries from this revision, provision the SDK platforms
+`android-37.1` for Gradle and `android-26` for the native Go bridge, and
+prepare Go 1.27.4. External srclibs must match `tools/fdroid-sources.lock`.
+Use the existing `ncurses` srclib from `mirror/ncurses` at the locked 6.4 commit.
+Set `MANGOSSH_MOSH_DEPS_DIR` to that directory before the offline Gradle
+build.
+
 The ignored `.fdroid/` directory (with a leading dot) is a local workspace for
 source downloads, fdroiddata checkouts, validation environments, and release
 artifacts. It is separate from this documentation directory and is not a

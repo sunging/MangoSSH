@@ -15,7 +15,11 @@ android {
     ndkVersion = nativeConfig["ndk"].toString()
     nativeNdk.agpPath()?.let { ndkPath = it }
     namespace = "org.connectbot.terminal"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         minSdk = (nativeConfig["androidApi"] as Number).toInt()

@@ -38,6 +38,7 @@ build_protobuf() {
     return
   fi
 
+  # Select the pinned zlib before the Android toolchain's default search.
   cmake -S "$SOURCES_DIR/protobuf" -B "$build_dir/protobuf" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI="$abi" \
@@ -53,6 +54,8 @@ build_protobuf() {
     -Dprotobuf_BUILD_SHARED_LIBS=OFF \
     -Dprotobuf_BUILD_PROTOC_BINARIES=OFF \
     -Dprotobuf_BUILD_LIBPROTOC=OFF \
+    -DZLIB_LIBRARY="$DEPS_PREFIX/lib/libz.a" \
+    -DZLIB_INCLUDE_DIR="$DEPS_PREFIX/include" \
     -Dprotobuf_WITH_ZLIB=ON \
     -DABSL_PROPAGATE_CXX_STD=ON
   cmake --build "$build_dir/protobuf" --target install --parallel "$NCPU"

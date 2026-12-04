@@ -20,7 +20,9 @@ build_zlib() {
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$prefix" \
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-    -DBUILD_SHARED_LIBS=OFF \
+    -DZLIB_BUILD_SHARED=OFF \
+    -DZLIB_BUILD_STATIC=ON \
+    -DZLIB_BUILD_TESTING=OFF \
     -DCMAKE_C_FLAGS="$CFLAGS"
   cmake --build "$build_dir/zlib" --target install --parallel "$NCPU"
 }
