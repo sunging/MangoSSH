@@ -304,7 +304,7 @@ class SessionForegroundService : Service() {
         .build()
 
     private fun buildSummaryNotification(tsnetOnly: Boolean): Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-        .setSmallIcon(R.mipmap.ic_launcher)
+        .setSmallIcon(R.drawable.ic_stat_mangossh)
         .setContentTitle(appString(R.string.active_sessions_notification_title))
         .setContentText(
             appString(
@@ -329,7 +329,7 @@ class SessionForegroundService : Service() {
 
     private fun buildSessionNotification(session: TerminalSessionState): Notification =
         NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_mangossh)
             .setContentTitle(appString(R.string.active_session_notification_title, session.title))
             .setContentText(phaseText(session.phase))
             .setContentIntent(sessionPendingIntent(session.id))
@@ -345,7 +345,7 @@ class SessionForegroundService : Service() {
 
     /** Produces a lock-screen-safe version that never includes profile or endpoint data. */
     private fun buildPublicNotification(): Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-        .setSmallIcon(R.mipmap.ic_launcher)
+        .setSmallIcon(R.drawable.ic_stat_mangossh)
         .setContentTitle(appString(R.string.active_sessions_notification_public_title))
         .setContentText(appString(R.string.active_sessions_notification_public_text))
         .setContentIntent(summaryPendingIntent())
