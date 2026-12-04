@@ -69,7 +69,7 @@ runs:
         bash tools/fetch-go.sh
         python3 tools/native/termlib.py --fetch
         "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-          'cmake;3.22.1' 'platforms;android-26' 'platforms;android-37.0' 'build-tools;36.0.0'
+          'cmake;3.22.1' 'platforms;android-26' 'platforms;android-37.1' 'build-tools;36.0.0'
         echo "ANDROID_NDK_HOME=$GITHUB_WORKSPACE/.tools/android-ndk-linux/27.3.13750724" >> "$GITHUB_ENV"
         echo "MANGOSSH_GO_ROOT=$GITHUB_WORKSPACE/.tools/go/1.27.4" >> "$GITHUB_ENV"
         echo "MANGOSSH_MOSH_DEPS_DIR=$GITHUB_WORKSPACE/.fdroid/sources" >> "$GITHUB_ENV"

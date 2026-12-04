@@ -378,8 +378,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      # The tests only need a device new enough to install the app (minSdk 26);
-      # this runs on a stable released image rather than the compileSdk preview.
+      # Runtime tests use the released API 35 image, below the compile SDK.
       - name: Prepare disposable SSH fixtures
         run: |
           sudo apt-get update

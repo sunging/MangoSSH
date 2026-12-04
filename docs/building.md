@@ -13,7 +13,7 @@ git submodule update --init --recursive
 bash tools/fetch-fdroid-sources.sh
 bash tools/fetch-android-ndk.sh
 bash tools/fetch-go.sh
-sdkmanager 'cmake;3.22.1' 'platforms;android-26' 'platforms;android-37.0' 'build-tools;36.0.0'
+sdkmanager 'cmake;3.22.1' 'platforms;android-26' 'platforms;android-37.1' 'build-tools;36.0.0'
 export ANDROID_NDK_HOME="$PWD/.tools/android-ndk-linux/27.3.13750724"
 export MANGOSSH_MOSH_DEPS_DIR="$PWD/.fdroid/sources"
 ```
@@ -247,9 +247,11 @@ The standalone PTY script is a diagnostic build and writes under `build/native`.
 The F-Droid verification wrapper explicitly disables Gradle task-output caching;
 ordinary developer builds can use the cache independently of that entry point.
 
-The authoritative fdroiddata recipe remains external. Update its SDK CMake/Python
-prerequisites for this revision; previously published versions keep their original
-build recipes. Source and compiler setup must finish before network isolation.
+The authoritative fdroiddata recipe remains external. Provision
+`platforms;android-37.1` and the SDK CMake and Python prerequisites for new
+build entries that use this revision. Previously published versions keep their
+original build recipes. Source and compiler setup must finish before network
+isolation.
 
 ### Optional biometric sensor regressions
 
