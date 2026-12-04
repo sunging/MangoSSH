@@ -128,6 +128,9 @@ class MangoSessionRuntime(context: Context, val appForegroundState: AppForegroun
     /** Device-local memory limit for streaming remote files to other apps. */
     val streamingPreferences = StreamingPreferencesStore(context.applicationContext)
 
+    /** Device-local screenshot and recents-thumbnail protection policy. */
+    val screenSecurity = website.sung.mangossh.data.settings.ScreenSecurityStore(context.applicationContext)
+
     /** Memory shared by every streamed remote file; follows [streamingPreferences]. */
     internal val remoteStreamBudget = RemoteStreamCacheBudget(
         configuredBytes = streamingPreferences.cacheLimitMebibytes.value * MEBIBYTE,

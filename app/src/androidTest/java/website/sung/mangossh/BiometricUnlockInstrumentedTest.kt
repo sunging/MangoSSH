@@ -54,7 +54,7 @@ class BiometricUnlockInstrumentedTest {
         } finally { compose.runOnUiThread { model.dispose() } }
     }
 
-    @Test fun invalidatedKeysAndTerminalPromptErrorsKeepTheAppLocked() {
+    @Test fun invalidatedKeysDisableBiometricUnlockAndKeepTheAppLocked() {
         val model = compose.activity.model
         compose.waitUntil(30_000) { model.ready.value }
         try {
@@ -68,6 +68,18 @@ class BiometricUnlockInstrumentedTest {
                     resetKey = { reset++ }).authenticate()
                 assertEquals(1, reset); assertEquals(1, reported)
                 assertTrue(model.lock.locked.value)
+                assertFalse(model.lock.configuration.value.biometricEnabled)
+                assertNull(model.lock.biometricRequest)
+            }
+        } finally { compose.runOnUiThread { model.dispose() } }
+    }
+
+    @Test fun terminalPromptErrorsKeepTheAppLocked() {
+        val model = compose.activity.model
+        compose.waitUntil(30_000) { model.ready.value }
+        try {
+            compose.runOnUiThread {
+                model.lock.lock()
                 for (error in listOf(BiometricPrompt.ERROR_LOCKOUT, BiometricPrompt.ERROR_LOCKOUT_PERMANENT,
                         BiometricPrompt.ERROR_USER_CANCELED, BiometricPrompt.ERROR_NEGATIVE_BUTTON)) {
                     val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {

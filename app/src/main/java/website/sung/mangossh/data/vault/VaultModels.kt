@@ -122,9 +122,26 @@ data class WebDavConfig(
     val password: String,
     val remoteFileName: String = "mangossh-vault.mssh",
 ) {
+    /** Projects non-secret metadata for Compose state without exposing [password]. */
+    fun toSummary(): WebDavSummary = WebDavSummary(
+        endpoint = endpoint,
+        username = username,
+        remoteFileName = remoteFileName,
+        hasPassword = password.isNotEmpty(),
+    )
+
     override fun toString(): String =
         "WebDavConfig(endpoint=$endpoint, username=$username, password=<redacted>, remoteFileName=$remoteFileName)"
 }
+
+/** UI-safe summary of WebDAV destination settings; keeps plaintext secrets out of Compose state. */
+@Immutable
+data class WebDavSummary(
+    val endpoint: String,
+    val username: String,
+    val remoteFileName: String = "mangossh-vault.mssh",
+    val hasPassword: Boolean = false,
+)
 
 sealed interface VaultStatus {
     data object Loading : VaultStatus

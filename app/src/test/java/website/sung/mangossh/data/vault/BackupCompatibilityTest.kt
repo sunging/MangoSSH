@@ -50,6 +50,46 @@ class BackupCompatibilityTest {
         assertEquals(BackupFailure.VERSION, assertThrows(BackupException::class.java) { VaultPayloadCodec.decode(payload.toString().encodeToByteArray()) }.reason)
     }
 
+    @Test fun schemaEightRsaAliasesRoundTripWithConflictingKeysIntact() {
+        fun syntheticKey() = java.util.Base64.getEncoder().encodeToString(UUID.randomUUID().toString().encodeToByteArray())
+        val first = TrustedHostKey("aliases.invalid", 22, "rsa-sha2-512", syntheticKey(), "", 1)
+        val sameKeyAlias = first.copy(algorithm = "rsa-sha2-256", trustedAtEpochMillis = 2)
+        val conflictingAlias = first.copy(algorithm = "ssh-rsa", keyBlobBase64 = syntheticKey())
+        val original = VaultSnapshot(knownHosts = listOf(first, sameKeyAlias, conflictingAlias))
+        val expected = original.copy(knownHosts = listOf(first, conflictingAlias))
+        val payload = VaultPayloadCodec.encode(original)
+        val decoded = VaultPayloadCodec.decode(payload)
+        assertEquals(8, decoded.schemaVersion)
+        assertEquals(expected, decoded)
+        assertEquals(decoded, VaultPayloadCodec.decode(VaultPayloadCodec.encode(decoded)))
+        assertFalse(isTrustedHostKey(decoded.knownHosts, first.hostname, first.port, first.algorithm, first.keyBlobBase64))
+        assertFalse(isTrustedHostKey(decoded.knownHosts, first.hostname, first.port, conflictingAlias.algorithm, conflictingAlias.keyBlobBase64))
+
+        val password = UUID.randomUUID().toString().toCharArray()
+        try {
+            val oldBackup = legacy(2, payload, password)
+            assertEquals(expected, PortableVaultCodec.decryptArchive(oldBackup, password).snapshot)
+            val newBackup = PortableVaultCodec.encrypt(original, password)
+            assertEquals(expected, PortableVaultCodec.decryptArchive(newBackup, password).snapshot)
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    @Test fun duplicateExactHostKeyAlgorithmIsRejectedBeforeAliasNormalization() {
+        val key = TrustedHostKey("aliases.invalid", 22, "ssh-rsa", UUID.randomUUID().toString(), "", 1)
+        val duplicate = key.copy(keyBlobBase64 = UUID.randomUUID().toString())
+        for (second in listOf(key, duplicate)) {
+            val original = VaultSnapshot(knownHosts = listOf(key, second))
+            assertEquals(BackupFailure.INVALID, assertThrows(BackupException::class.java) {
+                VaultPayloadCodec.decode(VaultPayloadCodec.encode(original))
+            }.reason)
+            assertEquals(BackupFailure.INVALID, assertThrows(BackupException::class.java) {
+                BackupMerger.merge(VaultSnapshot(), original, ImportDecision())
+            }.reason)
+        }
+    }
+
     private fun legacy(version: Int, plaintext: ByteArray, password: CharArray): ByteArray {
         val salt = ByteArray(16).also(SecureRandom()::nextBytes)
         val nonce = ByteArray(12).also(SecureRandom()::nextBytes)

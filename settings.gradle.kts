@@ -24,6 +24,16 @@ val javacName = if (System.getProperty("os.name").startsWith("Windows", ignoreCa
 check(file("${System.getProperty("java.home")}/bin/$javacName").isFile) {
     "MangoSSH requires a full JDK 17 installation, including javac."
 }
+
+// Studio's phased sync runs the requested tasks before fetching dependency models.
+// Supply the real AAR producer when Studio starts a sync with an empty task list.
+if (providers.systemProperty("idea.sync.active").orNull == "true" &&
+    providers.gradleProperty("android.injected.build.model.only").orNull == "true" &&
+    gradle.startParameter.taskNames.isEmpty()
+) {
+    gradle.startParameter.setTaskNames(listOf(":app:buildEmbeddedTsnetAar"))
+}
+
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {

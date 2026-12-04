@@ -208,6 +208,7 @@ fun TerminalSessionScreen(
         if (pendingPaste?.generation != generation) pendingPaste = null
         if (blockedPasteGeneration != generation) blockedPasteGeneration = null
         if (readingClipboard || pendingPaste != null || blockedPasteGeneration != null) return@paste
+        val confirmationMode = behavior.pasteConfirmationMode
         readingClipboard = true
         scope.launch {
             try {
@@ -219,7 +220,9 @@ fun TerminalSessionScreen(
                 val snapshot = TerminalPasteSnapshot.fromClipboard(text)
                 when {
                     snapshot == null -> blockedPasteGeneration = generation
-                    snapshot.needsConfirmation -> pendingPaste = PendingTerminalPaste(generation, snapshot)
+                    snapshot.requiresConfirmation(confirmationMode) -> {
+                        pendingPaste = PendingTerminalPaste(generation, snapshot)
+                    }
                     else -> terminalEmulator.pasteText(snapshot.text) { pasteTarget.isCurrent(generation) }
                 }
             } finally {
@@ -652,6 +655,7 @@ fun TerminalSessionScreen(
         }
         if (blocked != null && blocked == currentGeneration) {
             AlertDialog(
+                modifier = Modifier.testTag("terminal_paste_blocked"),
                 onDismissRequest = { blockedPasteGeneration = null },
                 title = { Text(stringResource(R.string.terminal_paste_blocked_title)) },
                 text = { Text(stringResource(R.string.terminal_paste_blocked_message)) },

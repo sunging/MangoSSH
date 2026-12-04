@@ -23,6 +23,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import org.connectbot.sshlib.SshException
+import org.connectbot.sshlib.protocol.SshChannelAcceptedTransition
 import org.connectbot.sshlib.protocol.SshChannelEffect
 import org.connectbot.sshlib.protocol.SshChannelState
 import org.connectbot.sshlib.protocol.SshChannelStateMachine
@@ -41,27 +42,63 @@ internal class AgentChannel(
 ) {
     companion object {
         private val logger = LoggerFactory.getLogger(AgentChannel::class.java)
+        private const val MAX_AGENT_MESSAGE_BYTES = 256 * 1024
     }
 
     private val window = LocalChannelWindow(initialWindowSize, remoteInitial = remoteWindowSizeInitial)
     private val windowAvailable = Channel<Unit>(Channel.CONFLATED)
     private val requests = Channel<ByteArray>(Channel.UNLIMITED)
     private val requestWorker: Job = scope.launch {
+        val buffer = java.io.ByteArrayOutputStream()
         for (data in requests) {
-            val response = handler.handleRequest(data)
+            if (data.isNotEmpty()) {
+                buffer.write(data)
+            }
             try {
-                connection.sendWindowAdjust(remoteChannelNumber, window.releaseLocal(data.size))
+                if (data.isNotEmpty()) {
+                    connection.sendWindowAdjust(remoteChannelNumber, window.releaseLocal(data.size))
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 // Agent responses belong to this channel; a closed transport must not
                 // surface as an uncaught failure in the shared connection scope.
                 logger.debug("Unable to return agent window credit", failure)
-                continue
+                break
             }
 
-            logger.debug("Sending agent response (${response.size} bytes)")
-            sendData(response)
+            while (true) {
+                val framed = buffer.toByteArray()
+                if (framed.size < 4) break
+                val payloadLength = ((framed[0].toInt() and 0xFF) shl 24) or
+                    ((framed[1].toInt() and 0xFF) shl 16) or
+                    ((framed[2].toInt() and 0xFF) shl 8) or
+                    (framed[3].toInt() and 0xFF)
+                if (payloadLength <= 0 || payloadLength > MAX_AGENT_MESSAGE_BYTES) {
+                    logger.warn("Invalid SSH agent frame length: $payloadLength")
+                    buffer.reset()
+                    return@launch
+                }
+                val frameSize = 4 + payloadLength
+                if (framed.size < frameSize) break
+
+                val request = framed.copyOfRange(0, frameSize)
+                buffer.reset()
+                if (framed.size > frameSize) {
+                    buffer.write(framed, frameSize, framed.size - frameSize)
+                }
+
+                val response = handler.handleRequest(request)
+                logger.debug("Sending agent response (${response.size} bytes)")
+                try {
+                    sendData(response)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    logger.debug("Unable to send agent response", failure)
+                    return@launch
+                }
+            }
         }
     }
 
@@ -129,7 +166,7 @@ internal class AgentChannel(
         }
     }
 
-    suspend fun receiveRequest(action: suspend () -> Unit): Boolean = lifecycle.receiveRequest { action() }
+    suspend fun receiveRequest(wantReply: Boolean, action: suspend (SshChannelAcceptedTransition) -> Unit): Boolean = lifecycle.receiveRequest(wantReply, action)
 
     private suspend fun sendData(data: ByteArray) {
         var offset = 0

@@ -139,7 +139,7 @@ internal class BackupCoordinator(
                 prepared.bytes.fill(0)
                 export = null
                 preparedExpiration?.cancel()
-                update { it.copy(exportReady = false) }
+                clearTransientState(prepared.approval.epoch) { it.copy(exportReady = false) }
             }
         }
     }
@@ -203,8 +203,12 @@ internal class BackupCoordinator(
     }
 
     /** A destination edit is bound to the approved replacement and the previous vault version. */
-    fun changeWebDavConfig(config: WebDavConfig?) = authorize(BackupPhase.SAVING) { approval ->
-        vault.changeWebDavConfig(approval.revision, config) { approvalIsLive(approval) }
+    fun changeWebDavConfig(config: WebDavConfig?, keepMatchingPassword: Boolean = false) = authorize(BackupPhase.SAVING) { approval ->
+        val saved = approval.snapshot.webDavConfig
+        val destination = if (keepMatchingPassword && config != null && config.password.isEmpty() && saved != null &&
+            WebDavClient.sameAccount(config.endpoint, config.username, saved.endpoint, saved.username)
+        ) config.copy(password = saved.password) else config
+        vault.changeWebDavConfig(approval.revision, destination) { approvalIsLive(approval) }
         update { it.copy(completed = true) }
     }
 
@@ -343,7 +347,7 @@ internal class BackupCoordinator(
             current?.bytes?.fill(0)
             clearUpload()
             preparedExpiration?.cancel()
-            update { it.copy(remoteConflictId = null) }
+            clearTransientState(approval.epoch) { it.copy(remoteConflictId = null) }
         }
     }
 
@@ -493,6 +497,12 @@ internal class BackupCoordinator(
         if (!approvalIsLive(approval)) throw BackupException(BackupFailure.LOCKED)
     }
 
+    /** Clears transient backup flags without checking lock state inside `finally` cleanup paths. */
+    @Synchronized
+    private fun clearTransientState(epoch: Long, updateState: (BackupOperationState) -> BackupOperationState) {
+        if (generation == epoch) mutable.value = updateState(mutable.value)
+    }
+
     private suspend fun update(transform: (BackupOperationState) -> BackupOperationState) {
         val context = coroutineContext
         synchronized(this) {
@@ -526,9 +536,13 @@ internal class BackupCoordinator(
                     val manual = local.hasPassword("manual")
                     val remote = remotePasswordPresent()
                     synchronized(this@BackupCoordinator) {
-                        if (epoch == generation) mutable.value = mutable.value.copy(
-                            phase = BackupPhase.IDLE, rememberedManual = manual, rememberedRemote = remote,
-                        )
+                        if (epoch == generation) {
+                            // An observer of IDLE can immediately submit the next edit.
+                            job = null
+                            mutable.value = mutable.value.copy(
+                                phase = BackupPhase.IDLE, rememberedManual = manual, rememberedRemote = remote,
+                            )
+                        }
                     }
                 }
             }

@@ -25,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -375,6 +376,8 @@ class SshClient private constructor(
             conn.authenticatePublicKey(username, key, certificate).also {
                 if (it is AuthResult.Success) authenticated = true
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             AuthResult.Error(e.message ?: "Certificate authentication error", e)
         }
@@ -808,6 +811,7 @@ class SshClient private constructor(
 
         disconnectForwardJob?.cancel()
         disconnectForwardJob = null
+        forwardingScope.coroutineContext[Job]?.cancelChildren()
 
         connection?.close()
         connection = null

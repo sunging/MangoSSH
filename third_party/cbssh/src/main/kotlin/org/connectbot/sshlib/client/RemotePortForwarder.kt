@@ -20,6 +20,7 @@ package org.connectbot.sshlib.client
 import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.Socket
 import io.ktor.network.sockets.aSocket
+import io.ktor.network.sockets.awaitClosed
 import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
 import kotlinx.coroutines.CancellationException
@@ -141,11 +142,15 @@ internal class RemotePortForwarder(
                 readChannel,
                 writeChannel,
                 releaseSocket = {
-                    connectedSocket.close()
-                    selectorManager.close()
+                    try { connectedSocket.close() } catch (_: Exception) {}
+                    try { selectorManager.close() } catch (_: Exception) {}
                 },
                 onActivity = connections::touch,
                 onFinished = connections::remove,
+                drainSocket = {
+                    connectedSocket.close()
+                    connectedSocket.awaitClosed()
+                },
             )
             handedOff = true
             if (!connections.add(forwarder) { _isActive }) {
@@ -155,8 +160,8 @@ internal class RemotePortForwarder(
             forwarder.start()
         } catch (e: Exception) {
             if (!handedOff) {
-                socket?.close()
-                selectorManager.close()
+                try { socket?.close() } catch (_: Exception) {}
+                try { selectorManager.close() } catch (_: Exception) {}
             }
             logger.warn("Failed to handle incoming forwarded-tcpip: ${e.message}")
             withContext(NonCancellable) {

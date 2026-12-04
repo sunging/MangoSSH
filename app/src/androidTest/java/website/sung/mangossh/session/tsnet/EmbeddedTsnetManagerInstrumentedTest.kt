@@ -19,9 +19,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -237,6 +239,96 @@ class EmbeddedTsnetManagerInstrumentedTest {
             while (factory.closed.get() != 1) delay(10)
         }
         assertFalse(manager.foregroundRequired.value)
+    }
+
+    @Test
+    fun foregroundFailureRetiresRuntimeBeforeWaitingForNativeStart() = runBlocking {
+        val startEntered = CompletableDeferred<Unit>()
+        val foregroundFailureReturned = CompletableDeferred<Unit>()
+        val closeEnteredBeforeRelease = CompletableDeferred<Boolean>()
+        val releaseStart = CountDownLatch(1)
+        val factory = FakeBackendFactory(
+            onStart = {
+                startEntered.complete(Unit)
+                releaseStart.await()
+            },
+            onClose = { closeEnteredBeforeRelease.complete(releaseStart.count != 0L) },
+        )
+        val manager = EmbeddedTsnetManager(
+            context = isolatedContext(),
+            scope = isolatedScope(),
+            stateStore = FakeStateStore(enrolled = false),
+            backendFactory = factory,
+            foregroundStarter = {},
+        )
+        val enrolling = launch { manager.beginBrowserEnrollment() }
+        try {
+            withTimeout(5_000) { startEntered.await() }
+            assertTrue(manager.foregroundRequired.value)
+            launch(Dispatchers.Main) {
+                manager.onForegroundServiceUnavailable()
+                foregroundFailureReturned.complete(Unit)
+            }
+            withTimeout(5_000) {
+                foregroundFailureReturned.await()
+                manager.status.first { it.phase == EmbeddedTsnetPhase.FAILED }
+                manager.foregroundRequired.first { !it }
+            }
+            assertNull(withTimeoutOrNull(500) { closeEnteredBeforeRelease.await() })
+        } finally {
+            releaseStart.countDown()
+        }
+        withTimeout(5_000) {
+            enrolling.join()
+            assertFalse(closeEnteredBeforeRelease.await())
+            while (factory.closed.get() == 0) delay(10)
+        }
+        assertEquals(1, factory.closed.get())
+        assertEquals(EmbeddedTsnetPhase.FAILED, manager.status.value.phase)
+    }
+
+    @Test
+    fun cancellingEnrollmentRetryDuringNativeCloseReleasesItsReservation() = runBlocking {
+        val closeEntered = CompletableDeferred<Unit>()
+        val releaseClose = CountDownLatch(1)
+        val factory = FakeBackendFactory(
+            remainWaitingForLogin = true,
+            onClose = {
+                closeEntered.complete(Unit)
+                check(releaseClose.await(10, TimeUnit.SECONDS))
+            },
+        )
+        val manager = EmbeddedTsnetManager(
+            context = isolatedContext(),
+            scope = isolatedScope(),
+            stateStore = FakeStateStore(enrolled = false),
+            backendFactory = factory,
+            foregroundStarter = {},
+        )
+        manager.beginBrowserEnrollment()
+        withTimeout(5_000) {
+            manager.status.first { it.phase == EmbeddedTsnetPhase.WAITING_FOR_LOGIN }
+        }
+
+        val retry = launch(Dispatchers.Main) { manager.beginBrowserEnrollment() }
+        try {
+            withTimeout(5_000) { closeEntered.await() }
+            assertEquals(EmbeddedTsnetPhase.STARTING, manager.status.value.phase)
+            retry.cancel()
+        } finally {
+            releaseClose.countDown()
+        }
+        withTimeout(5_000) { retry.join() }
+
+        assertEquals(EmbeddedTsnetPhase.FAILED, manager.status.value.phase)
+        assertFalse(manager.foregroundRequired.value)
+        assertEquals(1, factory.created.get())
+        assertEquals(1, factory.closed.get())
+        withTimeout(5_000) {
+            manager.beginBrowserEnrollment()
+            manager.status.first { it.phase == EmbeddedTsnetPhase.WAITING_FOR_LOGIN }
+        }
+        assertEquals(2, factory.created.get())
     }
 
     @Test
@@ -554,6 +646,8 @@ class EmbeddedTsnetManagerInstrumentedTest {
         private val loginUrl: String = "",
         private val waitForStartupStatus: () -> Boolean = { false },
         private val onLogout: () -> Unit = {},
+        private val onStart: () -> Unit = {},
+        private val onClose: () -> Unit = {},
     ) : EmbeddedTsnetBackendFactory {
         val listeners = java.util.concurrent.CopyOnWriteArrayList<StatusListener>()
         val created = AtomicInteger()
@@ -586,6 +680,7 @@ class EmbeddedTsnetManagerInstrumentedTest {
                     activeAtStart += active.get()
                     started.incrementAndGet()
                     authKeyWasNonEmpty.set(authKey.isNotEmpty())
+                    onStart()
                     if (waitForStartupStatus()) return
                     if (remainWaitingForLogin) {
                         listener.onStatus("needs_login", loginUrl)
@@ -619,6 +714,7 @@ class EmbeddedTsnetManagerInstrumentedTest {
                 }
 
                 override fun close() {
+                    onClose()
                     closed.incrementAndGet()
                 }
             }

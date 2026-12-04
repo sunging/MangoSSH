@@ -28,15 +28,25 @@ object SshConfigImport {
         val lines = text.lineSequence().take(2001).toList()
         require(lines.size <= 2000)
         lines.forEachIndexed { index, raw ->
-            if (raw.length > 4096) { issues += SshConfigIssue(index + 1, "line-too-long"); return@forEachIndexed }
-            val tokens = tokenize(raw) ?: run { issues += SshConfigIssue(index + 1, "syntax"); return@forEachIndexed }
+            val tooLong = raw.length > 4096
+            val tokens = if (tooLong) null else tokenize(raw)
+            if (tokens == null) {
+                // A malformed section header still ends the preceding section.
+                val keyword = tokenize(raw, keywordOnly = true)?.firstOrNull()?.lowercase()
+                if (keyword == "host" || keyword == "match") unsupportedBlock = true
+                issues += SshConfigIssue(index + 1, if (tooLong) "line-too-long" else "syntax")
+                return@forEachIndexed
+            }
             if (tokens.isEmpty()) return@forEachIndexed
             val name = tokens.first().lowercase()
             val values = tokens.drop(1)
             if (name == "host") {
-                unsupportedBlock = false
-                if (values.isEmpty()) issues += SshConfigIssue(index + 1, name)
-                else sections += Section(values)
+                unsupportedBlock = values.isEmpty() || values.any { it.isBlank() || it == "!" }
+                if (unsupportedBlock) {
+                    issues += SshConfigIssue(index + 1, name)
+                } else {
+                    sections += Section(values)
+                }
             } else if (name == "match") {
                 unsupportedBlock = true
                 issues += SshConfigIssue(index + 1, name)
@@ -44,7 +54,9 @@ object SshConfigImport {
                 issues += SshConfigIssue(index + 1, name.take(64))
             } else sections.last().values += Directive(index + 1, name, values.single())
         }
-        val aliases = sections.flatMap { it.patterns }.filter { !it.startsWith('!') && '*' !in it && '?' !in it }.distinct()
+        val aliases = sections.flatMap { it.patterns }
+            .filter { it.isNotBlank() && !it.startsWith('!') && '*' !in it && '?' !in it }
+            .distinct()
         require(aliases.size <= 500)
         val candidates = aliases.map { alias ->
             val values = linkedMapOf<String, Directive>()
@@ -66,8 +78,10 @@ object SshConfigImport {
                 if (directive.value.lowercase() !in listOf("yes", "no")) issues += SshConfigIssue(directive.line, name)
                 return directive.value.equals("yes", true)
             }
-            val hostname = (values["hostname"]?.value ?: alias).replace("%h", alias)
-            if ('%' in hostname) issues += SshConfigIssue(values["hostname"]?.line ?: 0, "hostname-expansion")
+            val rawHostname = values["hostname"]
+            val (hostname, invalidExpansion) = expandHostname(rawHostname?.value ?: alias, alias)
+            if (hostname.isBlank()) issues += SshConfigIssue(rawHostname?.line ?: 0, "hostname")
+            if (invalidExpansion) issues += SshConfigIssue(rawHostname?.line ?: 0, "hostname-expansion")
             val jumps = values["proxyjump"]?.value?.takeUnless { it.equals("none", true) }?.split(',').orEmpty()
             if (jumps.size > 4 || jumps.any { it.isBlank() }) issues += SshConfigIssue(values["proxyjump"]?.line ?: 0, "proxyjump")
             val keepalive = integer("serveraliveinterval", 0..300, null)
@@ -79,16 +93,70 @@ object SshConfigImport {
         return SshConfigPreview(candidates, issues.distinct())
     }
 
-    private fun matches(patterns: List<String>, alias: String): Boolean {
-        fun match(pattern: String): Boolean = Regex(buildString {
-            append('^')
-            pattern.forEach { append(when (it) { '*' -> ".*"; '?' -> "."; else -> Regex.escape(it.toString()) }) }
-            append('$')
-        }, RegexOption.IGNORE_CASE).matches(alias)
-        return patterns.any { !it.startsWith('!') && match(it) } && patterns.none { it.startsWith('!') && match(it.drop(1)) }
+    /** Single-pass `%h`/`%%` expansion so `%%h` produces literal `%h` instead of `%<alias>`. */
+    private fun expandHostname(raw: String, alias: String): Pair<String, Boolean> {
+        if ('%' !in raw) return raw to false
+        val out = StringBuilder(raw.length)
+        var unsupported = false
+        var i = 0
+        while (i < raw.length) {
+            val ch = raw[i]
+            if (ch == '%') {
+                if (i + 1 >= raw.length) {
+                    unsupported = true
+                    out.append(ch)
+                    break
+                }
+                when (raw[i + 1]) {
+                    'h' -> out.append(alias)
+                    '%' -> out.append('%')
+                    else -> {
+                        unsupported = true
+                        out.append('%').append(raw[i + 1])
+                    }
+                }
+                i += 2
+            } else {
+                out.append(ch)
+                i++
+            }
+        }
+        return out.toString() to unsupported
     }
 
-    private fun tokenize(line: String): List<String>? {
+    /** Deterministic case-sensitive wildcard matching (`*` and `?`) avoiding backtracking ReDoS. */
+    private fun matches(patterns: List<String>, alias: String): Boolean {
+        return patterns.any { !it.startsWith('!') && wildcardMatch(it, alias) } &&
+            patterns.none { it.startsWith('!') && wildcardMatch(it.drop(1), alias) }
+    }
+
+    private fun wildcardMatch(pattern: String, text: String): Boolean {
+        var p = 0
+        var t = 0
+        var star = -1
+        var match = 0
+        while (t < text.length) {
+            when {
+                p < pattern.length && (pattern[p] == '?' || pattern[p] == text[t]) -> {
+                    p++
+                    t++
+                }
+                p < pattern.length && pattern[p] == '*' -> {
+                    star = p++
+                    match = t
+                }
+                star != -1 -> {
+                    p = star + 1
+                    t = ++match
+                }
+                else -> return false
+            }
+        }
+        while (p < pattern.length && pattern[p] == '*') p++
+        return p == pattern.length
+    }
+
+    private fun tokenize(line: String, keywordOnly: Boolean = false): List<String>? {
         val tokens = mutableListOf<String>()
         val token = StringBuilder()
         var quote: Char? = null
@@ -106,6 +174,7 @@ object SshConfigImport {
                 char == '=' && tokens.isEmpty() -> flush()
                 else -> { token.append(char); started = true }
             }
+            if (keywordOnly && tokens.isNotEmpty()) return tokens
         }
         if (escaped || quote != null) return null
         flush()

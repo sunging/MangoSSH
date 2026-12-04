@@ -1,0 +1,84 @@
+diff --git a/libvterm/src/parser.c b/libvterm/src/parser.c
+index 3938a33..1076c17 100644
+--- a/libvterm/src/parser.c
++++ b/libvterm/src/parser.c
+@@ -222,6 +222,7 @@ size_t vterm_input_write(VTerm *vt, const char *bytes, size_t len)
+       vt->parser.v.csi.leader[vt->parser.v.csi.leaderlen] = 0;
+ 
+       vt->parser.v.csi.argi = 0;
++      vt->parser.v.csi.args_overflow = false;
+       vt->parser.v.csi.args[0] = CSI_ARG_MISSING;
+       vt->parser.state = CSI_ARGS;
+ 
+@@ -229,7 +230,7 @@ size_t vterm_input_write(VTerm *vt, const char *bytes, size_t len)
+     case CSI_ARGS:
+       /* Numerical value of argument */
+       if(c >= '0' && c <= '9') {
+-        if(vt->parser.v.csi.argi >= CSI_ARGS_MAX-1)
++        if(vt->parser.v.csi.args_overflow)
+           break;
+         long arg_max = CSI_ARG_MISSING - 1;
+         long *arg = &vt->parser.v.csi.args[vt->parser.v.csi.argi];
+@@ -243,15 +244,14 @@ size_t vterm_input_write(VTerm *vt, const char *bytes, size_t len)
+           *arg = *arg * 10 + digit;
+         break;
+       }
+-      if(c == ':') {
+-        if(vt->parser.v.csi.argi >= CSI_ARGS_MAX-1)
+-          break;
+-        vt->parser.v.csi.args[vt->parser.v.csi.argi] |= CSI_ARG_FLAG_MORE;
+-        c = ';';
+-      }
+-      if(c == ';') {
+-        if(vt->parser.v.csi.argi >= CSI_ARGS_MAX-1)
++      if(c == ':' || c == ';') {
++        if(vt->parser.v.csi.argi == CSI_ARGS_MAX-1) {
++          /* Discard later parameters without altering the last stored one. */
++          vt->parser.v.csi.args_overflow = true;
+           break;
++        }
++        if(c == ':')
++          vt->parser.v.csi.args[vt->parser.v.csi.argi] |= CSI_ARG_FLAG_MORE;
+         vt->parser.v.csi.argi++;
+         vt->parser.v.csi.args[vt->parser.v.csi.argi] = CSI_ARG_MISSING;
+         break;
+diff --git a/libvterm/src/vterm_internal.h b/libvterm/src/vterm_internal.h
+index 9d1be47..39b9a34 100644
+--- a/libvterm/src/vterm_internal.h
++++ b/libvterm/src/vterm_internal.h
+@@ -227,6 +227,7 @@ struct VTerm
+         char leader[CSI_LEADER_MAX];
+ 
+         int argi;
++        bool args_overflow;
+         long args[CSI_ARGS_MAX];
+       } csi;
+       struct {
+diff --git a/libvterm/t/02parser.test b/libvterm/t/02parser.test
+index 7aaba27..f630226 100644
+--- a/libvterm/t/02parser.test
++++ b/libvterm/t/02parser.test
+@@ -123,7 +123,22 @@ PUSH "A\e[8mB"
+   csi 0x6d 8
+   text 0x42
+ 
+-!Excess CSI parameters are discarded
++!All sixteen CSI parameters are retained
++PUSH "\e[1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16m"
++  csi 0x6d 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16
++
++!Excess CSI parameters are discarded without modifying the final stored value
++PUSH "\e[1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;1"
++PUSH "6;"
++PUSH "17:18;19m\e[20m"
++  csi 0x6d 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16
++  csi 0x6d 20
++
++!The final retained CSI subparameter does not continue into discarded input
++PUSH "\e[1:2:3:4:5:6:7:8:9:10:11:12:13:14:15:16:17m"
++  csi 0x6d 1+,2+,3+,4+,5+,6+,7+,8+,9+,10+,11+,12+,13+,14+,15+,16
++
++!Excess empty CSI parameters are discarded
+ PUSH "\e[;;;;;;;;;;;;;;;;;;;;;mOK"
+   csi 0x6d *,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*
+   text 0x4f, 0x4b

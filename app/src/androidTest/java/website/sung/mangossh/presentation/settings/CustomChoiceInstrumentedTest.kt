@@ -97,6 +97,7 @@ class CustomChoiceInstrumentedTest {
                         onSetAutoDetectUrls = {},
                         onSetKeepScreenOn = {},
                         onSetMaxPinchZoomScale = { behavior = behavior.copy(maxPinchZoomScale = it) },
+                        onSetPasteConfirmationMode = {},
                     ),
                 )
             }

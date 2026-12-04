@@ -40,6 +40,8 @@ class EmbeddedTsnetControlServerTest {
             "https://headscale.example.com/?key=value",
             "https://headscale.example.com/#fragment",
             "https://bad host",
+            "https://headscale.example.com:0",
+            "https://headscale.example.com:99999",
             "https://" + "a".repeat(EmbeddedTsnetControlServer.MAX_LENGTH),
         ).forEach { assertNull(it, EmbeddedTsnetControlServer.normalize(it)) }
     }

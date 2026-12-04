@@ -309,7 +309,7 @@ class SshMigrationInstrumentedTest {
             first.openChannel().use { channel ->
                 first.enableAgent(object : SshAgent {
                     override fun identities() = emptyList<SshAgentIdentity>()
-                    override fun keyForSignature(publicKey: ByteArray): java.security.KeyPair? = null
+                    override suspend fun keyForSignature(publicKey: ByteArray): java.security.KeyPair? = null
                 })
                 assertFalse(channel.requestAgentForwarding())
                 channel.pty("xterm-256color", 80, 24)

@@ -371,9 +371,6 @@ internal class PacketIO(
         val expectedMac = mac.compute(receiveSequenceNumber, decryptedPacket)
         if (!MessageDigest.isEqual(receivedMac, expectedMac)) {
             logger.error("MAC verification failed for seq=$receiveSequenceNumber")
-            logger.error("  Received MAC: ${receivedMac.joinToString("") { "%02x".format(it) }}")
-            logger.error("  Expected MAC: ${expectedMac.joinToString("") { "%02x".format(it) }}")
-            logger.error("  Decrypted packet (${decryptedPacket.size} bytes): ${decryptedPacket.joinToString("") { "%02x".format(it) }}")
             throw TransportException("MAC verification failed")
         }
 

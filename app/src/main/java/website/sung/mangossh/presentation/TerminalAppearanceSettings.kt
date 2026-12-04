@@ -5,6 +5,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuDefaults
@@ -55,7 +58,7 @@ import website.sung.mangossh.domain.TerminalThemeId
 import website.sung.mangossh.ui.components.MangoSettingsCard
 
 /** Controls device-local terminal font, size, palette, and basic custom colors. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun TerminalAppearanceCard(
     appearance: TerminalAppearance,
@@ -201,7 +204,10 @@ internal fun TerminalAppearanceCard(
             fontSizeSp = appearance.fontSizeSp,
         )
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             OutlinedButton(
                 onClick = { showCustomEditor = true },
                 modifier = Modifier.testTag("terminal_customize_colors"),
@@ -276,16 +282,16 @@ private fun TerminalCustomColorsDialog(
     onSave: (TerminalCustomColors) -> Unit,
 ) {
     val initialColors = appearance.customColors
-    var baseTheme by remember(appearance) {
+    var baseTheme by rememberSaveable(appearance) {
         mutableStateOf(initialColors?.baseTheme ?: appearance.theme.takeIf { it != TerminalThemeId.CUSTOM } ?: TerminalThemeId.DEFAULT)
     }
-    var foregroundHex by remember(appearance) {
+    var foregroundHex by rememberSaveable(appearance) {
         mutableStateOf(terminalArgbToHex(initialColors?.foregroundArgb ?: appearance.colorScheme.defaultForegroundArgb))
     }
-    var backgroundHex by remember(appearance) {
+    var backgroundHex by rememberSaveable(appearance) {
         mutableStateOf(terminalArgbToHex(initialColors?.backgroundArgb ?: appearance.colorScheme.defaultBackgroundArgb))
     }
-    var cursorHex by remember(appearance) {
+    var cursorHex by rememberSaveable(appearance) {
         mutableStateOf(terminalArgbToHex(initialColors?.cursorArgb ?: appearance.colorScheme.cursorArgb))
     }
     var baseExpanded by rememberSaveable { mutableStateOf(false) }

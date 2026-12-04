@@ -41,7 +41,7 @@ runs:
       with:
         path: |
           .tools/android-ndk-linux/27.3.13750724
-          .tools/go/1.27.3
+          .tools/go/1.27.4
         # The fetch scripts verify archive hashes; this key only avoids downloads.
         key: native-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/toolchains.json', 'tools/fetch-android-ndk.sh', 'tools/fetch-go.sh', 'tools/lib/go-toolchain.sh') }}
     # Every restored entry is independently checked against actual inputs and
@@ -52,14 +52,14 @@ runs:
       uses: actions/cache@v6
       with:
         path: build/native/cache
-        key: native-components-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/toolchains.json', 'tools/fdroid-sources.lock', 'native/mosh/recipes/**', 'tools/native/**', 'tools/build-tsnet-android.sh', 'tools/normalize-tsnet-aar.py', 'tools/lib/go-toolchain.sh', 'native/tsnetbridge/**') }}
+        key: native-components-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/toolchains.json', 'tools/fdroid-sources.lock', 'native/mosh/recipes/**', 'tools/native/build.py', 'tools/native/artifacts.py', 'tools/native/state.py', 'tools/native/termlib.py', 'tools/native/gradle-entry.sh', 'tools/build-tsnet-android.sh', 'tools/normalize-tsnet-aar.py', 'tools/generate-tsnet-notices.py', 'tools/lib/*.sh', 'tools/patches/tailscale-*.patch', 'native/tsnetbridge/**') }}
         restore-keys: native-components-v1-${{ runner.os }}-${{ runner.arch }}-
     - name: Restore local component outputs
       if: inputs.component-cache == 'restore'
       uses: actions/cache/restore@v6
       with:
         path: build/native/cache
-        key: native-components-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/toolchains.json', 'tools/fdroid-sources.lock', 'native/mosh/recipes/**', 'tools/native/**', 'tools/build-tsnet-android.sh', 'tools/normalize-tsnet-aar.py', 'tools/lib/go-toolchain.sh', 'native/tsnetbridge/**') }}
+        key: native-components-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/toolchains.json', 'tools/fdroid-sources.lock', 'native/mosh/recipes/**', 'tools/native/build.py', 'tools/native/artifacts.py', 'tools/native/state.py', 'tools/native/termlib.py', 'tools/native/gradle-entry.sh', 'tools/build-tsnet-android.sh', 'tools/normalize-tsnet-aar.py', 'tools/generate-tsnet-notices.py', 'tools/lib/*.sh', 'tools/patches/tailscale-*.patch', 'native/tsnetbridge/**') }}
         restore-keys: native-components-v1-${{ runner.os }}-${{ runner.arch }}-
     - name: Prepare locked source and compiler inputs
       shell: bash
@@ -69,9 +69,9 @@ runs:
         bash tools/fetch-go.sh
         python3 tools/native/termlib.py --fetch
         "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-          'cmake;3.22.1' 'platforms;android-26' 'platforms;android-37.0' 'build-tools;36.0.0'
+          'cmake;3.22.1' 'platforms;android-26' 'platforms;android-37.1' 'build-tools;36.0.0'
         echo "ANDROID_NDK_HOME=$GITHUB_WORKSPACE/.tools/android-ndk-linux/27.3.13750724" >> "$GITHUB_ENV"
-        echo "MANGOSSH_GO_ROOT=$GITHUB_WORKSPACE/.tools/go/1.27.3" >> "$GITHUB_ENV"
+        echo "MANGOSSH_GO_ROOT=$GITHUB_WORKSPACE/.tools/go/1.27.4" >> "$GITHUB_ENV"
         echo "MANGOSSH_MOSH_DEPS_DIR=$GITHUB_WORKSPACE/.fdroid/sources" >> "$GITHUB_ENV"
         echo "MANGOSSH_OFFLINE_BUILD=1" >> "$GITHUB_ENV"
     - name: Verify native source and cache contracts

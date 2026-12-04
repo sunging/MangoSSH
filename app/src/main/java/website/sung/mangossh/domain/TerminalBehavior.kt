@@ -28,6 +28,22 @@ enum class TerminalDelKeyMode(val preferenceValue: String) {
     }
 }
 
+/** Controls when validated terminal clipboard text requires confirmation before delivery. */
+enum class TerminalPasteConfirmationMode(val preferenceValue: String) {
+    ALWAYS("always"),
+    MULTILINE_OR_LARGE("multiline_or_large"),
+    NEVER("never"),
+    ;
+
+    companion object {
+        val DEFAULT: TerminalPasteConfirmationMode = MULTILINE_OR_LARGE
+
+        /** Looks up a persisted value, leaving unrecognized values for the caller to default. */
+        fun fromPreference(value: String?): TerminalPasteConfirmationMode? =
+            entries.firstOrNull { it.preferenceValue == value }
+    }
+}
+
 /**
  * User-selectable terminal emulator and input behavior.
  *
@@ -52,6 +68,7 @@ data class TerminalBehavior(
     val delKeyMode: TerminalDelKeyMode = TerminalDelKeyMode.DEFAULT,
     val ctrlEnterSendsLineFeed: Boolean = true,
     val maxPinchZoomScale: Float = DEFAULT_MAX_PINCH_ZOOM_SCALE,
+    val pasteConfirmationMode: TerminalPasteConfirmationMode = TerminalPasteConfirmationMode.DEFAULT,
 ) {
     /**
      * Produces a safe persisted value when preferences are damaged or from a

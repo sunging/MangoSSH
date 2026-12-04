@@ -505,27 +505,37 @@ internal class SftpClientImpl private constructor(
             val stateMachine = SftpStateMachine()
             val dispatcher = SftpDispatcher(packetIO, stateMachine)
 
-            // Send SSH_FXP_INIT
+            // Send SSH_FXP_INIT and read SSH_FXP_VERSION within requestTimeoutMs
             val initPayload = ByteBuffer.allocate(4)
             initPayload.putInt(SFTP_VERSION)
-            val initResult = if (stateMachine.sendInit {}) {
-                dispatcher.writeRaw(SSH_FXP_INIT, initPayload.array())
+            suspend fun initAndVersion(): SftpResult<SftpRawPacket> {
+                val initResult = if (stateMachine.sendInit {}) {
+                    dispatcher.writeRaw(SSH_FXP_INIT, initPayload.array())
+                } else {
+                    return SftpResult.ProtocolError("Failed to admit SFTP INIT")
+                }
+                when (val w = initResult) {
+                    is SftpResult.Success -> {}
+                    is SftpResult.ServerError -> return w
+                    is SftpResult.ProtocolError -> return w
+                    is SftpResult.IoError -> return w
+                }
+                return dispatcher.readRaw()
+            }
+            val versionResult = if (requestTimeoutMs > 0L) {
+                withTimeoutOrNull(requestTimeoutMs) { initAndVersion() }
+                    ?: run {
+                        session.close()
+                        return SftpResult.IoError(java.util.concurrent.TimeoutException("SFTP INIT timed out"))
+                    }
             } else {
-                return SftpResult.ProtocolError("Failed to admit SFTP INIT")
+                initAndVersion()
             }
-            when (val w = initResult) {
-                is SftpResult.Success -> {}
-                is SftpResult.ServerError -> return w
-                is SftpResult.ProtocolError -> return w
-                is SftpResult.IoError -> return w
-            }
-
-            // Read SSH_FXP_VERSION
-            val versionPacket = when (val r = dispatcher.readRaw()) {
-                is SftpResult.Success -> r.value
-                is SftpResult.ServerError -> return r
-                is SftpResult.ProtocolError -> return r
-                is SftpResult.IoError -> return r
+            val versionPacket = when (versionResult) {
+                is SftpResult.Success -> versionResult.value
+                is SftpResult.ServerError -> return versionResult
+                is SftpResult.ProtocolError -> return versionResult
+                is SftpResult.IoError -> return versionResult
             }
             if (versionPacket.type != SSH_FXP_VERSION) {
                 return SftpResult.ProtocolError(

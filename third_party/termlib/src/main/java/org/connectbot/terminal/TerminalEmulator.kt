@@ -1059,7 +1059,7 @@ internal class TerminalEmulatorImpl(
             if (start + count == cols && cols <= line.cells.size && cols > 0 && line.cells.width(cols - 1) == 2) {
                 for (slot in 0 until CellData.CODE_POINTS) cells.putInt((count - 1) * CellData.BYTES + slot * 4, 0)
                 cells.putInt((count - 1) * CellData.BYTES, 32)
-                cells.putInt((count - 1) * CellData.BYTES + 24, 1)
+                cells.putInt((count - 1) * CellData.BYTES + CellData.WIDTH, 1)
             }
             if (start + count < cols) return 1
             scrollback.removeLast()

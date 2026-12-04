@@ -28,8 +28,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify-and-deliver:
-    name: Verify and deliver debug APK
+  verify-debug:
+    name: Verify debug APKs, unit tests, and lint
     runs-on: ubuntu-latest
     timeout-minutes: 180
 
@@ -61,29 +61,31 @@ jobs:
       - name: Prepare native inputs
         uses: ./.github/actions/prepare-native
 
-      # `assembleDebugAndroidTest` compiles the instrumented tests without a
-      # device. CI has no emulator, so nothing else here would catch an
-      # androidTest source set that no longer builds against the app it tests.
-      - name: Verify version, test, lint, and package both distributions
+      - name: Verify version, unit tests, and lint
         run: |
-          ./gradlew --no-daemon --build-cache --profile -p build-logic test
-          ./gradlew --no-daemon --profile -Pkotlin.build.report.output=file \
+          ./gradlew --no-daemon --build-cache --profile --full-stacktrace -p build-logic test
+          ./gradlew --no-daemon --profile --full-stacktrace -Pkotlin.build.report.output=file \
             :app:verifyReleaseVersion \
             :app:testGithubDebugUnitTest \
             :app:testFdroidDebugUnitTest \
             :app:lintGithubDebug \
             :app:lintFdroidDebug \
-            :app:assembleGithubDebug \
-            :app:assembleFdroidDebug \
-            :app:assembleGithubDebugAndroidTest \
-            :app:assembleFdroidDebugAndroidTest \
             :third_party:termlib:testDebugUnitTest \
             :third_party:termlib:lintDebug \
-            :third_party:termlib:assembleDebugAndroidTest \
             :third_party:cbssh:test \
-            :third_party:cbssh:protocol:test \
-            :app:assembleGithubRelease \
-            :app:assembleFdroidRelease
+            :third_party:cbssh:protocol:test
+
+      # Keep each debug flavor in its own bounded JVM, matching the release
+      # matrix's isolation instead of competing for Gradle heap with R8.
+      - name: Package and compile test APKs for both distributions
+        run: |
+          gradle_args=(--no-daemon --max-workers=2 --profile --full-stacktrace -Pkotlin.build.report.output=file)
+          for distribution in Github Fdroid; do
+            ./gradlew "${gradle_args[@]}" \
+              ":app:assemble${distribution}Debug" \
+              ":app:assemble${distribution}DebugAndroidTest"
+          done
+          ./gradlew "${gradle_args[@]}" :third_party:termlib:assembleDebugAndroidTest
 
       - name: Upload build performance reports
         if: always()
@@ -137,21 +139,6 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Verify unsigned release packages
-        run: |
-          build_tools_dir="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
-          for distribution in github fdroid; do
-            apk="app/build/outputs/apk/$distribution/release/app-$distribution-release-unsigned.apk"
-            "$build_tools_dir/zipalign" -c -P 16 -v 4 "$apk"
-            bash tools/check-16kb-elf.sh "$apk"
-            python3 tools/native/verify-apk.py "$apk"
-          done
-          python3 tools/check-ed25519-apk.py --dexdump "$build_tools_dir/dexdump" \
-            app/build/outputs/apk/github/release/app-github-release-unsigned.apk \
-            app/build/outputs/apk/fdroid/release/app-fdroid-release-unsigned.apk
-          AAPT2="$build_tools_dir/aapt2" bash tools/check-fdroid-apk.sh \
-            app/build/outputs/apk/fdroid/release/app-fdroid-release-unsigned.apk
-
       - name: Upload native provenance and symbols
         if: always()
         uses: actions/upload-artifact@v7
@@ -167,14 +154,90 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Upload unsigned release packages for isolated signing
+  verify-release:
+    name: Verify unsigned release APK (${{ matrix.distribution }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distribution: github
+            task: :app:assembleGithubRelease
+          - distribution: fdroid
+            task: :app:assembleFdroidRelease
+    env:
+      DISTRIBUTION: ${{ matrix.distribution }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+      - run: chmod +x gradlew
+      - uses: ./.github/actions/prepare-native
+        with:
+          component-cache: restore
+
+      - name: Package release with a bounded Gradle JVM
+        env:
+          TASK: ${{ matrix.task }}
+        run: ./gradlew --no-daemon --max-workers=2 --profile --full-stacktrace -Pkotlin.build.report.output=file "$TASK"
+
+      - name: Verify unsigned release package
+        run: |
+          git diff --exit-code
+          apk="app/build/outputs/apk/$DISTRIBUTION/release/app-$DISTRIBUTION-release-unsigned.apk"
+          bin="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          "$bin/zipalign" -c -P 16 -v 4 "$apk"
+          bash tools/check-16kb-elf.sh "$apk"
+          python3 tools/native/verify-apk.py "$apk"
+          python3 tools/check-ed25519-apk.py --dexdump "$bin/dexdump" "$apk"
+          if [[ "$DISTRIBUTION" == fdroid ]]; then
+            AAPT2="$bin/aapt2" bash tools/check-fdroid-apk.sh "$apk"
+          fi
+
+      - name: Upload release provenance and performance
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: MangoSSH-release-provenance-${{ matrix.distribution }}-${{ github.sha }}
+          path: |
+            app/build/generated/native/mosh/manifest.json
+            app/build/generated/tsnet/manifest.json
+            app/build/outputs/apk/**/*.native.json
+            app/build/outputs/mapping/*/mapping.txt
+            build/reports/profile
+            build/reports/kotlin-build
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload unsigned release package for isolated signing
         if: github.event_name == 'push'
         uses: actions/upload-artifact@v7
         with:
-          name: MangoSSH-unsigned-${{ github.sha }}
-          path: app/build/outputs/apk/*/release/*-unsigned.apk
+          name: MangoSSH-unsigned-${{ matrix.distribution }}-${{ github.sha }}
+          path: app/build/outputs/apk/${{ matrix.distribution }}/release/app-${{ matrix.distribution }}-release-unsigned.apk
           if-no-files-found: error
           retention-days: 1
+
+  verify-and-deliver:
+    # Preserve the existing required check as a gate for both release lanes.
+    name: Verify and deliver debug APK
+    needs: [verify-debug, verify-release]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require debug verification and both unsigned release builds
+        env:
+          DEBUG_RESULT: ${{ needs.verify-debug.result }}
+          RELEASE_RESULT: ${{ needs.verify-release.result }}
+        run: test "$DEBUG_RESULT" = success && test "$RELEASE_RESULT" = success
 
   sign-test-package:
     name: Sign verified test APKs
@@ -186,11 +249,18 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Download this run's verified unsigned APKs
+      - name: Download this run's verified GitHub APK
         uses: actions/download-artifact@v8
         with:
-          name: MangoSSH-unsigned-${{ github.sha }}
-          path: unsigned
+          name: MangoSSH-unsigned-github-${{ github.sha }}
+          path: unsigned/github
+          digest-mismatch: error
+
+      - name: Download this run's verified F-Droid APK
+        uses: actions/download-artifact@v8
+        with:
+          name: MangoSSH-unsigned-fdroid-${{ github.sha }}
+          path: unsigned/fdroid
           digest-mismatch: error
 
       - name: Sign with Android SDK tools
@@ -214,7 +284,7 @@ jobs:
           build_tools_dir="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
           mkdir -p signed
           for distribution in github fdroid; do
-            input="unsigned/$distribution/release/app-$distribution-release-unsigned.apk"
+            input="unsigned/$distribution/app-$distribution-release-unsigned.apk"
             suffix=""
             if [[ "$distribution" == fdroid ]]; then suffix="-fdroid"; fi
             output="signed/MangoSSH-ci-${GITHUB_SHA:0:12}${suffix}.apk"
@@ -234,28 +304,37 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  instrumented-tests:
-    name: Run instrumented tests on an emulator (${{ matrix.suite }})
+  instrumented-shards:
+    name: Emulator shard (${{ matrix.suite }} ${{ matrix.shard }})
     # Booting an emulator is the slowest signal in this workflow, so it gates
     # pull requests automatically and manual acceptance runs by default.
     # The verify job still compiles instrumented tests on every event.
     if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.run_device_tests)
     runs-on: ubuntu-latest
     timeout-minutes: 150
-    # Each distribution gets its own emulator so the suites run in parallel;
-    # the small termlib suite rides with F-Droid, which has fewer app tests.
+    # One disposable emulator per shard. Run the small termlib suite once.
     strategy:
       fail-fast: false
       matrix:
         include:
           - suite: github
+            shard: 0
+            device-suites: github
+            gradle-tasks: :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+          - suite: github
+            shard: 1
             device-suites: github
             gradle-tasks: :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
           - suite: fdroid
+            shard: 0
             device-suites: fdroid termlib
             gradle-tasks: >-
               :app:assembleFdroidDebug :app:assembleFdroidDebugAndroidTest
               :third_party:termlib:assembleDebug :third_party:termlib:assembleDebugAndroidTest
+          - suite: fdroid
+            shard: 1
+            device-suites: fdroid
+            gradle-tasks: :app:assembleFdroidDebug :app:assembleFdroidDebugAndroidTest
 
     steps:
       - name: Check out source and native Mosh source
@@ -299,8 +378,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      # The tests only need a device new enough to install the app (minSdk 26);
-      # this runs on a stable released image rather than the compileSdk preview.
+      # Runtime tests use the released API 35 image, below the compile SDK.
       - name: Prepare disposable SSH fixtures
         run: |
           sudo apt-get update
@@ -309,6 +387,7 @@ jobs:
           "$RUNNER_TEMP/ssh-fixture-venv/bin/pip" install paramiko==4.0.0
           "$RUNNER_TEMP/ssh-fixture-venv/bin/python" tools/test-device-regression-support.py
           "$RUNNER_TEMP/ssh-fixture-venv/bin/python" tools/test-device-completion.py
+          "$RUNNER_TEMP/ssh-fixture-venv/bin/python" tools/test-device-shards.py
 
       # Use the full AOSP image, including SystemUI and DocumentsUI. The Google
       # APIs image's NexusLauncher ANRs before this suite starts; stripped-down
@@ -324,6 +403,7 @@ jobs:
       - name: Run instrumented tests
         env:
           DEVICE_SUITES: ${{ matrix.device-suites }}
+          DEVICE_SHARD: ${{ matrix.shard }}
         run: bash tools/run-device-regressions.sh
 
       - name: Stop emulator
@@ -334,7 +414,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: MangoSSH-instrumented-test-report-${{ matrix.suite }}-${{ github.sha }}
+          name: MangoSSH-instrumented-test-report-${{ matrix.suite }}-${{ matrix.shard }}-${{ github.sha }}
           path: |
             build/device-diagnostics
             app/build/reports/androidTests/connected
@@ -343,3 +423,37 @@ jobs:
             third_party/termlib/build/outputs/androidTest-results/connected/**/TEST-*.xml
           if-no-files-found: warn
           retention-days: 14
+
+      - name: Upload verified shard inventory
+        uses: actions/upload-artifact@v7
+        with:
+          name: MangoSSH-shard-${{ matrix.suite }}-${{ matrix.shard }}-${{ github.sha }}
+          path: build/device-shards/shard-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 14
+
+  instrumented-tests:
+    # Keep both existing check names as aggregate merge gates.
+    name: Run instrumented tests on an emulator (${{ matrix.suite }})
+    needs: instrumented-shards
+    if: ${{ always() && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.run_device_tests)) }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [github, fdroid]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download the successful shard inventories for this distribution
+        uses: actions/download-artifact@v8
+        with:
+          pattern: MangoSSH-shard-${{ matrix.suite }}-*-${{ github.sha }}
+          path: shard-results
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Require every planned app test exactly once
+        run: python3 tools/check-device-shards.py check shard-results
+      - name: Require all emulator shards and the termlib suite to have completed
+        env:
+          SHARD_RESULT: ${{ needs.instrumented-shards.result }}
+        run: test "$SHARD_RESULT" = success

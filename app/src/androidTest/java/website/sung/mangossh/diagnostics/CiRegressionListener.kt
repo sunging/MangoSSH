@@ -22,8 +22,11 @@ object CiRegressionDiagnostics {
     private fun safe(value: String) = value.replace(Regex("[^A-Za-z0-9_.$#:-]"), "_")
     fun id(description: Description) = safe("${description.className}#${description.methodName}")
 
+    fun inventoryOnly(): Boolean = InstrumentationRegistry.getArguments().getString("ciInventoryOnly") == "true"
+
     @Synchronized fun record(event: String, fields: JSONObject = JSONObject()) {
         if (InstrumentationRegistry.getArguments().getString("ciDiagnostics") != "true") return
+        if (inventoryOnly() && event != "plan" && event != "run_finished") return
         fields.put("event", event).put("elapsedMs", android.os.SystemClock.elapsedRealtime())
         if (Build.VERSION.SDK_INT < 31) throw IllegalStateException("CI journal requires API 31 or newer")
         // UiAutomation executes argv, not shell syntax. Feed the script to an explicit sh
@@ -116,7 +119,7 @@ class CiRegressionListener : RunListener() {
         fun leaves(node: Description): List<String> = if (node.isTest) listOf(CiRegressionDiagnostics.id(node))
             else node.children.flatMap(::leaves)
         CiRegressionDiagnostics.record("plan", JSONObject().put("tests", JSONArray(leaves(description))))
-        CiRegressionDiagnostics.pickerState("run-start")
+        if (!CiRegressionDiagnostics.inventoryOnly()) CiRegressionDiagnostics.pickerState("run-start")
     }
     override fun testStarted(description: Description) = CiRegressionDiagnostics.record("started",
         JSONObject().put("test", CiRegressionDiagnostics.id(description)))

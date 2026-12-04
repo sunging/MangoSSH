@@ -3,6 +3,7 @@ package website.sung.mangossh.data.sync
 import okhttp3.Credentials
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -43,7 +44,7 @@ internal class WebDavClient(
         .retryOnConnectionFailure(false).build(),
     private val allowHttpForTests: Boolean = false,
 ) : BackupRemoteTransport {
-    fun validate(config: WebDavConfig) { url(config) }
+    fun validate(config: WebDavConfig) { buildUrl(config, allowHttpForTests) }
 
     override fun download(config: WebDavConfig): RemoteBackup? = get(config, url(config))
 
@@ -134,13 +135,7 @@ internal class WebDavClient(
         return try { client.newCall(request.build()).execute() } catch (_: java.io.IOException) { throw WebDavTransportException() }
     }
 
-    private fun url(config: WebDavConfig): HttpUrl {
-        val base = config.endpoint.trim().trimEnd('/').toHttpUrl()
-        require((base.isHttps || allowHttpForTests) && base.username.isEmpty() && base.password.isEmpty() && base.query == null && base.fragment == null)
-        val segments = config.remoteFileName.split('/')
-        require(segments.isNotEmpty() && segments.all { it.isNotBlank() && it != "." && it != ".." && it.none { c -> c == '\\' || c == '?' || c == '#' || c == '%' || c.isISOControl() } })
-        return base.newBuilder().apply { segments.forEach(::addPathSegment) }.build()
-    }
+    private fun url(config: WebDavConfig): HttpUrl = buildUrl(config, allowHttpForTests)
 
     private fun historyUrl(config: WebDavConfig): HttpUrl {
         val current = url(config)
@@ -186,6 +181,24 @@ internal class WebDavClient(
 
     companion object {
         private val HISTORY_NAME = Regex("mssh-[0-9]{1,17}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.mssh")
+        fun validateConfig(config: WebDavConfig) { buildUrl(config, allowHttpForTests = false) }
+
+        /** Basic credentials may follow directory changes within the same HTTPS origin and account. */
+        fun sameAccount(endpoint: String, username: String, savedEndpoint: String, savedUsername: String): Boolean {
+            if (username != savedUsername) return false
+            val target = endpoint.trim().toHttpUrlOrNull() ?: return false
+            val saved = savedEndpoint.trim().toHttpUrlOrNull() ?: return false
+            return target.isHttps && saved.isHttps && target.host == saved.host && target.port == saved.port
+        }
+
+        private fun buildUrl(config: WebDavConfig, allowHttpForTests: Boolean): HttpUrl {
+            val base = config.endpoint.trim().trimEnd('/').toHttpUrl()
+            require((base.isHttps || allowHttpForTests) && base.username.isEmpty() && base.password.isEmpty() && base.query == null && base.fragment == null)
+            require(config.username.isNotBlank())
+            val segments = config.remoteFileName.split('/')
+            require(segments.isNotEmpty() && segments.all { it.isNotBlank() && it != "." && it != ".." && it.none { c -> c == '\\' || c == '?' || c == '#' || c == '%' || c.isISOControl() } })
+            return base.newBuilder().apply { segments.forEach(::addPathSegment) }.build()
+        }
         fun strongEtag(value: String?): Boolean = value != null && value.length >= 2 && value.startsWith('"') && value.endsWith('"') && value.none { it.isISOControl() }
         fun readLimited(input: java.io.InputStream, limit: Int = PortableVaultCodec.MAX_FILE_BYTES): ByteArray {
             return website.sung.mangossh.data.vault.BackupLimits.readLimited(input, limit)

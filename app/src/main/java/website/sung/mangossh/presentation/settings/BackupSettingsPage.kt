@@ -27,7 +27,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import website.sung.mangossh.R
+import website.sung.mangossh.data.sync.WebDavClient
 import website.sung.mangossh.data.vault.*
+import website.sung.mangossh.presentation.EditorSaveOperation
+import website.sung.mangossh.presentation.asString
 import website.sung.mangossh.ui.components.MangoPreferenceGroup
 import website.sung.mangossh.ui.components.MangoSectionHeader
 import website.sung.mangossh.ui.components.MangoSettingsCard
@@ -44,7 +47,7 @@ internal fun BackupSettingsPage(state: BackupSettingsState, callbacks: BackupSet
     var action by remember { mutableStateOf<BackupAction?>(null) }
     var importUri by remember { mutableStateOf<Uri?>(null) }
     var historyEntry by remember { mutableStateOf<BackupHistoryEntry?>(null) }
-    var editWebDav by remember { mutableStateOf(false) }
+    var editWebDav by rememberSaveable { mutableStateOf(false) }
     var confirmRemoveWebDav by remember { mutableStateOf(false) }
     // Saved so a recreated page neither loses the open picker nor launches a second one.
     var launchedExport by rememberSaveable { mutableStateOf(false) }
@@ -96,10 +99,10 @@ internal fun BackupSettingsPage(state: BackupSettingsState, callbacks: BackupSet
             }
             BackupSection(R.string.backup_webdav_section) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(stringResource(if (state.webDavConfig == null) R.string.ui_not_configured else R.string.backup_configured),
+                    Text(stringResource(if (state.webDavSummary == null) R.string.ui_not_configured else R.string.backup_configured),
                         style = MaterialTheme.typography.titleMedium)
                     BackupSupportingText(R.string.backup_webdav_detail)
-                    if (state.webDavConfig == null) {
+                    if (state.webDavSummary == null) {
                         Button(onClick = { editWebDav = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
                             Text(stringResource(R.string.ui_configure_webdav))
                         }
@@ -108,7 +111,7 @@ internal fun BackupSettingsPage(state: BackupSettingsState, callbacks: BackupSet
                             { action = BackupAction.UPLOAD }, { action = BackupAction.DOWNLOAD })
                     }
                 }
-                if (state.webDavConfig != null) {
+                if (state.webDavSummary != null) {
                     HorizontalDivider()
                     BackupActionRow(R.string.backup_remote_history, enabled) { remoteHistory = true; callbacks.onHistory(true) }
                     BackupActionRow(R.string.backup_edit_webdav, enabled) { editWebDav = true }
@@ -119,7 +122,7 @@ internal fun BackupSettingsPage(state: BackupSettingsState, callbacks: BackupSet
             }
         }
     }
-    if (confirmRemoveWebDav && state.webDavConfig != null) {
+    if (confirmRemoveWebDav && state.webDavSummary != null) {
         AlertDialog(
             onDismissRequest = { confirmRemoveWebDav = false },
             title = { Text(stringResource(R.string.backup_remove_webdav)) },
@@ -137,8 +140,8 @@ internal fun BackupSettingsPage(state: BackupSettingsState, callbacks: BackupSet
             },
         )
     }
-    if (editWebDav) WebDavEditor(state.webDavConfig, { editWebDav = false }) { endpoint, username, password, file ->
-        callbacks.onSaveWebDav(endpoint, username, password, file); editWebDav = false
+    if (editWebDav) WebDavEditor(state.webDavSummary, { editWebDav = false }) { endpoint, username, password, file, save ->
+        callbacks.onSaveWebDav(endpoint, username, password, file, save)
     }
     action?.let { selected ->
         PasswordDialog(selected, if (selected.remote) operation.rememberedRemote else operation.rememberedManual,
@@ -385,26 +388,80 @@ private fun CheckLine(label: String, checked: Boolean, enabled: Boolean = true, 
 }
 
 @Composable
-private fun PasswordField(value: String, onChange: (String) -> Unit, label: Int) {
-    OutlinedTextField(value, onChange, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(label)) }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+private fun PasswordField(
+    value: String,
+    onChange: (String) -> Unit,
+    label: Int,
+    supportingText: Int? = null,
+    enabled: Boolean = true,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(stringResource(label)) },
+        supportingText = supportingText?.let { id -> { Text(stringResource(id)) } },
+        enabled = enabled,
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+    )
 }
 
 @Composable
-private fun WebDavEditor(initial: WebDavConfig?, onDismiss: () -> Unit, onSave: (String, String, String, String) -> Unit) {
-    var endpoint by remember { mutableStateOf(initial?.endpoint.orEmpty()) }
-    var username by remember { mutableStateOf(initial?.username.orEmpty()) }
-    var password by remember { mutableStateOf(initial?.password.orEmpty()) }
-    var filename by remember { mutableStateOf(initial?.remoteFileName ?: "mangossh-vault.mssh") }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.ui_configure_webdav)) },
-        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            BackupSupportingText(R.string.ui_only_https_webdav_urls_are_accepted_the_url_should_point_to_the_director)
-            OutlinedTextField(endpoint, { endpoint = it }, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.ui_webdav_directory_url)) }, singleLine = true)
-            OutlinedTextField(username, { username = it }, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.ui_username)) }, singleLine = true)
-            PasswordField(password, { password = it }, R.string.backup_webdav_password)
-            OutlinedTextField(filename, { filename = it }, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.ui_remote_file_name)) }, singleLine = true)
-        } },
-        confirmButton = { TextButton(onClick = { onSave(endpoint, username, password, filename); password = "" }) { Text(stringResource(R.string.common_save)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
+private fun WebDavEditor(
+    initial: WebDavSummary?,
+    onDismiss: () -> Unit,
+    onSave: (String, String, String?, String, EditorSaveOperation) -> Unit,
+) {
+    val save = remember { EditorSaveOperation(onDismiss) }
+    DisposableEffect(save) { onDispose { save.dispose() } }
+    var endpoint by rememberSaveable(initial) { mutableStateOf(initial?.endpoint.orEmpty()) }
+    var username by rememberSaveable(initial) { mutableStateOf(initial?.username.orEmpty()) }
+    var password by remember { mutableStateOf("") }
+    var clearSavedPassword by rememberSaveable(initial) { mutableStateOf(false) }
+    var filename by rememberSaveable(initial) { mutableStateOf(initial?.remoteFileName ?: "mangossh-vault.mssh") }
+    val hasMatchingPassword = remember(initial, endpoint, username) {
+        initial?.hasPassword == true &&
+            WebDavClient.sameAccount(endpoint, username.trim(), initial.endpoint, initial.username)
+    }
+    val clearing = hasMatchingPassword && clearSavedPassword
+    AlertDialog(
+        onDismissRequest = { if (!save.busy) onDismiss() },
+        title = { Text(stringResource(R.string.ui_configure_webdav)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                BackupSupportingText(R.string.ui_only_https_webdav_urls_are_accepted_the_url_should_point_to_the_director)
+                OutlinedTextField(endpoint, { endpoint = it }, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.ui_webdav_directory_url)) }, singleLine = true)
+                OutlinedTextField(username, { username = it }, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.ui_username)) }, singleLine = true)
+                PasswordField(
+                    value = password,
+                    onChange = { password = it },
+                    label = R.string.backup_webdav_password,
+                    supportingText = if (hasMatchingPassword && !clearing) R.string.backup_webdav_password_keep_empty else null,
+                    enabled = !clearing,
+                )
+                if (hasMatchingPassword) {
+                    CheckLine(stringResource(R.string.authentication_clear_password), clearSavedPassword) { clear ->
+                        clearSavedPassword = clear
+                        if (clear) password = ""
+                    }
+                }
+                OutlinedTextField(filename, { filename = it }, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.ui_remote_file_name)) }, singleLine = true)
+                save.error?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !save.busy,
+                onClick = {
+                    val edit = if (clearing) "" else password.takeIf { it.isNotEmpty() }
+                    onSave(endpoint, username, edit, filename, save)
+                },
+            ) { Text(stringResource(if (save.busy) R.string.vault_saving else R.string.common_save)) }
+        },
+        dismissButton = {
+            TextButton(enabled = !save.busy, onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
+        },
     )
 }
 

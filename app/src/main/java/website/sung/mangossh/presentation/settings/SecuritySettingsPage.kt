@@ -1,8 +1,9 @@
 package website.sung.mangossh.presentation.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
@@ -31,6 +32,7 @@ import website.sung.mangossh.ui.components.SettingsChoiceRow
 import website.sung.mangossh.ui.components.SettingsSwitchRow
 
 /** Security & lock detail page: app PIN, lock-now, biometric unlock, auto-lock delay, and editor drafts. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SecuritySettingsPage(
     state: SecuritySettingsState,
@@ -39,6 +41,7 @@ internal fun SecuritySettingsPage(
 ) {
     var showPinEditor by rememberSaveable { mutableStateOf(false) }
     var confirmClearDrafts by rememberSaveable { mutableStateOf(false) }
+    var confirmClearAppLock by rememberSaveable { mutableStateOf(false) }
     val lock = state.lock
     LaunchedEffect(state.lockBusy) { if (state.lockBusy) showPinEditor = false }
 
@@ -76,14 +79,17 @@ internal fun SecuritySettingsPage(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     OutlinedButton(onClick = { showPinEditor = true }, enabled = !state.lockBusy) {
                         Text(if (lock.pinConfigured) stringResource(R.string.ui_change_pin) else stringResource(R.string.ui_set_pin))
                     }
                     if (lock.pinConfigured) {
                         Button(onClick = callbacks.onLockNow) { Text(stringResource(R.string.ui_lock_now)) }
-                        TextButton(onClick = callbacks.onClearAppLock, enabled = !state.lockBusy) {
-                            Text(stringResource(R.string.common_close))
+                        TextButton(onClick = { confirmClearAppLock = true }, enabled = !state.lockBusy) {
+                            Text(stringResource(R.string.app_lock_disable))
                         }
                     }
                 }
@@ -124,6 +130,17 @@ internal fun SecuritySettingsPage(
             }
         }
         item {
+            MangoPreferenceGroup {
+                SettingsSwitchRow(
+                    title = stringResource(R.string.settings_security_screen_protection_title),
+                    checked = state.blockScreenshots,
+                    onCheckedChange = callbacks.onSetBlockScreenshots,
+                    summary = stringResource(R.string.settings_security_screen_protection_summary),
+                    modifier = Modifier.testTag("settings_screen_protection_switch"),
+                )
+            }
+        }
+        item {
             MangoSectionHeader(
                 text = stringResource(R.string.settings_editor_drafts_title),
                 modifier = Modifier.padding(start = 16.dp),
@@ -155,6 +172,24 @@ internal fun SecuritySettingsPage(
                 }) { Text(stringResource(R.string.settings_editor_drafts_clear)) }
             },
             dismissButton = { TextButton(onClick = { confirmClearDrafts = false }) { Text(stringResource(R.string.common_cancel)) } },
+        )
+    }
+
+    if (confirmClearAppLock) {
+        AlertDialog(
+            onDismissRequest = { confirmClearAppLock = false },
+            title = { Text(stringResource(R.string.app_lock_disable_confirm_title)) },
+            text = { Text(stringResource(R.string.app_lock_disable_confirm_message)) },
+            confirmButton = {
+                TextButton(
+                    enabled = !state.lockBusy,
+                    onClick = {
+                        confirmClearAppLock = false
+                        callbacks.onClearAppLock()
+                    },
+                ) { Text(stringResource(R.string.app_lock_disable)) }
+            },
+            dismissButton = { TextButton(onClick = { confirmClearAppLock = false }) { Text(stringResource(R.string.common_cancel)) } },
         )
     }
 

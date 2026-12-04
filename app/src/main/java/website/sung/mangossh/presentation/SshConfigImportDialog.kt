@@ -37,11 +37,20 @@ internal fun SshConfigImportDialog(authentications: List<AuthenticationSummary>,
     val picker = rememberAppDocumentLauncher(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             busy = true
-            runCatching { withContext(Dispatchers.IO) {
-                context.contentResolver.openInputStream(uri)?.use { BoundedProtocolReader.bytes(it, 256 * 1024).toString(Charsets.UTF_8) }
-                    ?: error("Unreadable configuration")
-            } }.onSuccess { contents = it; preview = null; failed = false }.onFailure { failed = true }
-            busy = false
+            try {
+                contents = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { BoundedProtocolReader.bytes(it, 256 * 1024).toString(Charsets.UTF_8) }
+                        ?: error("Unreadable configuration")
+                }
+                preview = null
+                failed = false
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failed = true
+            } finally {
+                busy = false
+            }
         }
     }
     fun mappedJump(raw: String): String? = jumpMappings[raw] ?: ids[raw] ?: hosts.singleOrNull { it.label == raw || it.hostname == raw }?.id
@@ -54,7 +63,7 @@ internal fun SshConfigImportDialog(authentications: List<AuthenticationSummary>,
             overrides = HostConnectionOverrides(candidate.connectTimeoutSeconds, candidate.keepaliveSeconds),
             jumpProfileIds = candidate.proxyJumps.mapNotNull(::mappedJump))
     }
-    val ready = candidates.isNotEmpty() && profiles.all { it.username.isNotBlank() && it.overrides.isValid() && it.jumpProfileIds.size <= 4 && it.id !in it.jumpProfileIds && it.jumpProfileIds.distinct().size == it.jumpProfileIds.size } &&
+    val ready = candidates.isNotEmpty() && profiles.all { it.hostname.isNotBlank() && it.username.isNotBlank() && it.overrides.isValid() && it.jumpProfileIds.size <= 4 && it.id !in it.jumpProfileIds && it.jumpProfileIds.distinct().size == it.jumpProfileIds.size } &&
         candidates.all { candidate ->
             (!(candidate.identitiesOnly || candidate.identityFiles.isNotEmpty()) || authenticationIds[candidate.alias] != null) &&
                 candidate.proxyJumps.all { raw -> mappedJump(raw)?.let { id -> (profiles + hosts).any { it.id == id && it.jumpProfileIds.isEmpty() && it.protocol == ConnectionProtocol.SSH } } == true }
@@ -67,9 +76,17 @@ internal fun SshConfigImportDialog(authentications: List<AuthenticationSummary>,
                 OutlinedTextField(contents, { if (it.length <= 256 * 1024) contents = it }, label = { Text(stringResource(R.string.ssh_config_contents)) }, maxLines = 8)
                 TextButton(enabled = !busy && contents.isNotBlank(), onClick = { scope.launch {
                     busy = true
-                    runCatching { withContext(Dispatchers.Default) { SshConfigImport.parse(contents) } }
-                        .onSuccess { preview = it; acceptedIssues = false; failed = false }.onFailure { failed = true }
-                    busy = false
+                    try {
+                        preview = withContext(Dispatchers.Default) { SshConfigImport.parse(contents) }
+                        acceptedIssues = false
+                        failed = false
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        failed = true
+                    } finally {
+                        busy = false
+                    }
                 } }) { Text(stringResource(R.string.ssh_config_preview)) }
             } else {
                 candidates.forEach { candidate ->

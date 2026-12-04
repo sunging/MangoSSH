@@ -23,7 +23,8 @@ internal class BlockingOperation(private val idleMillis: Long = 30_000L) : Trans
     private val timer = scheduler.scheduleWithFixedDelay({
         if (!awaitingDecision && !stopped.get() && System.nanoTime() - lastProgress >= TimeUnit.MILLISECONDS.toNanos(idleMillis)) {
             timedOut = true
-            close()
+            // Offload potentially blocking channel.close() calls off the shared deadline thread.
+            closers.execute { close() }
         }
     }, idleMillis, minOf(idleMillis, 1_000L), TimeUnit.MILLISECONDS)
 

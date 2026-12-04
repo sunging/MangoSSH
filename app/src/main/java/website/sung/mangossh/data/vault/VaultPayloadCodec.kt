@@ -213,6 +213,7 @@ internal object VaultPayloadCodec {
             webDavConfig = webDavConfig,
         ).let { if (schemaVersion < 8 || !root.has("authentications")) migrateAuthentications(it, root) else it }
             .also(BackupValidator::validate)
+            .let { it.copy(knownHosts = normalizeHostKeyAliases(it.knownHosts)) }
     }
 
     private fun JSONObject.nullableInt(name: String): Int? = if (isNull(name)) null else getInt(name)

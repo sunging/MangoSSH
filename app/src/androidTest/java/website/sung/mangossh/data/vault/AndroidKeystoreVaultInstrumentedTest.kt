@@ -29,7 +29,10 @@ class AndroidKeystoreVaultInstrumentedTest {
             override fun getNoBackupFilesDir(): File = directory
         }
         val alias = "vault-test-${UUID.randomUUID()}"
+        val key = TrustedHostKey("${UUID.randomUUID()}.invalid", 22, "ssh-rsa", UUID.randomUUID().toString(), "")
+        val conflicting = key.copy(algorithm = "rsa-sha2-512", keyBlobBase64 = UUID.randomUUID().toString())
         val expected = VaultSnapshot(
+            knownHosts = listOf(key, conflicting),
             snippets = listOf(
                 CommandSnippet(
                     id = "round-trip-marker",
@@ -41,7 +44,8 @@ class AndroidKeystoreVaultInstrumentedTest {
 
         try {
             val vault = AndroidKeystoreVault(context, alias)
-            vault.write(expected)
+            // Schema 8 allowed the same RSA key to occupy more than one signature-name slot.
+            vault.write(expected.copy(knownHosts = listOf(key, key.copy(algorithm = "rsa-sha2-256"), conflicting)))
 
             assertEquals(expected, vault.read())
         } finally {

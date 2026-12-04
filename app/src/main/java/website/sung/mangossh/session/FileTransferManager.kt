@@ -9,8 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.asExecutor
 import android.provider.DocumentsContract
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -90,10 +89,10 @@ internal class FileTransferManager(
         exists: Boolean, atomic: Boolean, forcePrompt: Boolean = false,
         directoryPreview: DirectoryPreview? = null, destinationDirectory: String? = null,
         remotePlatform: RemotePlatform = RemotePlatform.AUTO): TransferConflictDecision {
-        if (exists && !forcePrompt) handle.taskDecision?.let { saved ->
+        if (exists && !forcePrompt) handle.progress.taskDecision?.let { saved ->
             if (saved.action != TransferConflictAction.REPLACE || atomic) return saved
         }
-        if (!exists && handle.optionsChosen && !forcePrompt) return TransferConflictDecision(TransferConflictAction.REPLACE, verifySha256 = handle.verifySha256)
+        if (!exists && handle.progress.optionsChosen && !forcePrompt) return TransferConflictDecision(TransferConflictAction.REPLACE, verifySha256 = handle.progress.verifySha256)
         val id = UUID.randomUUID().toString()
         val pending = CompletableDeferred<TransferConflictDecision>()
         decisions[id] = pending
@@ -107,7 +106,7 @@ internal class FileTransferManager(
                 directoryTask -> TransferPromptKind.FILE_CONFLICT
                 else -> TransferPromptKind.FILE_PREVIEW
             }, destinationDirectory = destinationDirectory, totalFiles = directoryPreview?.totalFiles,
-            totalBytes = directoryPreview?.totalBytes, verifySha256 = handle.verifySha256,
+            totalBytes = directoryPreview?.totalBytes, verifySha256 = handle.progress.verifySha256,
             totalDirectories = directoryPreview?.totalDirectories, remotePlatform = remotePlatform) }
         return try {
             val result = pending.await()
@@ -118,9 +117,9 @@ internal class FileTransferManager(
             }
             require((result.action == TransferConflictAction.PROCEED) == (directoryPreview != null))
             require(result.action != TransferConflictAction.REPLACE || !exists || atomic)
-            handle.optionsChosen = true
-            handle.verifySha256 = result.verifySha256
-            if (directoryTask && directoryPreview == null && result.applyToTask && result.action != TransferConflictAction.SAVE_AS) handle.taskDecision = result
+            handle.progress.optionsChosen = true
+            handle.progress.verifySha256 = result.verifySha256
+            if (directoryTask && directoryPreview == null && result.applyToTask && result.action != TransferConflictAction.SAVE_AS) handle.progress.taskDecision = result
             result
         } finally {
             decisions.remove(id)
@@ -131,6 +130,7 @@ internal class FileTransferManager(
 
     private val handles = ConcurrentHashMap<String, TransferHandle>()
     private val runs = ConcurrentHashMap<String, Pair<String, TransferHandle>>()
+    private val sessionTransition = Any()
 
     /** Downloads one remote file into a document the user selected. */
     fun downloadFile(sessionId: String, remotePath: String, destination: Uri) =
@@ -189,45 +189,44 @@ internal class FileTransferManager(
 
     /** Stops a running transfer at the next chunk boundary, keeping its offset. */
     fun pause(transferId: String) {
-        val handle = handles[transferId] ?: return
-        val current = _transfers.value.firstOrNull { it.id == transferId } ?: return
-        if (!current.canPause) return
-        synchronized(handle) {
-            if (handle.committing) return
-            handle.stop = StopReason.PAUSE
-            handle.operation?.close()
-            handle.job?.cancel()
+        val handle = synchronized(sessionTransition) {
+            val active = handles[transferId] ?: return
+            val current = _transfers.value.firstOrNull { it.id == transferId } ?: return
+            if (!current.canPause) return
+            if (active.committing || active.stop == StopReason.CANCEL) return
+            active.stop = StopReason.PAUSE
+            if (active.job == null) settleStop(transferId, ScpTransferPhase.PAUSED)
+            active
         }
+        handle.operation?.close()
+        handle.job?.cancel()
     }
 
     /** Continues a paused transfer from the offset it stopped at. */
     fun resume(transferId: String) {
         val current = _transfers.value.firstOrNull { it.id == transferId } ?: return
         if (!current.canResume) return
-        start(transferId, current.transferredBytes, current.completedItems, resume = true)
+        start(transferId, resume = true)
     }
 
     /** Stops a queued, running, or paused transfer for good. */
     fun cancel(transferId: String) {
-        val handle = handles[transferId] ?: return
-        val current = _transfers.value.firstOrNull { it.id == transferId } ?: return
-        if (!current.canCancel) return
-        synchronized(handle) {
-            if (handle.committing) return
-            handle.stop = StopReason.CANCEL
-            handle.operation?.close()
-        }
-        if (current.phase == ScpTransferPhase.PAUSED) {
-            cleanupTemporary(handle)
-            if (current.controllable) {
-                settle(transferId, ScpTransferPhase.CANCELLED, current.transferredBytes, current.completedItems)
-            } else {
-                // No run can settle a transfer whose session is gone, so cancel it here;
-                // otherwise it would stay paused and "Clear finished" could never drop it.
-                _transfers.update { transfers ->
-                    transfers.map { if (it.id == transferId) it.copy(phase = ScpTransferPhase.CANCELLED, currentItem = null) else it }
-                }
+        val (handle, current) = synchronized(sessionTransition) {
+            val active = handles[transferId] ?: return
+            val state = _transfers.value.firstOrNull { it.id == transferId } ?: return
+            if (!state.canCancel) return
+            if (active.committing) return
+            active.stop = StopReason.CANCEL
+            if (state.phase == ScpTransferPhase.PAUSED || active.job == null) {
+                // No successor may resume these staging files once cleanup has been claimed.
+                settleStop(transferId, ScpTransferPhase.CANCELLED)
             }
+            active to state
+        }
+        handle.operation?.close()
+        if (current.phase == ScpTransferPhase.PAUSED || handle.job == null) {
+            cleanupTemporary(handle)
+            if (current.controllable) onSessionIdle(current.sessionId)
         } else {
             // A queued transfer has not reached a chunk boundary yet, so the
             // job has to be cancelled for the stop to take effect promptly.
@@ -235,19 +234,33 @@ internal class FileTransferManager(
         }
     }
 
+    /** Publishes a stop that has no runnable owner to settle it while holding [sessionTransition]. */
+    private fun settleStop(transferId: String, phase: ScpTransferPhase) {
+        _transfers.update { transfers ->
+            transfers.map { state ->
+                if (state.id == transferId) state.copy(phase = phase, currentItem = null, awaitingReconnect = false)
+                else state
+            }
+        }
+    }
+
     /** Re-runs a failed or cancelled transfer from the beginning. */
     fun retry(transferId: String) {
         val current = _transfers.value.firstOrNull { it.id == transferId } ?: return
         if (!current.canRetry) return
-        start(transferId, startOffset = 0L, completedItems = 0)
+        start(transferId)
     }
 
     /** Drops finished records; queued, running, and paused transfers are kept. */
     fun clearFinished() {
-        val removed = _transfers.value.filter { it.isFinished }
-        if (removed.isEmpty()) return
-        removed.forEach { handles.remove(it.id)?.let(::cleanupTemporary) }
-        _transfers.update { current -> current.filterNot { it.isFinished } }
+        val removed = synchronized(sessionTransition) {
+            val finished = _transfers.value.filter { it.isFinished }.mapTo(hashSetOf()) { it.id }
+            if (finished.isEmpty()) return
+            finished.mapNotNull(handles::remove).also {
+                _transfers.update { current -> current.filterNot { it.id in finished } }
+            }
+        }
+        removed.forEach(::cleanupTemporary)
     }
 
     /**
@@ -269,20 +282,28 @@ internal class FileTransferManager(
      * [TransferRebinding.detach].
      */
     fun onSessionEnded(sessionId: String) {
-        val ended = handles.filterValues { it.request.sessionId == sessionId }
+        val ended = synchronized(sessionTransition) {
+            val affected = handles.filterValues { it.request.sessionId == sessionId }
+            // The cancelled runs may still be unwinding; they must not settle the state
+            // written here, nor a later run started after a reconnect.
+            runs.entries.removeIf { affected[it.value.first] === it.value.second }
+            _transfers.update { current ->
+                current.map { transfer ->
+                    val handle = affected[transfer.id] ?: return@map transfer
+                    val stopped = if (!transfer.isFinished && handle.stop == StopReason.CANCEL) {
+                        transfer.copy(phase = ScpTransferPhase.CANCELLED,
+                            transferredBytes = handle.progress.exactBytes, currentItem = null)
+                    } else transfer
+                    TransferRebinding.detach(stopped.copy(completedItems = handle.progress.completedItems),
+                        handle.progress.exactBytes, rebindable = handle.identity != null,
+                        failedOnConnection = handle.failedOnConnection)
+                }
+            }
+            affected
+        }
         ended.values.forEach {
             it.operation?.close()
             it.job?.cancel()
-        }
-        // The cancelled runs may still be unwinding; they must not settle the state
-        // written here, nor a later run started after a reconnect.
-        runs.entries.removeIf { it.value.first in ended.keys }
-        _transfers.update { current ->
-            current.map { transfer ->
-                val handle = ended[transfer.id] ?: return@map transfer
-                TransferRebinding.detach(transfer, handle.exactBytes, rebindable = handle.identity != null,
-                    failedOnConnection = handle.failedOnConnection)
-            }
         }
     }
 
@@ -293,18 +314,18 @@ internal class FileTransferManager(
      */
     fun onSessionOpened(sessionId: String, identity: TransferHostIdentity?, connection: SshConnection?) {
         if (identity == null) return
-        val waiting = _transfers.value.filter { it.awaitingReconnect }.mapNotNull { transfer ->
-            handles[transfer.id]?.takeIf { it.identity == identity }?.let { transfer.id to it }
-        }.toMap()
-        if (waiting.isEmpty()) return
-        waiting.values.forEach { handle ->
-            synchronized(handle) {
+        synchronized(sessionTransition) {
+            val waiting = _transfers.value.filter { it.awaitingReconnect }.mapNotNull { transfer ->
+                handles[transfer.id]?.takeIf { it.identity == identity }?.let { transfer.id to it }
+            }.toMap()
+            if (waiting.isEmpty()) return
+            waiting.values.forEach { handle ->
                 handle.request = handle.request.onSession(sessionId)
                 handle.connection = connection
             }
-        }
-        _transfers.update { current ->
-            current.map { if (it.id in waiting) TransferRebinding.reattach(it, sessionId) else it }
+            _transfers.update { current ->
+                current.map { if (it.id in waiting) TransferRebinding.reattach(it, sessionId) else it }
+            }
         }
         MangoLog.info(MangoLogEvent.TRANSFER_REBOUND)
     }
@@ -319,66 +340,46 @@ internal class FileTransferManager(
     ) {
         val transferId = UUID.randomUUID().toString()
         val identity = identityOf(request.sessionId)
-        handles[transferId] = TransferHandle(request, identity)
-        _transfers.update { current ->
-            current + ScpTransferState(
-                id = transferId,
-                sessionId = request.sessionId,
-                direction = direction,
-                displayName = displayName,
-                remotePath = remotePath,
-                phase = ScpTransferPhase.QUEUED,
-                kind = kind,
-                localUri = localUri,
-                profileId = identity?.profileId,
-            )
+        synchronized(sessionTransition) {
+            handles[transferId] = TransferHandle(request, identity)
+            _transfers.update { current ->
+                current + ScpTransferState(
+                    id = transferId,
+                    sessionId = request.sessionId,
+                    direction = direction,
+                    displayName = displayName,
+                    remotePath = remotePath,
+                    phase = ScpTransferPhase.QUEUED,
+                    kind = kind,
+                    localUri = localUri,
+                    profileId = identity?.profileId,
+                )
+            }
         }
-        start(transferId, startOffset = 0L, completedItems = 0)
+        start(transferId)
     }
 
-    private fun start(transferId: String, startOffset: Long, completedItems: Int, resume: Boolean = false) {
+    private fun start(transferId: String, resume: Boolean = false) {
         val previous = handles[transferId] ?: return
-        val handle = TransferHandle(previous.request, previous.identity, previous.createdTargets)
-        handle.exactBytes = startOffset
-        handle.connection = previous.connection
-        val previousCleanup = if (!resume) cleanupTemporary(previous) else null
-        // A run cut off by a lost connection is reported at once but may still be blocked
-        // in I/O; the new run must not touch the same staged files until it has exited.
-        val previousRun = previous.job
-        if (resume) {
-            handle.remoteWalk = previous.remoteWalk
-            handle.localWalk = previous.localWalk
-            handle.directoryApproved = previous.directoryApproved
-            handle.sourceIdentity = previous.sourceIdentity
-            handle.completed.addAll(previous.completed)
-            handle.localTemps.putAll(previous.localTemps)
-            handle.remoteTemps.putAll(previous.remoteTemps)
-            handle.optionsChosen = previous.optionsChosen
-            handle.verifySha256 = previous.verifySha256
-            handle.taskDecision = previous.taskDecision
-            handle.remoteApprovals.putAll(previous.remoteApprovals)
-            handle.localApprovals.putAll(previous.localApprovals)
-            handle.skipped.addAll(previous.skipped)
-        }
-        handles[transferId] = handle
+        val handle = TransferHandle(previous.request, previous.identity, previous.createdTargets,
+            progress = if (resume) previous.progress else TransferProgress(), drained = CompletableDeferred())
         val runId = UUID.randomUUID().toString()
-        runs[runId] = transferId to handle
-        update(runId) { it.copy(phase = ScpTransferPhase.QUEUED, detail = null,
-            transferredBytes = startOffset, completedItems = completedItems, skippedItems = handle.skipped.size, failedItems = 0, currentItem = null) }
+        lateinit var predecessor: Job
+        lateinit var boundRequest: TransferRequest
         var executionFailure: Exception? = null
+        var canReleaseReservation = false
         val job = scope.launch(start = CoroutineStart.LAZY) {
-          try {
-            stagingReady.join()
-            previousRun?.join()
-            previousCleanup?.join()
-            // Only now has the interrupted run stopped confirming bytes, so its final
-            // contiguous offset is the one the staged files actually hold.
-            val offset = if (resume) previous.exactBytes else startOffset
-            if (offset != startOffset) {
-                handle.exactBytes = offset
-                update(runId) { it.copy(transferredBytes = offset) }
-            }
-            supervisor.run(handle.request.sessionId) {
+            try {
+                stagingReady.join()
+                predecessor.join()
+                if (resolveRun(runId) == null) throw CancellationException()
+                canReleaseReservation = true
+                val progress = handle.progress
+                val offset = progress.exactBytes
+                val completedItems = progress.completedItems
+                update(runId) { it.copy(transferredBytes = offset, completedItems = completedItems,
+                    skippedItems = progress.skipped.size) }
+                supervisor.run(boundRequest.sessionId) {
                     withContext(Dispatchers.IO) {
                         handle.operation = BlockingOperation(idleMillis)
                         if (handle.stop != null) {
@@ -386,7 +387,7 @@ internal class FileTransferManager(
                             throw CancellationException()
                         }
                         try {
-                            when (val request = handle.request) {
+                            when (val request = boundRequest) {
                                 is TransferRequest.FileDownload -> runFileDownload(runId, handle, request, offset)
                                 is TransferRequest.DirectoryDownload -> runDirectoryDownload(runId, handle, request, offset, completedItems)
                                 is TransferRequest.FileUpload -> runFileUpload(runId, handle, request, offset)
@@ -396,40 +397,65 @@ internal class FileTransferManager(
                             handle.operation?.close()
                         }
                     }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                // Transfer failures are task state, never unhandled application coroutine failures.
+                executionFailure = failure
             }
-          } catch (cancelled: CancellationException) {
-              throw cancelled
-          } catch (failure: Exception) {
-              // Transfer failures are task state, never unhandled application coroutine failures.
-              executionFailure = failure
-          }
         }
         handle.job = job
-        job.invokeOnCompletion { completionFailure ->
-            val error = completionFailure ?: executionFailure
-            if (error != null) {
-                val current = _transfers.value.firstOrNull { it.id == transferId }
-                val phase = when (handle.stop) {
-                    StopReason.PAUSE -> ScpTransferPhase.PAUSED
-                    StopReason.CANCEL -> ScpTransferPhase.CANCELLED
-                    null -> ScpTransferPhase.FAILED
-                }
-                val message = if (handle.stop == null) {
-                    if (handle.committing && error !is MetadataPreservationException && error !is SourceChangedException &&
-                        error !is LocalDocumentWriteException) RemoteFileMessage.CommitFailure else error.toRemoteFileMessage()
-                } else null
-                // If the session ends next, this was the network going away; see onSessionEnded.
-                handle.failedOnConnection = message != null && TransferRebinding.mayBeConnectionLoss(message, handle.committing)
-                if (phase == ScpTransferPhase.FAILED) runCatching { onTaskFailure(error) }
-                settle(runId, phase, handle.exactBytes, current?.completedItems ?: completedItems, message)
-                // A failure keeps its .part files, because a retry restarts from
-                // scratch and cleans them up then. Their unwritten reservations
-                // must not stay charged against the budget until that happens:
-                // only a paused transfer is coming back to the same bytes.
-                if (phase == ScpTransferPhase.FAILED) handle.localTemps.values.forEach(stagingBudget::release)
+        synchronized(sessionTransition) {
+            val current = _transfers.value.firstOrNull { it.id == transferId }
+            val allowed = current != null && current.controllable && when {
+                resume -> current.canResume && previous.stop != StopReason.CANCEL
+                previous.job == null -> current.phase == ScpTransferPhase.QUEUED
+                else -> current.canRetry
             }
-            if (handle.stop == StopReason.CANCEL) cleanupTemporary(handle)
-            runs.remove(runId)
+            if (!allowed || handles[transferId] !== previous) {
+                job.cancel()
+                return
+            }
+            boundRequest = previous.request
+            handle.request = boundRequest
+            handle.connection = previous.connection
+            // Even a run cancelled in the queue drains only after its predecessor does.
+            predecessor = if (resume) previous.drained else cleanupTemporary(previous)
+            handles[transferId] = handle
+            runs[runId] = transferId to handle
+            update(runId) { it.copy(phase = ScpTransferPhase.QUEUED, detail = null,
+                transferredBytes = if (resume) it.transferredBytes else 0,
+                completedItems = if (resume) it.completedItems else 0, skippedItems = if (resume) it.skippedItems else 0,
+                failedItems = 0, currentItem = null) }
+        }
+        job.invokeOnCompletion { completionFailure ->
+            try {
+                val error = completionFailure ?: executionFailure
+                if (error != null && resolveRun(runId) != null) {
+                    val phase = when (handle.stop) {
+                        StopReason.PAUSE -> ScpTransferPhase.PAUSED
+                        StopReason.CANCEL -> ScpTransferPhase.CANCELLED
+                        null -> ScpTransferPhase.FAILED
+                    }
+                    val message = if (handle.stop == null) {
+                        if (handle.committing && error !is MetadataPreservationException && error !is SourceChangedException &&
+                            error !is LocalDocumentWriteException) RemoteFileMessage.CommitFailure else error.toRemoteFileMessage()
+                    } else null
+                    // If the session ends next, this was the network going away; see onSessionEnded.
+                    handle.failedOnConnection = message != null && TransferRebinding.mayBeConnectionLoss(message, handle.committing)
+                    if (phase == ScpTransferPhase.FAILED) {
+                        runCatching { onTaskFailure(error) }
+                        // Failed transfers restart from scratch and no longer reserve unwritten bytes.
+                        if (canReleaseReservation) handle.progress.localTemps.values.forEach(stagingBudget::release)
+                    }
+                    settle(runId, phase, handle.progress.exactBytes, handle.progress.completedItems, message)
+                }
+                if (handle.stop == StopReason.CANCEL) cleanupTemporary(handle)
+            } finally {
+                runs.remove(runId)
+                predecessor.invokeOnCompletion { handle.drained.complete(Unit) }
+            }
         }
         job.start()
     }
@@ -458,12 +484,12 @@ internal class FileTransferManager(
         val connection = connectionOf(request.sessionId).also { handle.connection = it }
         markRunning(transferId)
         val observed = remoteFiles.identity(connection, request.remotePath, handle.control())
-        val identity = handle.sourceIdentity ?: observed.also { handle.sourceIdentity = it }
+        val identity = handle.progress.sourceIdentity ?: observed.also { handle.progress.sourceIdentity = it }
         identity.requireMatches(observed, requireComplete = startOffset > 0)
         val throttle = ProgressThrottle()
         val reached = stagedDownload(transferId, handle, connection, request.remotePath, identity,
             request.destination, startOffset, createdDocument = request.createdDocument) { transferred, total ->
-            handle.exactBytes = transferred
+            handle.progress.exactBytes = transferred
             if (throttle.shouldEmit(transferred, total)) updateProgress(transferId, transferred, total)
         }
         settleAfterRun(transferId, handle, reached, completedItems = 0)
@@ -476,7 +502,7 @@ internal class FileTransferManager(
         createdDocument: Boolean = false,
         progress: (Long, Long?) -> Unit): Long {
         markRunning(runId)
-        val saved = handle.localApprovals[path]
+        val saved = handle.progress.localApprovals[path]
         val initialUri = saved?.uri ?: destination
         fun observed(uri: Uri?): SourceIdentity? = uri?.let { documentIdentityOrAbsent(it, handle.control()) }
         val current = observed(initialUri)
@@ -495,16 +521,16 @@ internal class FileTransferManager(
         var finalUri = if (choice.action == TransferConflictAction.SAVE_AS) requireNotNull(choice.localUri).toUri() else initialUri
         // A pause during provider lookup or hashing must not erase the fact that this file was confirmed.
         val newDocument = if (choice.action == TransferConflictAction.SAVE_AS) choice.localDocumentCreated else newTarget
-        if (!unchanged) handle.localApprovals[path] = LocalApproval(finalUri, current, choice, null, confirmed = false)
+        if (!unchanged) handle.progress.localApprovals[path] = LocalApproval(finalUri, current, choice, null, confirmed = false)
         val target = if (unchanged || newTarget && choice.action != TransferConflictAction.SAVE_AS) current else observed(finalUri)
         if (!unchanged && newDocument && (finalUri == null || target == null || !createdDocumentIsEmpty(finalUri, target, handle)))
             throw SourceChangedException()
         val approval = if (unchanged) saved else LocalApproval(finalUri, target, choice,
             if (choice.verifySha256 && finalUri != null && target != null) streamDigest(openSource(finalUri, handle.control()), handle) else null,
             newDocument = newDocument)
-        handle.localApprovals[path] = approval
-        val temporary = handle.localTemps[path] ?: File.createTempFile("mangossh-transfer-", ".part", context.cacheDir)
-            .also { handle.localTemps[path] = it }
+        handle.progress.localApprovals[path] = approval
+        val temporary = handle.progress.localTemps[path] ?: File.createTempFile("mangossh-transfer-", ".part", context.cacheDir)
+            .also { handle.progress.localTemps[path] = it }
         if (offset > 0 && temporary.length() != offset) throw SourceChangedException()
         identity.requireMatches(remoteFiles.identity(connection, path, handle.control()), offset > 0)
         if (offset == 0L) java.io.FileOutputStream(temporary).use { }
@@ -527,15 +553,24 @@ internal class FileTransferManager(
                 !createdDocumentIsEmpty(finalUri, approval.target, handle))) throw SourceChangedException()
         if (approval.digest != null && finalUri != null && !java.security.MessageDigest.isEqual(approval.digest,
                 streamDigest(openSource(finalUri, handle.control()), handle))) throw SourceChangedException()
-        if (finalUri == null && lookupDestination?.invoke() != null) throw SourceChangedException()
+        if (lookupDestination != null && choice.action != TransferConflictAction.SAVE_AS &&
+            lookupDestination() != finalUri) throw SourceChangedException()
         beginCommit(runId, handle)
         var created: Uri? = null
         try {
-            if (finalUri == null) { finalUri = requireNotNull(createDestination).invoke(); created = finalUri }
+            if (finalUri == null) {
+                finalUri = createDownloadDestination(handle.control(), requireNotNull(createDestination))
+                created = finalUri
+                // Some providers auto-rename a create if the name was taken after the last lookup.
+                if (lookupDestination != null && lookupDestination() != finalUri) throw SourceChangedException()
+            }
             val committedUri = requireNotNull(finalUri)
             if (handle.request is TransferRequest.FileDownload) update(runId) { it.copy(localUri = committedUri.toString()) }
-            val target = openDownloadTarget(runId, committedUri, 0).stream
-            handle.operation?.ownLocal(target)
+            val target = handle.control().localIo {
+                openDownloadTarget(runId, committedUri, 0, allowWriteFallback = approval.newDocument || created != null)
+                    .stream
+                    .also { handle.control().ownLocal(it) }
+            }
             try {
                 temporary.inputStream().use { input ->
                     val buffer = ByteArray(32 * 1024)
@@ -543,20 +578,53 @@ internal class FileTransferManager(
                         if (!handle.control().shouldContinue()) throw java.io.InterruptedIOException()
                         val count = input.read(buffer)
                         if (count < 0) break
-                        target.write(buffer, 0, count)
+                        handle.control().localIo { target.write(buffer, 0, count) }
                         handle.control().progressed()
                     }
                 }
-            } finally { handle.operation?.releaseLocal(target) }
+            } finally { handle.control().releaseLocal(target) }
             val actual = streamDigest(openSource(committedUri, handle.control()), handle)
             if (!java.security.MessageDigest.isEqual(expected, actual)) throw java.io.IOException()
-            temporary.delete(); stagingBudget.release(temporary); handle.localTemps.remove(path)
+            temporary.delete(); stagingBudget.release(temporary); handle.progress.localTemps.remove(path)
             synchronized(handle) { handle.committing = false }
             return bytes
         } catch (failure: Exception) {
-            created?.let { runCatching { DocumentsContract.deleteDocument(context.contentResolver, it) } }
+            created?.let(::deleteCreatedDownload)
             throw failure
         }
+    }
+
+    /** Keeps a newly created URI recoverable even if localIo stops waiting for the provider. */
+    private fun createDownloadDestination(control: TransferControl, create: () -> Uri): Uri {
+        val lock = Any()
+        var abandoned = false
+        var created: Uri? = null
+        return try {
+            control.localIo {
+                if (!control.shouldContinue()) throw java.io.InterruptedIOException()
+                val uri = create()
+                val discard = synchronized(lock) {
+                    if (abandoned) true else {
+                        created = uri
+                        false
+                    }
+                }
+                if (discard) deleteCreatedDownload(uri)
+                uri
+            }
+        } catch (failure: Throwable) {
+            val rejected = synchronized(lock) {
+                abandoned = true
+                created
+            }
+            // The provider cleanup must still run if the whole transfer scope was cancelled.
+            if (rejected != null) Dispatchers.IO.asExecutor().execute { deleteCreatedDownload(rejected) }
+            throw failure
+        }
+    }
+
+    private fun deleteCreatedDownload(uri: Uri) {
+        runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
     }
 
     private fun documentIdentityOrAbsent(uri: Uri, control: TransferControl): SourceIdentity? = try {
@@ -573,24 +641,24 @@ internal class FileTransferManager(
         return empty
     }
 
-    private fun beginCommit(runId: String, handle: TransferHandle) = synchronized(handle) {
-        if (handle.stop != null || !handle.control().shouldContinue()) throw CancellationException()
+    private fun beginCommit(runId: String, handle: TransferHandle) = synchronized(sessionTransition) {
+        if (resolveRun(runId) == null || handle.stop != null || !handle.control().shouldContinue()) throw CancellationException()
         handle.committing = true
         update(runId) { it.copy(phase = ScpTransferPhase.COMMITTING) }
     }
 
     private suspend fun markSkipped(runId: String, handle: TransferHandle, path: String) {
-        handle.localTemps[path]?.let { temporary ->
-            if (temporary.delete()) handle.localTemps.remove(path)
+        handle.progress.localTemps[path]?.let { temporary ->
+            if (temporary.delete()) handle.progress.localTemps.remove(path)
             stagingBudget.release(temporary)
         }
-        handle.remoteTemps[path]?.let { (temporary, token) ->
+        handle.progress.remoteTemps[path]?.let { (temporary, token) ->
             handle.connection?.let { connection ->
-                if (runCatching { remoteFiles.removeTemporary(connection, temporary, token) }.isSuccess) handle.remoteTemps.remove(path)
+                if (runCatching { remoteFiles.removeTemporary(connection, temporary, token) }.isSuccess) handle.progress.remoteTemps.remove(path)
             }
         }
-        handle.skipped += path
-        update(runId) { it.copy(skippedItems = handle.skipped.size) }
+        handle.progress.skipped += path
+        update(runId) { it.copy(skippedItems = handle.progress.skipped.size) }
     }
 
     private fun streamDigest(input: InputStream, handle: TransferHandle): ByteArray {
@@ -619,12 +687,12 @@ internal class FileTransferManager(
         val connection = connectionOf(request.sessionId).also { handle.connection = it }
         markRunning(transferId)
         val observed = documentIdentity(request.source, handle.control())
-        val identity = handle.sourceIdentity ?: observed.also { handle.sourceIdentity = it }
+        val identity = handle.progress.sourceIdentity ?: observed.also { handle.progress.sourceIdentity = it }
         identity.requireMatches(observed, requireComplete = startOffset > 0)
         val throttle = ProgressThrottle()
         val transferred = stagedUpload(transferId, handle, connection, request.source, identity,
             request.remoteDirectory, request.fileName, startOffset) { bytes, total ->
-            handle.exactBytes = bytes
+            handle.progress.exactBytes = bytes
             if (throttle.shouldEmit(bytes, total)) updateProgress(transferId, bytes, total)
         }
         settleAfterRun(transferId, handle, transferred, completedItems = 0)
@@ -637,7 +705,7 @@ internal class FileTransferManager(
         markRunning(runId)
         val platform = remoteFiles.platform(connection, directory)
         val original = RemoteFilePaths.join(directory, RemoteWriteNames.requireName(name, platform))
-        val saved = handle.remoteApprovals[original]
+        val saved = handle.progress.remoteApprovals[original]
         var destination = saved?.destination ?: original
         RemoteWriteNames.requireName(RemoteFilePaths.nameOf(destination), platform)
         var target = remoteFiles.inspectTarget(connection, destination, handle.control())
@@ -651,7 +719,7 @@ internal class FileTransferManager(
         if (!unchanged) {
             if (choice.action == TransferConflictAction.SAVE_AS)
                 destination = RemoteFilePaths.join(directory, RemoteWriteNames.requireName(choice.alternateName.orEmpty(), platform))
-            handle.remoteApprovals[original] = RemoteApproval(destination, target, choice, null, confirmed = false)
+            handle.progress.remoteApprovals[original] = RemoteApproval(destination, target, choice, null, confirmed = false)
             if (choice.action == TransferConflictAction.SAVE_AS) {
                 target = remoteFiles.inspectTarget(connection, destination, handle.control())
                 if (target.identity != null) throw SourceChangedException()
@@ -659,19 +727,19 @@ internal class FileTransferManager(
         }
         val approval = if (unchanged) saved else RemoteApproval(destination, target, choice,
             if (choice.verifySha256 && target.identity != null) remoteFiles.sha256(connection, destination, handle.control()) else null)
-        handle.remoteApprovals[original] = approval
+        handle.progress.remoteApprovals[original] = approval
         identity.requireMatches(documentIdentity(source, handle.control()), offset > 0)
         val control = handle.control()
         val input = openSource(source, control)
         val result = try {
-            val owned = handle.remoteTemps[original] ?: UUID.randomUUID().toString().let { token ->
+            val owned = handle.progress.remoteTemps[original] ?: UUID.randomUUID().toString().let { token ->
                 (remoteFiles.reserveTemporary(connection, directory, token, control) to token)
-                    .also { handle.remoteTemps[original] = it }
+                    .also { handle.progress.remoteTemps[original] = it }
             }
             remoteFiles.upload(connection, input, directory, RemoteFilePaths.nameOf(owned.first), offset,
                 identity.size, MAX_UPLOAD_BYTES, control, progress)
         } finally { control.releaseLocal(input) }
-        val owned = handle.remoteTemps.getValue(original)
+        val owned = handle.progress.remoteTemps.getValue(original)
         if (!handle.control().shouldContinue()) return result.transferredBytes
         update(runId) { it.copy(phase = ScpTransferPhase.VERIFYING) }
         identity.requireMatches(documentIdentity(source, handle.control()))
@@ -684,7 +752,7 @@ internal class FileTransferManager(
         beginCommit(runId, handle)
         remoteFiles.commitTemporary(connection, owned.first, destination, approval.target,
             choice.action == TransferConflictAction.DIRECT_OVERWRITE, handle.control(), approval.digest)
-        handle.remoteTemps.remove(original)
+        handle.progress.remoteTemps.remove(original)
         synchronized(handle) { handle.committing = false }
         return result.transferredBytes
     }
@@ -705,14 +773,14 @@ internal class FileTransferManager(
     ) {
         val connection = connectionOf(request.sessionId).also { handle.connection = it }
         markRunning(transferId)
-        val resuming = handle.remoteWalk != null
-        val walk = handle.remoteWalk ?: scan(handle) { remoteFiles.walk(
+        val resuming = handle.progress.remoteWalk != null
+        val walk = handle.progress.remoteWalk ?: scan(handle) { remoteFiles.walk(
             connection = connection,
             root = request.remotePath,
             maxEntries = MAX_TRANSFER_TREE_ENTRIES,
             maxDepth = MAX_TRANSFER_TREE_DEPTH,
             control = handle.control(),
-        ) }.also { handle.remoteWalk = it }
+        ) }.also { handle.progress.remoteWalk = it }
         if (walk.truncated) throw TransferTreeTooLargeException()
         update(transferId) { state ->
             state.copy(
@@ -722,16 +790,19 @@ internal class FileTransferManager(
             )
         }
 
-        if (resuming) walk.files.forEach { entry ->
-            SourceIdentity(entry.absolutePath, entry.sizeBytes, entry.modifiedEpochMillis)
-                .requireMatches(remoteFiles.identity(connection, entry.absolutePath, handle.control()), true)
+        if (resuming) {
+            remoteFiles.verifyIdentities(
+                connection,
+                walk.files.map { entry -> SourceIdentity(entry.absolutePath, entry.sizeBytes, entry.modifiedEpochMillis) },
+                handle.control(),
+            )
         }
         val resolver = context.contentResolver
         val treeUri = request.destinationTree
         val rootName = RemoteFilePaths.nameOf(request.remotePath).takeIf { it != RemoteFilePaths.ROOT }
             ?: FALLBACK_DIRECTORY_NAME
         val destinationRoot = LocalDocumentTree.rootOf(treeUri)
-        if (!handle.directoryApproved) {
+        if (!handle.progress.directoryApproved) {
             val destinationName = LocalDocumentTree.queryDocument(resolver, destinationRoot,
                 arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), handle.control()) { cursor ->
                 if (!cursor.moveToFirst()) throw LocalDocumentException()
@@ -744,9 +815,9 @@ internal class FileTransferManager(
                 directoryPreview = DirectoryPreview(walk.files.size, walk.directories.size,
                     walk.totalBytes.takeIf { walk.files.all { file -> file.sizeBytes != null && file.sizeBytes >= 0 } }),
                 destinationDirectory = "$destinationName/$rootName")
-            handle.directoryApproved = true
+            handle.progress.directoryApproved = true
         }
-        val targets = LocalDocumentTree.Targets(resolver, treeUri)
+        val targets = LocalDocumentTree.Targets(resolver, treeUri, handle.control())
         val localRoot = targets.directory(destinationRoot, rootName)
         // Providers may rename a created directory or use opaque document IDs.
         // Keep the actual result for Open; retries still use request.destinationTree.
@@ -755,11 +826,12 @@ internal class FileTransferManager(
         walk.directories.forEach { relative ->
             val parent = directories.getValue(parentRelativePath(relative))
             directories[relative] = targets.directory(parent, relative.substringAfterLast('/'))
+            handle.control().progressed()
         }
 
         var transferred = startOffset
         var completed = completedItems
-        walk.files.filterNot { it.relativePath in handle.completed }.forEach { entry ->
+        walk.files.filterNot { it.relativePath in handle.progress.completed }.forEach { entry ->
             if (handle.stop != null) {
                 settleAfterRun(transferId, handle, transferred, completed)
                 return
@@ -783,9 +855,11 @@ internal class FileTransferManager(
                 return
             }
             transferred = base + fileBytes
-            handle.exactBytes = transferred
-            handle.completed += entry.relativePath
-            completed += if (entry.absolutePath in handle.skipped) 0 else 1
+            handle.progress.exactBytes = transferred
+            handle.progress.completed += entry.relativePath
+            completed += if (entry.absolutePath in handle.progress.skipped) 0 else 1
+            handle.progress.completedItems = completed
+            handle.control().progressed()
             updateProgress(transferId, transferred, walk.totalBytes)
             update(transferId) { state -> state.copy(completedItems = completed) }
         }
@@ -803,14 +877,14 @@ internal class FileTransferManager(
         val connection = connectionOf(request.sessionId).also { handle.connection = it }
         markRunning(transferId)
         val resolver = context.contentResolver
-        val resuming = handle.localWalk != null
-        val walk = handle.localWalk ?: scan(handle) { LocalDocumentTree.walk(
+        val resuming = handle.progress.localWalk != null
+        val walk = handle.progress.localWalk ?: scan(handle) { LocalDocumentTree.walk(
             resolver = resolver,
             treeUri = request.sourceTree,
             maxEntries = MAX_TRANSFER_TREE_ENTRIES,
             maxDepth = MAX_TRANSFER_TREE_DEPTH,
             parentControl = handle.control(),
-        ) }.also { handle.localWalk = it }
+        ) }.also { handle.progress.localWalk = it }
         if (walk.truncated) throw TransferTreeTooLargeException()
         update(transferId) { state ->
             state.copy(totalItems = walk.files.size, totalBytes = walk.knownTotalBytes)
@@ -819,29 +893,31 @@ internal class FileTransferManager(
         if (resuming) walk.files.forEach { entry ->
             SourceIdentity(entry.documentUri.toString() + "#" + entry.relativePath.substringAfterLast('/'), entry.sizeBytes, entry.modifiedEpochMillis)
                 .requireMatches(documentIdentity(entry.documentUri, handle.control()), true)
+            handle.control().progressed()
         }
         val rootName = walk.name
         val platform = remoteFiles.platform(connection, request.remoteDirectory)
         RemoteWriteNames.requireTree(rootName, walk.directories, walk.files.asSequence().map { it.relativePath }, platform)
-        handle.remoteApprovals.values.forEach { approval ->
+        handle.progress.remoteApprovals.values.forEach { approval ->
             RemoteWriteNames.requireName(RemoteFilePaths.nameOf(approval.destination), platform)
         }
         val remoteRoot = RemoteFilePaths.join(request.remoteDirectory, rootName)
-        if (!handle.directoryApproved) {
+        if (!handle.progress.directoryApproved) {
             decision(transferId, handle, rootName, ScpTransferDirection.UPLOAD, false, false,
                 forcePrompt = true,
                 directoryPreview = DirectoryPreview(walk.files.size, walk.directories.size, walk.knownTotalBytes),
                 destinationDirectory = remoteRoot)
-            handle.directoryApproved = true
+            handle.progress.directoryApproved = true
         }
-        remoteFiles.mkdirIfMissing(connection, remoteRoot, handle.control())
-        walk.directories.forEach { relative ->
-            remoteFiles.mkdirIfMissing(connection, RemoteFilePaths.resolve(remoteRoot, relative), handle.control())
-        }
+        remoteFiles.mkdirsIfMissing(
+            connection,
+            listOf(remoteRoot) + walk.directories.map { relative -> RemoteFilePaths.resolve(remoteRoot, relative) },
+            handle.control(),
+        )
 
         var transferred = startOffset
         var completed = completedItems
-        walk.files.filterNot { it.relativePath in handle.completed }.forEach { entry ->
+        walk.files.filterNot { it.relativePath in handle.progress.completed }.forEach { entry ->
             if (handle.stop != null) {
                 settleAfterRun(transferId, handle, transferred, completed)
                 return
@@ -866,9 +942,11 @@ internal class FileTransferManager(
             }
             identity.requireMatches(documentIdentity(entry.documentUri, handle.control()))
             transferred = base + fileBytes
-            handle.exactBytes = transferred
-            handle.completed += entry.relativePath
-            completed += if (RemoteFilePaths.join(remoteDirectory, entry.relativePath.substringAfterLast('/')) in handle.skipped) 0 else 1
+            handle.progress.exactBytes = transferred
+            handle.progress.completed += entry.relativePath
+            completed += if (RemoteFilePaths.join(remoteDirectory, entry.relativePath.substringAfterLast('/')) in handle.progress.skipped) 0 else 1
+            handle.progress.completedItems = completed
+            handle.control().progressed()
             updateProgress(transferId, transferred, walk.knownTotalBytes)
             update(transferId) { state -> state.copy(completedItems = completed) }
         }
@@ -876,18 +954,21 @@ internal class FileTransferManager(
     }
 
     /** Cleanup never resolves a new connection or deletes the destination chosen by the user. */
-    private fun cleanupTemporary(handle: TransferHandle): Job = scope.launch(Dispatchers.IO) {
-            handle.job?.join()
-            handle.localTemps.values.forEach { it.delete(); stagingBudget.release(it) }
-            handle.localTemps.clear()
+    private fun cleanupTemporary(handle: TransferHandle): Job = synchronized(handle.progress) {
+        val progress = handle.progress
+        progress.cleanup ?: scope.launch(Dispatchers.IO) {
+            handle.drained.join()
+            progress.localTemps.values.forEach { it.delete(); stagingBudget.release(it) }
+            progress.localTemps.clear()
             val connection = handle.connection
-            val leftover = handle.remoteTemps.values.count { (path, token) ->
+            val leftover = progress.remoteTemps.values.count { (path, token) ->
                 connection == null || runCatching { remoteFiles.removeTemporary(connection, path, token) }.isFailure
             }
             // A dead connection cannot remove its staged files. They stay private (0600) on
             // the server; say so in the log rather than pretending they were removed.
             if (leftover > 0) MangoLog.warn(MangoLogEvent.TRANSFER_REMOTE_TEMP_CLEANUP_FAILED)
-            handle.remoteTemps.clear()
+            progress.remoteTemps.clear()
+        }.also { progress.cleanup = it }
     }
 
     private fun settleAfterRun(
@@ -968,6 +1049,7 @@ internal class FileTransferManager(
         transferId: String,
         destination: Uri,
         startOffset: Long,
+        allowWriteFallback: Boolean = false,
     ): DownloadTarget {
         val resolver = context.contentResolver
         if (startOffset > 0L) {
@@ -976,7 +1058,14 @@ internal class FileTransferManager(
             return DownloadTarget(appended, startOffset)
         }
         val stream = try {
-            resolver.openOutputStream(destination, "wt") ?: throw LocalDocumentWriteException()
+            try {
+                resolver.openOutputStream(destination, "wt")
+            } catch (unsupported: Exception) {
+                if (!allowWriteFallback || (unsupported !is UnsupportedOperationException && unsupported !is IllegalArgumentException)) {
+                    throw unsupported
+                }
+                resolver.openOutputStream(destination, "w")
+            } ?: throw LocalDocumentWriteException()
         } catch (error: Exception) {
             MangoLog.warn(MangoLogEvent.TRANSFER_LOCAL_TARGET_OPEN_FAILED, error)
             throw LocalDocumentWriteException(error)
@@ -1031,16 +1120,10 @@ internal class FileTransferManager(
 
     private enum class StopReason { PAUSE, CANCEL }
 
-    private class TransferHandle(@Volatile var request: TransferRequest, val identity: TransferHostIdentity?,
-        creationObservations: ConcurrentHashMap<String, SourceIdentity> = ConcurrentHashMap()) {
-        var job: Job? = null
-
-        @Volatile
-        var stop: StopReason? = null
-
+    /** Retained across resumes. Mutable collections are accessed after the preceding run drains. */
+    private class TransferProgress {
         @Volatile var exactBytes = 0L
-        @Volatile var operation: BlockingOperation? = null
-        var connection: SshConnection? = null
+        @Volatile var completedItems = 0
         var sourceIdentity: SourceIdentity? = null
         var remoteWalk: RemoteTreeWalk? = null
         var localWalk: LocalTreeWalk? = null
@@ -1051,12 +1134,24 @@ internal class FileTransferManager(
         var optionsChosen = false
         var verifySha256 = false
         var taskDecision: TransferConflictDecision? = null
-        @Volatile var committing = false
-        /** The last run failed with a generic I/O error, as a dropped connection does. */
-        @Volatile var failedOnConnection = false
         val skipped = mutableSetOf<String>()
         val remoteApprovals = mutableMapOf<String, RemoteApproval>()
         val localApprovals = mutableMapOf<String, LocalApproval>()
+        var cleanup: Job? = null
+    }
+
+    private class TransferHandle(@Volatile var request: TransferRequest, val identity: TransferHostIdentity?,
+        creationObservations: ConcurrentHashMap<String, SourceIdentity> = ConcurrentHashMap(),
+        val progress: TransferProgress = TransferProgress(),
+        val drained: CompletableDeferred<Unit> = CompletableDeferred(Unit),
+    ) {
+        @Volatile var job: Job? = null
+        @Volatile var stop: StopReason? = null
+        @Volatile var operation: BlockingOperation? = null
+        @Volatile var connection: SshConnection? = null
+        @Volatile var committing = false
+        /** The last run failed with a generic I/O error, as a dropped connection does. */
+        @Volatile var failedOnConnection = false
         /** Request-owned: even cancelling a queued resume must not lose the original observation. */
         val createdTargets = creationObservations
 

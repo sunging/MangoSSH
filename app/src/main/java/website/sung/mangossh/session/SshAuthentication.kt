@@ -22,7 +22,7 @@ import website.sung.mangossh.domain.ConnectionProfile
  * chose so in the unlock prompt; it is only called with a passphrase that just decrypted the key.
  */
 internal class SshAuthentication(private val keyManager: SshKeyManager,
-    private val prompt: (String, SessionPromptText, SessionPromptText?, List<AuthenticationField>) -> List<String>?,
+    private val prompt: suspend (String, SessionPromptText, SessionPromptText?, List<AuthenticationField>) -> List<String>?,
     private val savePassword: suspend (ConnectionProfile, String) -> Unit = { _, _ -> },
     private val savePassphrase: suspend (StoredSshKey, String?) -> Unit = { _, _ -> }) {
     /** Authenticates the live transport and saves only explicitly remembered, accepted passwords. */
@@ -130,7 +130,7 @@ internal class SshAuthentication(private val keyManager: SshKeyManager,
                 instructions,
                 fields.map { AuthenticationField(SessionPromptText.Verbatim(it.text), it.echo) })
         }
-        private fun ask(title: SessionPromptText, instruction: SessionPromptText?, fields: List<AuthenticationField>): List<String> =
+        private suspend fun ask(title: SessionPromptText, instruction: SessionPromptText?, fields: List<AuthenticationField>): List<String> =
             prompt(sessionId, title, instruction, fields)?.takeIf { it.size == fields.size } ?: throw CancellationException("Authentication cancelled")
     }
 }

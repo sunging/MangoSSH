@@ -61,9 +61,13 @@ Recovery itself follows the same import flow and creates another recovery point.
 Recovery points, saved passphrases and remote receipts occupy separate directories
 and separate Keystore key domains under `noBackupFilesDir/backup-state`. Saved
 passphrases are never serialized into a vault, portable archive or recovery point.
-Manual-file passwords and WebDAV target passwords are separate. WebDAV targets
-are scoped by endpoint, username and filename; changing a target cannot reuse
-another target's receipt or password.
+Manual files and WebDAV archives have separate backup passphrases. Each WebDAV
+endpoint, username and filename has its own saved backup passphrase and receipt.
+
+When editing the WebDAV login, leave the password blank to keep it for the same
+HTTPS host, port and username, including when changing the directory or filename.
+Select **Remove saved password** to clear it. For a different host, port or
+username, leaving the field blank saves an empty login password.
 
 Remembering a passphrase is optional and initially off. A new export passphrase
 must be confirmed twice. Changing it affects future archives only; old remote

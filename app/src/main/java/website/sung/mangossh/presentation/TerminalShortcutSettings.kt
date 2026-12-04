@@ -25,6 +25,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
@@ -123,10 +124,24 @@ private fun TerminalShortcutEditorDialog(
     onDismiss: () -> Unit,
     onSave: (TerminalShortcutConfig) -> Unit,
 ) {
-    val draft = remember(initial) { mutableStateListOf<TerminalShortcutItem>().apply { addAll(initial.items) } }
-    var rowCount by remember(initial) { mutableIntStateOf(initial.rowCount) }
-    var editingIndex by remember { mutableStateOf<Int?>(null) }
-    var adding by remember { mutableStateOf(false) }
+    val draft = rememberSaveable(
+        initial,
+        saver = androidx.compose.runtime.saveable.Saver<androidx.compose.runtime.snapshots.SnapshotStateList<TerminalShortcutItem>, String>(
+            save = {
+                website.sung.mangossh.data.settings.TerminalShortcutConfigCodec.encode(
+                    TerminalShortcutConfig(it.toList(), 2).normalized(),
+                )
+            },
+            restore = { encoded ->
+                mutableStateListOf<TerminalShortcutItem>().apply {
+                    addAll((website.sung.mangossh.data.settings.TerminalShortcutConfigCodec.decode(encoded) ?: initial).items)
+                }
+            },
+        ),
+    ) { mutableStateListOf<TerminalShortcutItem>().apply { addAll(initial.items) } }
+    var rowCount by rememberSaveable(initial) { mutableIntStateOf(initial.rowCount) }
+    var editingIndex by rememberSaveable(initial) { mutableStateOf<Int?>(null) }
+    var adding by rememberSaveable(initial) { mutableStateOf(false) }
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             modifier = Modifier.fillMaxWidth().heightIn(max = 720.dp).testTag("terminal_shortcuts_editor"),

@@ -9,8 +9,9 @@ import java.security.KeyStore
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -305,25 +306,32 @@ class PortForwardLifecycleInstrumentedTest {
         val platform = context.getSystemService(android.os.PowerManager::class.java)
             .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "MangoSSH:isolated-forward-test").apply { setReferenceCounted(false) }
         val lease = SessionWakeLock(platform::acquire, { if (platform.isHeld) platform.release() }, { throw AssertionError(it) })
+        val appliedWork = MutableStateFlow<ForwardingWork?>(null)
         val observer = launch(Dispatchers.Main) { controller.forwardingWork.collect {
             lease.update(hasSessions = it.pending, foregroundOwned = true, uiForeground = false, activeForwards = it.awake)
+            appliedWork.value = it
         } }
+        // A StateFlow emission can wake the test before the main collector has
+        // applied it. Check the real lock only after that update, on Main.
+        suspend fun assertAppliedLease(awake: Boolean) = withContext(Dispatchers.Main) {
+            withTimeout(15_000) {
+                appliedWork.first { it != null && it.pending && it.awake == awake }
+                assertEquals("WakeLock for applied forwarding work (awake=$awake)", awake, platform.isHeld)
+            }
+        }
         val rule = PortForwardRule("power", profile.id, PortForwardType.LOCAL,
             bindPort = java.net.ServerSocket(0).use { it.localPort }, destinationHost = "127.0.0.1", destinationPort = echoPort)
         vault.upsertPortForward(rule)
         try {
             controller.startPortForwardOnNewConnection(profile, rule)
             active(controller, rule.id)
-            controller.forwardingWork.first { !it.awake }
-            withContext(Dispatchers.Main) { assertFalse(platform.isHeld) }
+            assertAppliedLease(awake = false)
             shell("input keyevent 223")
             client(rule, echoPort).use {
                 echo(it, 81)
-                controller.forwardingWork.first { it.awake }
-                withContext(Dispatchers.Main) { assertTrue(platform.isHeld) }
+                assertAppliedLease(awake = true)
             }
-            controller.forwardingWork.first { !it.awake }
-            withContext(Dispatchers.Main) { assertFalse(platform.isHeld) }
+            assertAppliedLease(awake = false)
             shell("dumpsys deviceidle force-idle")
             assertEquals("IDLE", shell("dumpsys deviceidle get deep"))
             withContext(Dispatchers.Main) { assertFalse(platform.isHeld) }

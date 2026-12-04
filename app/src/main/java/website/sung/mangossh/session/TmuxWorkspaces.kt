@@ -1,6 +1,11 @@
 package website.sung.mangossh.session
 
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import website.sung.mangossh.session.ssh.SshConnection
 import website.sung.mangossh.domain.TmuxWorkspace
 import website.sung.mangossh.domain.WorkspaceMode
@@ -15,10 +20,15 @@ internal object TmuxWorkspaces {
         val result = command(connection, "tmux list-sessions -F '#{session_id}\\t#{session_name}'")
         if (result.second != 0) return emptyList()
         return result.first.lineSequence().mapNotNull { line ->
-            val split = line.indexOf('\\').takeIf { it >= 0 && line.substring(it).startsWith("\\t") }
-                ?: line.indexOf('\t').takeIf { it >= 0 } ?: return@mapNotNull null
+            val tabIndex = line.indexOf('\t')
+            val escapedIndex = line.indexOf("\\t")
+            val (split, delimiterLength) = when {
+                tabIndex >= 0 && (escapedIndex < 0 || tabIndex < escapedIndex) -> tabIndex to 1
+                escapedIndex >= 0 -> escapedIndex to 2
+                else -> return@mapNotNull null
+            }
             val id = line.substring(0, split)
-            val name = line.substring(split + if (line[split] == '\t') 1 else 2)
+            val name = line.substring(split + delimiterLength)
             if (!validId(id)) null else RemoteWorkspace(id, name.take(256))
         }.take(200).toList()
     }
@@ -58,15 +68,25 @@ internal object TmuxWorkspaces {
         if (command(connection, "tmux -V").second != 0) throw WorkspaceUnavailableException()
     }
 
-    private suspend fun command(connection: SshConnection, command: String): Pair<String, Int?> = BlockingOperation(15_000).use { operation ->
-        val session = connection.openChannel()
-        check(operation.own(session))
-        try {
-            session.execute(command)
-            val output = BoundedProtocolReader.bytes(session.stdout, 32 * 1024).toString(Charsets.UTF_8)
-            output to kotlinx.coroutines.withTimeout(15_000) { session.exitCode() }
-        } finally { operation.release(session) }
-    }
+    private suspend fun command(connection: SshConnection, command: String): Pair<String, Int?> =
+        BlockingOperation(15_000).use { operation ->
+            coroutineScope {
+                val session = connection.openChannel()
+                check(operation.own(session))
+                // Close the blocking channel proactively on coroutine cancellation even if stdout ignores interrupts.
+                val cancellation = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+                    try { awaitCancellation() } finally { runCatching { session.close() } }
+                }
+                try {
+                    session.execute(command)
+                    val output = BoundedProtocolReader.bytes(session.stdout, 32 * 1024).toString(Charsets.UTF_8)
+                    output to kotlinx.coroutines.withTimeout(15_000) { session.exitCode() }
+                } finally {
+                    cancellation.cancel()
+                    operation.release(session)
+                }
+            }
+        }
 
     private fun validId(value: String) = value.matches(Regex("\\$[0-9]{1,10}"))
     private fun quote(value: String) = "'" + value.replace("'", "'\\''") + "'"

@@ -107,10 +107,14 @@ internal class ServerResourceMonitor(
                 } finally {
                     publish(sessionId, watch) { watch.refreshing = false; it.copy(isRefreshing = false) }
                 }
-                manual = if (paused) { watch.requests.receive(); true }
-                else {
-                    val remaining = (intervalMillis - (System.nanoTime() - startedAt) / 1_000_000).coerceAtLeast(0)
-                    withTimeoutOrNull(remaining) { watch.requests.receive(); true } ?: false
+                manual = try {
+                    if (paused) { watch.requests.receive(); true }
+                    else {
+                        val remaining = (intervalMillis - (System.nanoTime() - startedAt) / 1_000_000).coerceAtLeast(0)
+                        withTimeoutOrNull(remaining) { watch.requests.receive(); true } ?: false
+                    }
+                } catch (_: kotlinx.coroutines.channels.ClosedReceiveChannelException) {
+                    break
                 }
             }
         } finally {

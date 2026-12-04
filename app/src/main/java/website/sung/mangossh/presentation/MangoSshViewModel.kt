@@ -47,6 +47,7 @@ import website.sung.mangossh.domain.TerminalAppearance
 import website.sung.mangossh.domain.TerminalCustomColors
 import website.sung.mangossh.domain.TerminalDelKeyMode
 import website.sung.mangossh.domain.TerminalFont
+import website.sung.mangossh.domain.TerminalPasteConfirmationMode
 import website.sung.mangossh.domain.TerminalRightAltMode
 import website.sung.mangossh.domain.SshTerminalType
 import website.sung.mangossh.domain.TerminalShortcutConfig
@@ -85,9 +86,6 @@ sealed interface SessionNavigationRequest {
 
     data class OpenSession(val sessionId: String) : SessionNavigationRequest
 }
-
-/** Progress of a download for another app is published at most this often. */
-private const val OPEN_PROGRESS_INTERVAL_MILLIS = 200L
 
 /** Resolves user-visible failure text while keeping orderly session exits silent. */
 internal fun resolveSessionEndMessage(
@@ -147,6 +145,7 @@ class MangoSshViewModel @JvmOverloads constructor(
     private val terminalBehaviorStore = runtime.terminalBehavior
     private val terminalShortcutStore = runtime.terminalShortcuts
     private val appThemeStore = runtime.appTheme
+    private val screenSecurityStore = runtime.screenSecurity
     private val connectionPreferencesStore = runtime.connectionPreferences
     internal val backupCoordinator: website.sung.mangossh.data.vault.BackupCoordinator = website.sung.mangossh.data.vault.BackupCoordinator(
         application, vault, viewModelScope,
@@ -208,8 +207,8 @@ class MangoSshViewModel @JvmOverloads constructor(
         .map { it.snippets.sortedBy { snippet -> snippet.label.lowercase() } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val webDavConfig = vault.snapshot
-        .map { it.webDavConfig }
+    val webDavSummary = vault.snapshot
+        .map { it.webDavConfig?.toSummary() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val portForwardRules = vault.snapshot
@@ -261,37 +260,19 @@ class MangoSshViewModel @JvmOverloads constructor(
     fun decideRemoteOperation(id: String, decision: website.sung.mangossh.session.RemoteOperationDecision) = sessionController.decideRemoteOperation(id, decision)
 
     /** Selection is local to the displayed directory; the clipboard survives directory navigation. */
-    fun selectRemotePath(path: String) { _remoteBrowser.update { state -> state?.copy(selectedPaths =
-        if (path in state.selectedPaths) state.selectedPaths - path else state.selectedPaths + path) } }
+    fun selectRemotePath(path: String) = remoteBrowserCoordinator.selectPath(path)
     /** Selects only entries actually present in the current listing. */
-    fun selectAllRemotePaths() { _remoteBrowser.update { it?.copy(selectedPaths = it.entries.map { entry -> entry.path }.toSet()) } }
+    fun selectAllRemotePaths() = remoteBrowserCoordinator.selectAllPaths()
     /** Leaves selection mode without touching the connection-local clipboard. */
-    fun clearRemoteSelection() { _remoteBrowser.update { it?.copy(selectedPaths = emptySet()) } }
+    fun clearRemoteSelection() = remoteBrowserCoordinator.clearSelection()
     /** Copies intent and paths, never file contents, into the current browser clipboard. */
-    fun copyRemoteSelection(paths: List<String>, move: Boolean) { _remoteBrowser.update { state -> state?.copy(
-        selectedPaths = emptySet(), clipboard = website.sung.mangossh.session.RemoteClipboard(state.sessionId, paths.toList(), move)) } }
+    fun copyRemoteSelection(paths: List<String>, move: Boolean) = remoteBrowserCoordinator.copySelection(paths, move)
     /** Discards an unexecuted copy/cut intent without remote side effects. */
-    fun clearRemoteClipboard() { _remoteBrowser.update { it?.copy(clipboard = null) } }
+    fun clearRemoteClipboard() = remoteBrowserCoordinator.clearClipboard()
     /** Keeps platform policy stable while a management task owns its captured request. */
-    fun changeRemotePlatform(platform: website.sung.mangossh.session.RemotePlatform) {
-        val current = _remoteBrowser.value ?: return
-        if (remoteOperations.value.any { it.request.sessionId == current.sessionId && it.active }) return
-        viewModelScope.launch {
-            runCatching { sessionController.setRemotePlatform(current.sessionId, platform.resolve(current.path)) }
-                .onSuccess {
-                    remotePlatformChoices[current.sessionId] = platform
-                    _remoteBrowser.update { if (it?.sessionId == current.sessionId) it.copy(platform = platform) else it }
-                }
-                .onFailure { if (it is CancellationException) throw it else _userMessage.value = sessionController.remoteFileMessage(it).toUiText() }
-        }
-    }
+    fun changeRemotePlatform(platform: website.sung.mangossh.session.RemotePlatform) = remoteBrowserCoordinator.changePlatform(platform)
     /** UI intents carry paths only; scanning, validation and writes belong to the session layer. */
-    fun startRemoteOperation(request: website.sung.mangossh.session.RemoteOperationRequest) {
-        val current = _remoteBrowser.value ?: return
-        if (request.sessionId != current.sessionId || current.isConnecting) return
-        sessionController.startRemoteOperation(request.copy(platform = current.platform.resolve(current.path)))
-        clearRemoteSelection()
-    }
+    fun startRemoteOperation(request: website.sung.mangossh.session.RemoteOperationRequest) = remoteBrowserCoordinator.startOperation(request)
     fun resolveTransferConflict(id: String, decision: website.sung.mangossh.session.TransferConflictDecision) = sessionController.resolveTransferConflict(id, decision)
     val resourceStates = sessionController.resourceStates
     val sessionPrompts = sessionController.prompts
@@ -309,6 +290,7 @@ class MangoSshViewModel @JvmOverloads constructor(
     val terminalBehavior = terminalBehaviorStore.behavior
     val terminalShortcuts = terminalShortcutStore.config
     val appTheme = appThemeStore.preferences
+    val blockScreenshots = screenSecurityStore.blockScreenshots
     val connectionPreferences = connectionPreferencesStore.preferences
 
     /** Installed package version name, read from the platform rather than BuildConfig, for the About page. */
@@ -388,16 +370,18 @@ class MangoSshViewModel @JvmOverloads constructor(
         _settingsDestination.value = _settingsDestination.value?.parent
     }
 
-    private val remoteEditorCoordinator = RemoteEditorCoordinator(
-        viewModelScope, runtime.remoteDrafts, sessionController::readEditableText, sessionController::saveEditableText,
-        canOpen = { sessionId -> !_appLocked.value && _remoteBrowser.value?.sessionId == sessionId },
-        onOpenFailed = { _userMessage.value = uiText(R.string.editor_failure) },
-        onSaved = ::remoteEditorSaved,
-    )
-    internal val remoteEditor = remoteEditorCoordinator.state
+    private val remoteEditorCoordinator: RemoteEditorCoordinator by lazy {
+        RemoteEditorCoordinator(
+            viewModelScope, runtime.remoteDrafts, sessionController::readEditableText, sessionController::saveEditableText,
+            canOpen = { sessionId -> !_appLocked.value && remoteBrowser.value?.sessionId == sessionId },
+            onOpenFailed = { _userMessage.value = uiText(R.string.editor_failure) },
+            onSaved = ::remoteEditorSaved,
+        )
+    }
+    internal val remoteEditor get() = remoteEditorCoordinator.state
 
     fun editRemoteText(path: String) {
-        val browser = _remoteBrowser.value ?: return
+        val browser = remoteBrowser.value ?: return
         val profileId = browser.profileId ?: sessions.value.firstOrNull { it.id == browser.sessionId }?.profileId
         remoteEditorCoordinator.open(browser.sessionId, path, profileId)
     }
@@ -430,17 +414,24 @@ class MangoSshViewModel @JvmOverloads constructor(
         _userMessage.value = uiText(R.string.editor_drafts_cleared)
     }
 
-    private val _remoteBrowser = MutableStateFlow<RemoteBrowserUiState?>(null)
-    private val remotePlatformChoices = mutableMapOf<String, website.sung.mangossh.session.RemotePlatform>()
-    /** Null whenever the remote file browser is closed. */
-    val remoteBrowser = _remoteBrowser.asStateFlow()
+    private val remoteBrowserCoordinator = RemoteBrowserCoordinator(
+        scope = viewModelScope,
+        resolver = application.contentResolver,
+        access = runtime.accessState,
+        sessionController = sessionController,
+        sessions = sessions,
+        profiles = { vault.snapshot.value.profiles },
+        authorizeSensitive = { override, action -> authorizeSensitive(override, action = action) },
+        reportMessage = { _userMessage.value = it },
+        onSessionEndMessage = ::sessionEndMessage,
+        hasActiveOperations = { sessionId -> remoteOperations.value.any { it.request.sessionId == sessionId && it.active } },
+        cancelEditorOpen = { remoteEditorCoordinator.cancelOpen() },
+        cancelEditorReads = { remoteEditorCoordinator.cancelReads() },
+        flushEditorDraft = { remoteEditorCoordinator.flushDraft() },
+    )
 
-    // Directory listing and preview reads are cancelled when the user moves on,
-    // so a slow server cannot overwrite a newer destination.
-    private var browserJob: Job? = null
-    private var previewJob: Job? = null
-    private var openJob: Job? = null
-    private var openOperation: website.sung.mangossh.session.BlockingOperation? = null
+    /** Null whenever the remote file browser is closed. */
+    val remoteBrowser = remoteBrowserCoordinator.state
 
     private val _sessionNavigationRequest = MutableStateFlow<SessionNavigationRequest?>(null)
     /** Foreground-notification destination retained until the app lock is cleared. */
@@ -458,8 +449,9 @@ class MangoSshViewModel @JvmOverloads constructor(
         }
         viewModelScope.launch {
             var handled: String? = null
-            sessionController.forwardAuthorization.collect { requests ->
-                val request = requests.firstOrNull()
+            combine(sessionController.forwardAuthorization, runtime.accessState.locked) { requests, locked ->
+                if (locked) null else requests.firstOrNull()
+            }.collect { request ->
                 if (request != null && request.id != handled) {
                     handled = request.id
                     authorizeForwardRequest(request)
@@ -471,45 +463,13 @@ class MangoSshViewModel @JvmOverloads constructor(
             val refreshed = mutableSetOf<String>()
             val appliedMoves = mutableSetOf<String>()
             remoteOperations.collect { operations ->
-                val movedItems = operations.filter { it.request.kind == website.sung.mangossh.session.RemoteOperationKind.MOVE }
-                    .flatMap { task -> task.items.filter { it.outcome == website.sung.mangossh.session.RemoteItemOutcome.COMPLETED && appliedMoves.add(task.id + ":" + it.path) }
-                        .map { task.request.sessionId to it.path } }
-                val newlyFinished = operations.filter { !it.active && refreshed.add(it.id) }
-                val current = _remoteBrowser.value ?: return@collect
-                val moved = movedItems.filter { it.first == current.sessionId }.map { it.second }.toSet()
-                _remoteBrowser.update { state ->
-                    if (state?.sessionId == current.sessionId && state.clipboard?.move == true) {
-                        val clipboard = state.clipboard.copy(paths = state.clipboard.paths.filterNot { it in moved })
-                        state.copy(clipboard = clipboard.takeIf { it.paths.isNotEmpty() })
-                    } else state
-                }
-                val finished = newlyFinished.filter { it.request.sessionId == current.sessionId }
-                if (finished.isNotEmpty()) {
-                    finished.firstOrNull { it.phase == website.sung.mangossh.session.RemoteOperationPhase.FAILED }?.let { failed ->
-                        _userMessage.value = failed.detail?.toUiText() ?: uiText(R.string.fm_failed)
-                    }
-                    refreshRemoteBrowser()
-                }
+                remoteBrowserCoordinator.handleOperationsUpdate(operations, refreshed, appliedMoves)
             }
         }
         // surface that in the browser instead of leaving a spinner running.
         viewModelScope.launch {
             sessionEndedEvents.collect { event ->
-                remotePlatformChoices.remove(event.sessionId)
-                _remoteBrowser.update { state ->
-                    if (state?.sessionId != event.sessionId) {
-                        state
-                    } else {
-                        state.copy(
-                            isConnecting = false,
-                            isLoading = false,
-                            clipboard = null,
-                            selectedPaths = emptySet(),
-                            errorMessage = sessionEndMessage(event)
-                                ?: uiText(R.string.session_ended_connection_failed),
-                        )
-                    }
-                }
+                remoteBrowserCoordinator.handleSessionEnded(event)
                 remoteEditorCoordinator.onDisconnect(event.sessionId)
                 clearSessionTerminalFontSize(event.sessionId)
             }
@@ -715,6 +675,11 @@ class MangoSshViewModel @JvmOverloads constructor(
         terminalBehaviorStore.setMaxPinchZoomScale(scale)
     }
 
+    /** Applies the selected confirmation mode to subsequent terminal paste requests. */
+    fun setTerminalPasteConfirmationMode(mode: TerminalPasteConfirmationMode) {
+        terminalBehaviorStore.setPasteConfirmationMode(mode)
+    }
+
     /** Applied to connections opened after this call; zero disables SSH transport keepalives. */
     fun setConnectionKeepaliveSeconds(seconds: Int) {
         connectionPreferencesStore.setKeepaliveSeconds(seconds)
@@ -868,19 +833,7 @@ class MangoSshViewModel @JvmOverloads constructor(
      * A repeated call for the session already being browsed is ignored so a
      * recomposition cannot throw the user back to their home directory.
      */
-    fun openRemoteBrowser(sessionId: String) {
-        val existing = _remoteBrowser.value
-        if (existing != null && existing.sessionId == sessionId) return
-        val session = sessions.value.firstOrNull { it.id == sessionId } ?: return
-        closeRemoteBrowser()
-        _remoteBrowser.value = RemoteBrowserUiState(
-            sessionId = sessionId,
-            title = session.title,
-            path = RemoteFilePaths.ROOT,
-            platform = remotePlatformChoices[sessionId] ?: website.sung.mangossh.session.RemotePlatform.AUTO,
-        )
-        browserJob = viewModelScope.launch { openHomeDirectory(sessionId) }
-    }
+    fun openRemoteBrowser(sessionId: String) = remoteBrowserCoordinator.openForSession(sessionId)
 
     /**
      * Opens the remote file browser on a host that has no session yet.
@@ -889,283 +842,67 @@ class MangoSshViewModel @JvmOverloads constructor(
      * files does not require starting a shell first. The connection is released
      * when the browser closes, once any transfer it started has finished.
      */
-    fun openRemoteBrowserForProfile(profile: ConnectionProfile) {
-        if (!authorizeSensitive(profile.requireReauthentication) { openRemoteBrowserForProfile(profile) }) return
-        val existing = _remoteBrowser.value
-        if (existing != null && existing.ownsSession && existing.profileId == profile.id) return
-        closeRemoteBrowser()
-        val sessionId = runCatching { sessionController.connectForFileTransfer(profile) }
-            .getOrElse { error ->
-                _userMessage.value = sessionController.remoteFileMessage(error).toUiText()
-                return
-            }
-        _remoteBrowser.value = RemoteBrowserUiState(
-            sessionId = sessionId,
-            title = profile.label,
-            path = RemoteFilePaths.ROOT,
-            isConnecting = true,
-            ownsSession = true,
-            profileId = profile.id,
-        )
-        browserJob = viewModelScope.launch {
-            if (!awaitSessionOpen(sessionId)) return@launch
-            _remoteBrowser.update { state ->
-                if (state?.sessionId == sessionId) state.copy(isConnecting = false) else state
-            }
-            openHomeDirectory(sessionId)
-        }
-    }
-
-    /**
-     * Suspends until the transfer-only session authenticates.
-     *
-     * Returns false when it ended first; the failure text is published by the
-     * session-ended collector, so no message is produced here.
-     */
-    private suspend fun awaitSessionOpen(sessionId: String): Boolean = sessions
-        .map { list -> list.firstOrNull { it.id == sessionId } }
-        .first { it == null || it.phase == TerminalSessionPhase.OPEN }
-        ?.phase == TerminalSessionPhase.OPEN
-
-    private suspend fun openHomeDirectory(sessionId: String) {
-        val home = runCatching { sessionController.resolveRemoteHome(sessionId) }
-            .getOrElse { RemoteFilePaths.ROOT }
-        _remoteBrowser.update { state ->
-            if (state?.sessionId == sessionId) state.copy(homePath = home) else state
-        }
-        loadRemoteDirectory(sessionId, home)
-    }
+    fun openRemoteBrowserForProfile(profile: ConnectionProfile) = remoteBrowserCoordinator.openForProfile(profile)
 
     /** Returns to the directory the session's account starts in. */
-    fun remoteBrowserHome() {
-        val current = _remoteBrowser.value ?: return
-        val home = current.homePath ?: return
-        if (home == current.path) return
-        navigateRemoteBrowser(home)
-    }
+    fun remoteBrowserHome() = remoteBrowserCoordinator.home()
 
     /** Lists [path] in the already-open browser. */
-    fun navigateRemoteBrowser(path: String) {
-        val current = _remoteBrowser.value ?: return
-        if (path != current.path) remoteEditorCoordinator.cancelOpen()
-        browserJob?.cancel()
-        browserJob = viewModelScope.launch { loadRemoteDirectory(current.sessionId, path) }
-    }
+    fun navigateRemoteBrowser(path: String) = remoteBrowserCoordinator.navigate(path)
 
     /** Navigates to the parent of the current directory. */
-    fun remoteBrowserUp() {
-        val current = _remoteBrowser.value ?: return
-        if (current.path == RemoteFilePaths.ROOT) return
-        navigateRemoteBrowser(RemoteFilePaths.parentOf(current.path))
-    }
+    fun remoteBrowserUp() = remoteBrowserCoordinator.up()
 
     /** Re-lists the current directory, for example after an upload. */
-    fun refreshRemoteBrowser() {
-        val current = _remoteBrowser.value ?: return
-        navigateRemoteBrowser(current.path)
-    }
+    fun refreshRemoteBrowser() = remoteBrowserCoordinator.refresh()
 
-    fun closeRemoteBrowser() {
-        val current = _remoteBrowser.value
-        remoteEditorCoordinator.cancelReads()
-        remoteEditorCoordinator.flushDraft()
-        browserJob?.cancel()
-        browserJob = null
-        previewJob?.cancel()
-        previewJob = null
-        cancelRemoteOpen()
-        _remoteBrowser.value = null
-        // A borrowed terminal session keeps running; only a connection this
-        // browser opened for itself is handed back.
-        if (current?.ownsSession == true) {
-            sessionController.releaseFileTransferSession(current.sessionId)
-        }
-    }
+    fun closeRemoteBrowser() = remoteBrowserCoordinator.close()
 
     /**
      * Opens [entry]: directories are listed, audio and video are streamed to a
      * player, other files are previewed, and a symlink is resolved on the server
      * first because a listing only reports the link itself, not what it points at.
      */
-    fun openRemoteEntry(entry: RemoteFileEntry) {
-        val current = _remoteBrowser.value ?: return
-        when (entry.kind) {
-            RemoteFileKind.DIRECTORY -> navigateRemoteBrowser(entry.path)
-            RemoteFileKind.SYMLINK -> viewModelScope.launch {
-                val kind = runCatching { sessionController.resolveRemoteKind(current.sessionId, entry.path) }
-                    .getOrDefault(RemoteFileKind.FILE)
-                if (kind == RemoteFileKind.DIRECTORY) {
-                    navigateRemoteBrowser(entry.path)
-                } else {
-                    openRemoteFile(entry.path)
-                }
-            }
-
-            RemoteFileKind.FILE, RemoteFileKind.OTHER -> openRemoteFile(entry.path)
-        }
-    }
-
-    private fun openRemoteFile(path: String) {
-        val mimeType = website.sung.mangossh.session.remoteMimeType(RemoteFilePaths.nameOf(path))
-        if (website.sung.mangossh.session.RemoteOpenNames.isStreamable(mimeType)) streamRemoteFile(path) else previewRemoteFile(path)
-    }
+    fun openRemoteEntry(entry: RemoteFileEntry) = remoteBrowserCoordinator.openEntry(entry)
 
     /**
      * Downloads [path] whole into the private cache, then asks the screen to
      * hand it to another app. Suits documents and images that need every byte.
      */
-    fun openRemoteWithApp(path: String) {
-        val current = _remoteBrowser.value ?: return
-        cancelRemoteOpen()
-        val sessionId = current.sessionId
-        val operation = website.sung.mangossh.session.BlockingOperation()
-        openOperation = operation
-        _remoteBrowser.update { it?.copy(opening = RemoteOpenUiState(path = path)) }
-        openJob = viewModelScope.launch {
-            var lastProgressAt = 0L
-            val result = runCatching {
-                sessionController.downloadForOpening(sessionId, path, operation) { transferred, total ->
-                    val now = SystemClock.elapsedRealtime()
-                    if (now - lastProgressAt < OPEN_PROGRESS_INTERVAL_MILLIS && transferred != total) return@downloadForOpening
-                    lastProgressAt = now
-                    _remoteBrowser.update { state ->
-                        val opening = state?.opening?.takeIf { it.path == path && state.sessionId == sessionId }
-                        if (opening == null) state else state.copy(opening = opening.copy(transferredBytes = transferred, totalBytes = total))
-                    }
-                }
-            }
-            operation.close()
-            finishRemoteOpen(sessionId, path, result)
-        }
-    }
+    fun openRemoteWithApp(path: String) = remoteBrowserCoordinator.openWithApp(path)
 
     /**
      * Offers [path] to a player or viewer as a seekable stream: bytes are read
      * over SFTP only as the other app asks for them and cached in memory.
      */
-    fun streamRemoteFile(path: String) {
-        val current = _remoteBrowser.value ?: return
-        cancelRemoteOpen()
-        val sessionId = current.sessionId
-        _remoteBrowser.update { it?.copy(opening = RemoteOpenUiState(path = path, streaming = true)) }
-        openJob = viewModelScope.launch {
-            finishRemoteOpen(sessionId, path, runCatching { sessionController.prepareRemoteStream(sessionId, path) })
-        }
-    }
-
-    private fun finishRemoteOpen(
-        sessionId: String,
-        path: String,
-        result: Result<website.sung.mangossh.session.RemoteLaunchRequest>,
-    ) {
-        result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-        val stillWanted = _remoteBrowser.value?.let { it.sessionId == sessionId && it.opening?.path == path } == true
-        if (!stillWanted) return
-        _remoteBrowser.update { state ->
-            state?.copy(opening = null, pendingLaunch = result.getOrNull() ?: state.pendingLaunch)
-        }
-        result.exceptionOrNull()?.let { error ->
-            if (error !is java.io.InterruptedIOException) _userMessage.value = sessionController.remoteFileMessage(error).toUiText()
-        }
-    }
+    fun streamRemoteFile(path: String) = remoteBrowserCoordinator.stream(path)
 
     /** Stops preparing a file for another app; a partial download is deleted. */
-    fun cancelRemoteOpen() {
-        openOperation?.close()
-        openOperation = null
-        openJob?.cancel()
-        openJob = null
-        _remoteBrowser.update { state -> state?.copy(opening = null) }
-    }
+    fun cancelRemoteOpen() = remoteBrowserCoordinator.cancelOpen()
 
     /** Called once the screen has handed [RemoteBrowserUiState.pendingLaunch] to another app. */
-    fun consumeRemoteLaunch() {
-        _remoteBrowser.update { state -> state?.copy(pendingLaunch = null) }
-    }
+    fun consumeRemoteLaunch() = remoteBrowserCoordinator.consumeLaunch()
 
     /** Loads a read-only text preview of a remote file. */
-    fun previewRemoteFile(path: String) {
-        val current = _remoteBrowser.value ?: return
-        if (current.preview?.path != path) remoteEditorCoordinator.cancelOpen()
-        _remoteBrowser.value = current.copy(preview = RemotePreviewUiState(path = path))
-        previewJob?.cancel()
-        previewJob = viewModelScope.launch {
-            val result = runCatching { sessionController.readRemoteTextPreview(current.sessionId, path) }
-            result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-            val preview = result.fold(
-                onSuccess = { content ->
-                    RemotePreviewUiState(
-                        path = path,
-                        isLoading = false,
-                        content = content,
-                        isBinary = content == null,
-                    )
-                },
-                onFailure = { error ->
-                    RemotePreviewUiState(
-                        path = path,
-                        isLoading = false,
-                        errorMessage = sessionController.remoteFileMessage(error).toUiText(),
-                    )
-                },
-            )
-            _remoteBrowser.update { state ->
-                if (state?.preview?.path == path) state.copy(preview = preview) else state
-            }
-        }
-    }
+    fun previewRemoteFile(path: String) = remoteBrowserCoordinator.preview(path)
 
-    fun dismissRemotePreview() {
-        remoteEditorCoordinator.cancelOpen()
-        previewJob?.cancel()
-        previewJob = null
-        _remoteBrowser.update { state -> state?.copy(preview = null) }
-    }
+    fun dismissRemotePreview() = remoteBrowserCoordinator.dismissPreview()
 
     /** Downloads into the new URI returned by the browser’s CreateDocument contract. */
-    fun downloadRemoteFileToCreatedDocument(sessionId: String, remotePath: String, destination: Uri) {
-        if (!pickerSessionStillOpen(sessionId)) return
-        runCatching { sessionController.downloadRemoteFileToCreatedDocument(sessionId, remotePath, destination) }
-            .onFailure { error -> _userMessage.value = sessionController.remoteFileMessage(error).toUiText() }
-    }
+    fun downloadRemoteFileToCreatedDocument(sessionId: String, remotePath: String, destination: Uri) =
+        remoteBrowserCoordinator.downloadFile(sessionId, remotePath, destination)
 
     /** Downloads a browsed remote directory into a folder the user selected. */
-    fun downloadRemoteDirectory(sessionId: String, remotePath: String, destinationTree: Uri) {
-        if (!pickerSessionStillOpen(sessionId)) return
-        runCatching { sessionController.downloadRemoteDirectory(sessionId, remotePath, destinationTree) }
-            .onFailure { error -> _userMessage.value = sessionController.remoteFileMessage(error).toUiText() }
-    }
+    fun downloadRemoteDirectory(sessionId: String, remotePath: String, destinationTree: Uri) =
+        remoteBrowserCoordinator.downloadDirectory(sessionId, remotePath, destinationTree)
 
-    /**
-     * A picker result is applied only to the session that launched the picker. When that
-     * session ended while the picker was open, the user is told instead of the choice
-     * being dropped silently or sent over another connection.
-     */
-    private fun pickerSessionStillOpen(sessionId: String): Boolean {
-        val open = sessionController.sessions.value.any { it.id == sessionId && it.phase == TerminalSessionPhase.OPEN }
-        if (!open) _userMessage.value = uiText(R.string.remote_file_transfer_session_closed)
-        return open
-    }
+    /** Uploads a selected document into the session and directory that launched the picker. */
+    fun uploadToRemoteBrowser(sessionId: String, remoteDirectory: String, source: Uri) =
+        remoteBrowserCoordinator.uploadFile(sessionId, remoteDirectory, source)
 
-    /** Uploads a selected document into the directory currently being browsed. */
-    fun uploadToRemoteBrowser(source: Uri, displayName: String) {
-        val current = _remoteBrowser.value ?: return
-        runCatching {
-            sessionController.uploadRemoteFile(current.sessionId, source, displayName, current.path)
-        }.onFailure { error ->
-            _userMessage.value = sessionController.remoteFileMessage(error).toUiText()
-        }
-    }
-
-    /** Uploads a selected local folder into the directory currently being browsed. */
-    fun uploadDirectoryToRemoteBrowser(sourceTree: Uri, displayName: String) {
-        val current = _remoteBrowser.value ?: return
-        runCatching {
-            sessionController.uploadRemoteDirectory(current.sessionId, sourceTree, displayName, current.path)
-        }.onFailure { error ->
-            _userMessage.value = sessionController.remoteFileMessage(error).toUiText()
-        }
-    }
+    /** Uploads a selected local folder into the session and directory that launched the picker. */
+    fun uploadDirectoryToRemoteBrowser(sessionId: String, remoteDirectory: String, sourceTree: Uri) =
+        remoteBrowserCoordinator.uploadDirectory(sessionId, remoteDirectory, sourceTree)
 
     fun pauseTransfer(transferId: String) = sessionController.pauseTransfer(transferId)
 
@@ -1187,79 +924,9 @@ class MangoSshViewModel @JvmOverloads constructor(
      * Opens a file browser on the host an interrupted transfer belongs to. Once that
      * connection verifies the same server, the transfer is handed to it and can resume.
      */
-    fun reconnectForTransfer(transfer: ScpTransferState) {
-        val profile = vault.snapshot.value.profiles.firstOrNull { it.id == transfer.profileId }
-        if (profile == null) {
-            _userMessage.value = uiText(R.string.remote_file_transfer_session_closed)
-            return
-        }
-        openRemoteBrowserForProfile(profile)
-    }
+    fun reconnectForTransfer(transfer: ScpTransferState) = remoteBrowserCoordinator.reconnectForTransfer(transfer)
 
-    fun openRemoteDirectoryFromTransfer(transfer: ScpTransferState) {
-        val session = sessions.value.firstOrNull { it.id == transfer.sessionId }
-        if (session == null || session.phase != TerminalSessionPhase.OPEN) {
-            _userMessage.value = uiText(R.string.remote_file_transfer_session_closed)
-            return
-        }
-        if (_remoteBrowser.value?.sessionId == transfer.sessionId) {
-            navigateRemoteBrowser(transfer.remotePath)
-            return
-        }
-        closeRemoteBrowser()
-        // A transfer-only connection stays owned by the browser, so closing it
-        // still hands that connection back.
-        _remoteBrowser.value = RemoteBrowserUiState(
-            sessionId = transfer.sessionId,
-            title = session.title,
-            path = transfer.remotePath,
-            ownsSession = session.kind == SessionKind.FILE_TRANSFER,
-            profileId = session.profileId.takeIf { session.kind == SessionKind.FILE_TRANSFER },
-        )
-        browserJob = viewModelScope.launch {
-            val home = runCatching { sessionController.resolveRemoteHome(transfer.sessionId) }
-                .getOrElse { RemoteFilePaths.ROOT }
-            _remoteBrowser.update { state ->
-                if (state?.sessionId == transfer.sessionId) state.copy(homePath = home) else state
-            }
-            loadRemoteDirectory(transfer.sessionId, transfer.remotePath)
-        }
-    }
-
-    private suspend fun loadRemoteDirectory(sessionId: String, path: String) {
-        _remoteBrowser.update { state ->
-            state?.copy(path = path, isLoading = true, errorMessage = null, selectedPaths = emptySet())
-        }
-        runCatching { sessionController.listRemoteDirectory(sessionId, path) }
-            .onSuccess { listing ->
-                _remoteBrowser.update { state ->
-                    if (state?.sessionId != sessionId) {
-                        state
-                    } else {
-                        state.copy(
-                            path = listing.path,
-                            entries = listing.entries,
-                            truncated = listing.truncated,
-                            isLoading = false,
-                            errorMessage = null,
-                        )
-                    }
-                }
-            }
-            .onFailure { error ->
-                if (error is CancellationException) throw error
-                _remoteBrowser.update { state ->
-                    if (state?.sessionId != sessionId) {
-                        state
-                    } else {
-                        state.copy(
-                            isLoading = false,
-                            errorMessage = sessionController.remoteFileMessage(error).toUiText(),
-                        )
-                    }
-                }
-            }
-    }
+    fun openRemoteDirectoryFromTransfer(transfer: ScpTransferState) = remoteBrowserCoordinator.openDirectoryFromTransfer(transfer)
 
     fun respondToSessionPrompt(prompt: SessionPrompt, values: List<String>?) {
         sessionController.respondToPrompt(prompt.requestId, values)
@@ -1437,10 +1104,13 @@ class MangoSshViewModel @JvmOverloads constructor(
     /** [controlUrl] is a normalized server URL; "" signs in to Tailscale's own control plane. */
     fun beginEmbeddedTsnetBrowserEnrollment(controlUrl: String = "") {
         viewModelScope.launch {
-            runCatching { embeddedTsnetManager.beginBrowserEnrollment(controlUrl) }
-                .onFailure {
-                    _userMessage.value = uiText(R.string.embedded_tsnet_browser_start_failed)
-                }
+            try {
+                embeddedTsnetManager.beginBrowserEnrollment(controlUrl)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _userMessage.value = uiText(R.string.embedded_tsnet_browser_start_failed)
+            }
         }
     }
 
@@ -1448,10 +1118,11 @@ class MangoSshViewModel @JvmOverloads constructor(
     fun beginEmbeddedTsnetAuthKeyEnrollment(authKey: CharArray, controlUrl: String = "") {
         viewModelScope.launch {
             try {
-                runCatching { embeddedTsnetManager.beginAuthKeyEnrollment(authKey, controlUrl) }
-                    .onFailure {
-                        _userMessage.value = uiText(R.string.embedded_tsnet_auth_key_failed)
-                    }
+                embeddedTsnetManager.beginAuthKeyEnrollment(authKey, controlUrl)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _userMessage.value = uiText(R.string.embedded_tsnet_auth_key_failed)
             } finally {
                 authKey.fill('\u0000')
             }
@@ -1510,28 +1181,35 @@ class MangoSshViewModel @JvmOverloads constructor(
         _userMessage.value = uiText(resourceId, *arguments)
     }
 
+    /** A null password requests reuse for the same account. An empty password explicitly clears it. */
     fun saveWebDavConfig(
         endpoint: String,
         username: String,
-        password: String,
+        password: String?,
         remoteFileName: String,
+        operation: EditorSaveOperation = EditorSaveOperation(),
     ) {
+        if (!operation.begin()) return
         val normalizedEndpoint = endpoint.trim().trimEnd('/')
         val normalizedFileName = remoteFileName.trim().trimStart('/')
-        if (!normalizedEndpoint.startsWith("https://") || username.isBlank() || normalizedFileName.isBlank()) {
-            _userMessage.value = uiText(R.string.message_webdav_fields_required)
+        if (normalizedEndpoint.isBlank() || username.isBlank() || normalizedFileName.isBlank()) {
+            operation.finish(uiText(R.string.message_webdav_fields_required))
             return
         }
-        val config = WebDavConfig(normalizedEndpoint, username.trim(), password, normalizedFileName)
-        if (runCatching { WebDavClient().validate(config) }.isFailure) {
-            _userMessage.value = uiText(R.string.message_webdav_invalid_configuration)
+        val config = WebDavConfig(normalizedEndpoint, username.trim(), password.orEmpty(), normalizedFileName)
+        if (runCatching { WebDavClient.validateConfig(config) }.isFailure) {
+            operation.finish(uiText(R.string.message_webdav_invalid_configuration))
             return
         }
-        backupCoordinator.changeWebDavConfig(config)
+        backupCoordinator.changeWebDavConfig(config, keepMatchingPassword = password == null)
+        operation.finish(null)
     }
 
     /** Removes the destination through the same approval path as a destination edit. */
     fun clearWebDavConfig() = backupCoordinator.changeWebDavConfig(null)
+
+    /** Toggles device-local screenshot and recents-thumbnail blocking. */
+    fun setBlockScreenshots(enabled: Boolean) = screenSecurityStore.setBlockScreenshots(enabled)
 
     /** PIN derivation and grant ownership are shared with isolated security regression fixtures. */
     fun configureAppPin(pin: String) = appLockCoordinator.configurePin(pin)

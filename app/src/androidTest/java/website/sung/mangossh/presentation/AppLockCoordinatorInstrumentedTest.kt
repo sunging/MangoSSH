@@ -122,11 +122,13 @@ class AppLockCoordinatorInstrumentedTest {
         configure()
         lock.setBiometricEnabled(true)
         lock.setAutoLockDelay(AppLockDelay.FIVE_MINUTES)
-        lock.configurePin(wrong); idle()
+        lock.configurePin(wrong); assertTrue(lock.reauthenticationPending.value)
+        lock.verifySensitiveAction(pin); idle()
         lock.lock()
         lock.unlockWithPin(pin); idle(); assertTrue(lock.locked.value)
         lock.unlockWithPin(wrong); idle(); assertFalse(lock.locked.value)
-        lock.clear()
+        lock.clear(); assertTrue(lock.reauthenticationPending.value)
+        lock.verifySensitiveAction(wrong); idle()
         assertFalse(lock.configuration.value.pinConfigured)
         assertFalse(lock.configuration.value.biometricEnabled)
         assertEquals(AppLockDelay.IMMEDIATELY, lock.configuration.value.autoLockDelay)
@@ -321,14 +323,17 @@ class AppLockCoordinatorInstrumentedTest {
     @Test fun disabledBiometricsAndInvalidCipherNeverUnlock() = isolated {
         configure(); lock.lock()
         assertNull(lock.beginBiometricUnlock(cipher()))
+        lock.unlockWithPin(pin); idle()
         lock.setBiometricEnabled(true)
+        lock.lock()
         val uninitialized = Cipher.getInstance("AES/GCM/NoPadding")
         val request = lock.beginBiometricUnlock(uninitialized)!!
         assertFalse(lock.completeBiometricUnlock(request, uninitialized))
         assertTrue(lock.locked.value)
         val disabled = lock.beginBiometricUnlock(cipher())!!
-        lock.setBiometricEnabled(false)
+        lock.onBiometricKeyInvalidated()
         assertFalse(lock.completeBiometricUnlock(disabled, disabled.cipher))
+        assertFalse(lock.configuration.value.biometricEnabled)
         assertTrue(lock.locked.value)
     }
 }

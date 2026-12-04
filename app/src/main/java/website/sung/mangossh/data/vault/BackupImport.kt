@@ -65,7 +65,11 @@ sealed interface ImportResult {
 
 /** Pure, ID-based merge. Ordering and usage history belong to the receiving device. */
 internal object BackupMerger {
-    private fun hostId(host: TrustedHostKey) = listOf(host.hostname, host.port.toString(), host.algorithm)
+    private data class HostTrustGroup(val slot: Triple<String, Int, String>, val records: List<TrustedHostKey>)
+
+    private fun trustGroups(known: List<TrustedHostKey>): List<HostTrustGroup> = normalizeHostKeyAliases(known)
+        .groupBy { it.hostKeySlot() }
+        .map { (slot, records) -> HostTrustGroup(slot, records) }
 
     /** Builds opaque conflict handles in incoming order, ignoring device-owned usage differences. */
     fun preview(local: VaultSnapshot, archive: BackupArchive, revision: Long, operationId: String = UUID.randomUUID().toString()): ImportPreview {
@@ -87,7 +91,7 @@ internal object BackupMerger {
                         is StoredAuthentication -> item.label
                         is CommandSnippet -> item.label
                         is PortForwardRule -> profileLabels[item.profileId].orEmpty()
-                        is TrustedHostKey -> "${item.hostname}:${item.port}"
+                        is HostTrustGroup -> "${item.slot.first}:${item.slot.second}"
                         else -> ""
                     })
                 }
@@ -103,7 +107,9 @@ internal object BackupMerger {
         scan("authentication", local.authentications, remote.authentications, { it.id })
         scan("snippet", local.snippets, remote.snippets, { it.id })
         scan("forward", local.portForwards, remote.portForwards, { it.id })
-        scan("trust", local.knownHosts, remote.knownHosts, ::hostId) { a, b -> a.keyBlobBase64 == b.keyBlobBase64 }
+        scan("trust", trustGroups(local.knownHosts), trustGroups(remote.knownHosts), { it.slot }) { a, b ->
+            a.records.map { it.keyBlobBase64 }.toSet() == b.records.map { it.keyBlobBase64 }.toSet()
+        }
         return ImportPreview(operationId, revision, added, unchanged, removed, conflicts, remote.webDavConfig != null, archive.metadata)
     }
 
@@ -132,7 +138,8 @@ internal object BackupMerger {
             authentications = combine("authentication", local.authentications, remote.authentications, { it.id }),
             snippets = combine("snippet", local.snippets, remote.snippets, { it.id }),
             portForwards = combine("forward", local.portForwards, remote.portForwards, { it.id }),
-            knownHosts = combine("trust", local.knownHosts, remote.knownHosts, ::hostId),
+            knownHosts = combine("trust", trustGroups(local.knownHosts), trustGroups(remote.knownHosts), { it.slot })
+                .flatMap { it.records },
             webDavConfig = if (decision.restoreWebDav && remote.webDavConfig != null) remote.webDavConfig else local.webDavConfig,
         ).also(BackupValidator::validate)
     }
@@ -152,7 +159,11 @@ internal object BackupValidator {
         unique(snapshot.authentications) { it.id }
         unique(snapshot.snippets) { it.id }
         unique(snapshot.portForwards) { it.id }
-        valid(snapshot.knownHosts.map { Triple(it.hostname, it.port, it.algorithm) }.distinct().size == snapshot.knownHosts.size)
+        validateHostKeyAlgorithms(snapshot.knownHosts)
+        snapshot.webDavConfig?.let { config ->
+            runCatching { website.sung.mangossh.data.sync.WebDavClient.validateConfig(config) }
+                .onFailure { throw BackupException(BackupFailure.INVALID) }
+        }
         val keys = snapshot.keys.map { it.id }.toSet()
         val authentications = snapshot.authentications.map { it.id }.toSet()
         val snippets = snapshot.snippets.map { it.id }.toSet()

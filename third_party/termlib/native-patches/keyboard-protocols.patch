@@ -220,7 +220,7 @@ diff --git a/libvterm/src/state.c b/libvterm/src/state.c
 index 88b6731..ee7b17a 100644
 --- a/libvterm/src/state.c
 +++ b/libvterm/src/state.c
-@@ -898,6 +898,61 @@ static void request_version_string(VTermState *state)
+@@ -931,6 +931,61 @@ static void request_version_string(VTermState *state)
        VTERM_VERSION_MAJOR, VTERM_VERSION_MINOR);
  }
  
@@ -282,7 +282,7 @@ index 88b6731..ee7b17a 100644
  static int on_csi(const char *leader, const long args[], int argcount, const char *intermed, char command, void *user)
  {
    VTermState *state = user;
-@@ -913,6 +968,8 @@ static int on_csi(const char *leader, const long args[], int argcount, const cha
+@@ -946,6 +1001,8 @@ static int on_csi(const char *leader, const long args[], int argcount, const cha
      switch(leader[0]) {
      case '?':
      case '>':
@@ -291,7 +291,7 @@ index 88b6731..ee7b17a 100644
        leader_byte = leader[0];
        break;
      default:
-@@ -1346,6 +1403,22 @@ static int on_csi(const char *leader, const long args[], int argcount, const cha
+@@ -1383,6 +1440,22 @@ static int on_csi(const char *leader, const long args[], int argcount, const cha
      }
      break;
  
@@ -314,7 +314,7 @@ index 88b6731..ee7b17a 100644
    case 0x6e: // DSR - ECMA-48 8.3.35
    case LEADER('?', 0x6e): // DECDSR
      val = CSI_ARG_OR(args[0], 0);
-@@ -1367,6 +1440,21 @@ static int on_csi(const char *leader, const long args[], int argcount, const cha
+@@ -1404,6 +1477,21 @@ static int on_csi(const char *leader, const long args[], int argcount, const cha
      }
      break;
  
@@ -336,7 +336,7 @@ index 88b6731..ee7b17a 100644
  
    case INTERMED('!', 0x70): // DECSTR - DEC soft terminal reset
      vterm_state_reset(state, 0);
-@@ -2078,6 +2166,10 @@ void vterm_state_reset(VTermState *state, int hard)
+@@ -2126,6 +2214,10 @@ void vterm_state_reset(VTermState *state, int hard)
    state->mode.bracketpaste    = 0;
    state->mode.report_focus    = 0;
  
@@ -361,7 +361,7 @@ index 0c3f0cb..c343786 100644
  typedef struct VTermEncoding VTermEncoding;
  
  typedef struct {
-@@ -124,6 +127,14 @@ struct VTermState
+@@ -125,6 +128,14 @@ struct VTermState
      unsigned int report_focus:1;
    } mode;
  
@@ -376,7 +376,7 @@ index 0c3f0cb..c343786 100644
    VTermEncodingInstance encoding[4], encoding_utf8;
    int gl_set, gr_set, gsingle_set;
  
-@@ -279,6 +290,8 @@ void vterm_state_setpen(VTermState *state, const long args[], int argcount);
+@@ -280,6 +291,8 @@ void vterm_state_setpen(VTermState *state, const long args[], int argcount);
  int  vterm_state_getpen(VTermState *state, long args[], int argcount);
  void vterm_state_savepen(VTermState *state, int save);
  

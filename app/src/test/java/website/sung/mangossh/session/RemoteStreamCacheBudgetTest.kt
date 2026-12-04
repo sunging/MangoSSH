@@ -102,6 +102,33 @@ class RemoteStreamCacheBudgetTest {
         assertEquals(4, allocations.size)
     }
 
+    @Test fun allocationOutOfMemoryDoesNotLeakLoadingCapacity() {
+        var failOnce = true
+        val budget = RemoteStreamCacheBudget(
+            configuredBytes = 2L * BLOCK,
+            ceilingBytes = 2L * BLOCK,
+            blockBytes = BLOCK,
+            allocate = {
+                if (failOnce) {
+                    failOnce = false
+                    throw OutOfMemoryError("synthetic")
+                }
+                ByteBuffer.allocate(it)
+            },
+        )
+        try {
+            budget.acquire()
+            org.junit.Assert.fail("Expected OutOfMemoryError")
+        } catch (_: OutOfMemoryError) {
+        }
+        val first = budget.acquire()
+        val second = budget.acquire()
+        val owner = owner(budget)
+        budget.register(owner, 0L, first, BLOCK)
+        budget.register(owner, 1L, second, BLOCK)
+        assertEquals(2L * BLOCK, budget.usage.value.usedBytes)
+    }
+
     private fun fill(budget: RemoteStreamCacheBudget, owner: RemoteStreamCache, index: Long) {
         budget.register(owner, index, budget.acquire(), BLOCK)
     }

@@ -1,14 +1,30 @@
 package website.sung.mangossh.data.vault
 
 /** RSA signature names identify the same public-key format; this never changes negotiation policy. */
-private fun keyFamily(algorithm: String): String = when (algorithm) {
+internal fun hostKeyFamily(algorithm: String): String = when (algorithm) {
     "rsa-sha2-256", "rsa-sha2-512" -> "ssh-rsa"
     else -> algorithm
 }
 
+internal fun TrustedHostKey.hostKeySlot(): Triple<String, Int, String> =
+    Triple(hostname, port, hostKeyFamily(algorithm))
+
+/** Duplicate records for one exact algorithm are invalid even if their key blobs agree. */
+internal fun validateHostKeyAlgorithms(known: List<TrustedHostKey>) {
+    if (known.distinctBy { Triple(it.hostname, it.port, it.algorithm) }.size != known.size) {
+        throw BackupException(BackupFailure.INVALID)
+    }
+}
+
+/** Keeps the first alias for each public key while preserving disagreements in a family. */
+internal fun normalizeHostKeyAliases(known: List<TrustedHostKey>): List<TrustedHostKey> {
+    validateHostKeyAlgorithms(known)
+    return known.distinctBy { it.hostKeySlot() to it.keyBlobBase64 }
+}
+
 /** Trust stays scoped to the exact endpoint and public-key family, independently of signature choice. */
 internal fun TrustedHostKey.sameHostKeySlot(hostname: String, port: Int, algorithm: String): Boolean =
-    this.hostname == hostname && this.port == port && keyFamily(this.algorithm) == keyFamily(algorithm)
+    this.hostname == hostname && this.port == port && hostKeyFamily(this.algorithm) == hostKeyFamily(algorithm)
 
 /** Conflicting historical aliases require confirmation; matching one stale alias must not allow rollback. */
 internal fun isTrustedHostKey(known: List<TrustedHostKey>, hostname: String, port: Int,
@@ -23,7 +39,7 @@ internal fun replaceTrustedHostKey(known: List<TrustedHostKey>, approved: Truste
 
 /** Key families with at least one trusted key at this endpoint. */
 internal fun trustedHostKeyFamilies(known: List<TrustedHostKey>, hostname: String, port: Int): Set<String> =
-    known.filter { it.hostname == hostname && it.port == port }.mapTo(mutableSetOf()) { keyFamily(it.algorithm) }
+    known.filter { it.hostname == hostname && it.port == port }.mapTo(mutableSetOf()) { hostKeyFamily(it.algorithm) }
 
 /**
  * Moves host-key algorithms of [trustedFamilies] to the front of [algorithms], keeping
@@ -32,7 +48,7 @@ internal fun trustedHostKeyFamilies(known: List<TrustedHostKey>, hostname: Strin
  */
 internal fun preferTrustedHostKeyAlgorithms(algorithms: String, trustedFamilies: Set<String>): String {
     if (trustedFamilies.isEmpty()) return algorithms
-    val (trusted, other) = algorithms.split(',').partition { keyFamily(it) in trustedFamilies }
+    val (trusted, other) = algorithms.split(',').partition { hostKeyFamily(it) in trustedFamilies }
     return (trusted + other).joinToString(",")
 }
 

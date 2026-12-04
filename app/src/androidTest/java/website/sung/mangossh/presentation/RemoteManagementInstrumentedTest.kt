@@ -24,7 +24,7 @@ class RemoteManagementInstrumentedTest {
 
     @Composable private fun Browser(value: RemoteBrowserUiState, onSelect: (String) -> Unit = {}, onEdit: (String) -> Unit = {},
         onOperation: (RemoteOperationRequest) -> Unit = {}) {
-        RemoteFileBrowserScreen(value, {}, {}, {}, {}, {}, { _, _, _ -> }, { _, _, _ -> }, { _, _ -> }, { _, _ -> }, {}, {},
+        RemoteFileBrowserScreen(value, {}, {}, {}, {}, {}, { _, _, _ -> }, { _, _, _ -> }, { _, _, _ -> }, { _, _, _ -> }, {}, {},
             onEditText = onEdit, onToggleSelection = onSelect, onOperation = onOperation)
     }
 

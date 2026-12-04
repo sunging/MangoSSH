@@ -29,7 +29,7 @@ internal fun rememberSettingsCallbacks(
     tsnetDeviceActions: TsnetDeviceActions,
 ): SettingsCallbacks {
     val context = LocalContext.current
-    return remember(viewModel, onSetAppLanguage, onRemoveSnippet, tsnetDeviceActions) {
+    return remember(viewModel, context, onSetAppLanguage, onRemoveSnippet, tsnetDeviceActions) {
         SettingsCallbacks(
             appearance = AppearanceSettingsCallbacks(
                 onSetLanguage = onSetAppLanguage,
@@ -47,6 +47,7 @@ internal fun rememberSettingsCallbacks(
                 onSetAutoDetectUrls = viewModel::setTerminalAutoDetectUrls,
                 onSetKeepScreenOn = viewModel::setTerminalKeepScreenOn,
                 onSetMaxPinchZoomScale = viewModel::setTerminalMaxPinchZoomScale,
+                onSetPasteConfirmationMode = viewModel::setTerminalPasteConfirmationMode,
             ),
             shortcuts = ShortcutSettingsCallbacks(
                 onSaveShortcuts = viewModel::saveTerminalShortcuts,
@@ -69,6 +70,7 @@ internal fun rememberSettingsCallbacks(
                 onSetAutoLockDelay = viewModel::setAutoLockDelay,
                 onSetReauthentication = viewModel::setReauthentication,
                 onClearEditorDrafts = viewModel::clearEditorDrafts,
+                onSetBlockScreenshots = viewModel::setBlockScreenshots,
             ),
             backup = BackupSettingsCallbacks(
                 onSaveWebDav = viewModel::saveWebDavConfig,

@@ -197,7 +197,11 @@ android {
     ndkVersion = nativeConfig["ndk"].toString()
     nativeNdk.agpPath()?.let { ndkPath = it }
     namespace = "website.sung.mangossh"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "website.sung.mangossh"
@@ -255,7 +259,10 @@ android {
             optimization {
                 enable = true
             }
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
     compileOptions {

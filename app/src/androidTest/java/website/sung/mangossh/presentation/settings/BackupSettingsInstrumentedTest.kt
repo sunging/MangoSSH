@@ -48,7 +48,7 @@ class BackupSettingsInstrumentedTest {
         export: (String?, Boolean, Boolean) -> Unit = { _, _, _ -> },
         commit: (ImportDecision) -> Unit = {},
     ) = BackupSettingsCallbacks(
-        onSaveWebDav = { _, _, _, _ -> }, onClearWebDav = {}, onPrepareExport = export,
+        onSaveWebDav = { _, _, _, _, _ -> }, onClearWebDav = {}, onPrepareExport = export,
         onWriteExport = {}, onImport = { _, _, _ -> }, onUpload = { _, _ -> }, onDownloadAndImport = { _, _ -> },
         onCommit = commit, onCancel = {}, onConfirmUpload = {}, onHistory = {}, onRestore = { _, _ -> }, onForget = {}, onRefresh = {},
     )
@@ -123,7 +123,7 @@ class BackupSettingsInstrumentedTest {
     @Test fun configuredManagementRowsRouteToTheirOwnSource() {
         val events = mutableListOf<String>()
         compose.setContent { MaterialTheme {
-            BackupSettingsPage(BackupSettingsState(VaultStatus.Ready, WebDavConfig("", "", ""),
+            BackupSettingsPage(BackupSettingsState(VaultStatus.Ready, WebDavSummary("", "", "mangossh-vault.mssh", false),
                 BackupOperationState(rememberedManual = true, rememberedRemote = true)), callbacks().copy(
                 onHistory = { events += "history:$it" }, onForget = { events += "forget:$it" }, onClearWebDav = { events += "remove" },
             ))
@@ -143,7 +143,7 @@ class BackupSettingsInstrumentedTest {
     @Test fun removingWebDavRequiresConfirmationAndCancelPreservesConfiguration() {
         var removals = 0
         compose.setContent { MaterialTheme {
-            BackupSettingsPage(BackupSettingsState(VaultStatus.Ready, WebDavConfig("", "", "")),
+            BackupSettingsPage(BackupSettingsState(VaultStatus.Ready, WebDavSummary("", "", "mangossh-vault.mssh", false)),
                 callbacks().copy(onClearWebDav = { removals++ }))
         } }
         compose.onNodeWithText(text(R.string.backup_remove_webdav)).performScrollTo().performClick()
@@ -158,11 +158,38 @@ class BackupSettingsInstrumentedTest {
         compose.runOnIdle { assertEquals(1, removals) }
     }
 
+    @Test fun webDavEditorOffersKeepAndExplicitClearOnlyForTheSameAccount() {
+        val site = "https://${UUID.randomUUID()}.invalid"
+        val saved = WebDavSummary("$site/team", UUID.randomUUID().toString(), hasPassword = true)
+        val edits = mutableListOf<String?>()
+        compose.setContent { MaterialTheme {
+            BackupSettingsPage(BackupSettingsState(VaultStatus.Ready, saved), callbacks().copy(
+                onSaveWebDav = { _, _, password, _, save ->
+                    edits += password
+                    if (save.begin()) save.finish(null)
+                },
+            ))
+        } }
+        fun open() = compose.onNodeWithText(text(R.string.backup_edit_webdav)).performScrollTo().performClick()
+        fun submit() = compose.onNodeWithText(text(R.string.common_save)).performClick()
+        open()
+        compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("$site:443/archive")
+        submit()
+        open()
+        compose.onNodeWithText(text(R.string.authentication_clear_password)).performScrollTo().performClick()
+        submit()
+        open()
+        compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("$site:8443/archive")
+        compose.onNodeWithText(text(R.string.authentication_clear_password)).assertDoesNotExist()
+        submit()
+        compose.runOnIdle { assertEquals(listOf(null, "", null), edits) }
+    }
+
     @Test fun removalConfirmationIsDisabledIfAnOperationStarts() {
         val operation = mutableStateOf(BackupOperationState())
         var removals = 0
         compose.setContent { MaterialTheme {
-            BackupSettingsPage(BackupSettingsState(VaultStatus.Ready, WebDavConfig("", "", ""), operation.value),
+            BackupSettingsPage(BackupSettingsState(VaultStatus.Ready, WebDavSummary("", "", "mangossh-vault.mssh", false), operation.value),
                 callbacks().copy(onClearWebDav = { removals++ }))
         } }
         compose.onNodeWithText(text(R.string.backup_remove_webdav)).performScrollTo().performClick()
@@ -175,7 +202,7 @@ class BackupSettingsInstrumentedTest {
     @Test fun uploadAndDownloadUseSavedRemotePassphrase() {
         val events = mutableListOf<String>()
         compose.setContent { MaterialTheme {
-            BackupSettingsPage(BackupSettingsState(VaultStatus.Ready, WebDavConfig("", "", ""),
+            BackupSettingsPage(BackupSettingsState(VaultStatus.Ready, WebDavSummary("", "", "mangossh-vault.mssh", false),
                 BackupOperationState(rememberedRemote = true)), callbacks().copy(
                 onUpload = { password, remember -> assertNull(password); assertFalse(remember); events += "upload" },
                 onDownloadAndImport = { password, remember -> assertNull(password); assertFalse(remember); events += "download" },
@@ -192,7 +219,7 @@ class BackupSettingsInstrumentedTest {
     @Test fun emptyHistoryKeepsTheSelectedSourceTitle() {
         val operation = mutableStateOf(BackupOperationState())
         compose.setContent { MaterialTheme {
-            BackupSettingsPage(BackupSettingsState(VaultStatus.Ready, WebDavConfig("", "", ""), operation.value), callbacks().copy(
+            BackupSettingsPage(BackupSettingsState(VaultStatus.Ready, WebDavSummary("", "", "mangossh-vault.mssh", false), operation.value), callbacks().copy(
                 onHistory = { operation.value = BackupOperationState(history = emptyList()) },
                 onCancel = { operation.value = BackupOperationState() },
             ))
@@ -306,7 +333,7 @@ class BackupSettingsInstrumentedTest {
 
     @Test fun busyStateDisablesManagementAndShowsStatusAboveActions() {
         compose.setContent { MaterialTheme {
-            BackupSettingsPage(BackupSettingsState(VaultStatus.Ready, WebDavConfig("", "", ""),
+            BackupSettingsPage(BackupSettingsState(VaultStatus.Ready, WebDavSummary("", "", "mangossh-vault.mssh", false),
                 BackupOperationState(phase = BackupPhase.UPLOADING, rememberedManual = true, rememberedRemote = true)), callbacks())
         } }
         compose.onNodeWithTag("backup_status").assertIsDisplayed()
@@ -374,7 +401,7 @@ class BackupSettingsInstrumentedTest {
                     LocalDensity provides viewportDensity) {
                     MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
                         Surface(Modifier.width(width.dp).height(height.dp)) {
-                            BackupSettingsPage(BackupSettingsState(VaultStatus.Ready, WebDavConfig("", "", "")), callbacks())
+                            BackupSettingsPage(BackupSettingsState(VaultStatus.Ready, WebDavSummary("", "", "mangossh-vault.mssh", false)), callbacks())
                         }
                     }
                 }

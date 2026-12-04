@@ -196,7 +196,7 @@ class LockRegressionActivity : AppCompatActivity() {
                             else -> {
                                 val operation by model.backup.state.collectAsState()
                                 BackupSettingsPage(BackupSettingsState(VaultStatus.Ready, null, operation), BackupSettingsCallbacks(
-                                    { _, _, _, _ -> }, {}, { password, remember, config -> model.backup.prepareExport(password, remember, config) },
+                                    { _, _, _, _, _ -> }, {}, { password, remember, config -> model.backup.prepareExport(password, remember, config) },
                                     model::saved, { uri, password, remember -> model.backup.importFile(uri, password, remember) },
                                     { _, _ -> }, { _, _ -> }, model.backup::commit, model.backup::cancel, {}, {}, { _, _ -> }, {}, {}))
                             }

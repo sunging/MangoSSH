@@ -83,6 +83,24 @@ PUSH "\e[1:2c"
 PUSH "\e[678d"
   csi 0x64 678
 
+!CSI maximum numeric argument
+PUSH "\e[2147483646m"
+  csi 0x6d 2147483646
+
+!CSI numeric arguments cannot become the missing-argument sentinel
+PUSH "\e[2147483647m"
+  csi 0x6d 2147483646
+
+!CSI long numeric argument is clamped without affecting subsequent parameters
+PUSH "\e[999999999999999999999999999999999999999999999999999999999999;3mOK"
+  csi 0x6d 2147483646,3
+  text 0x4f, 0x4b
+
+!CSI long numeric subparameter across writes
+PUSH "\e[38:5:999999999999999999"
+PUSH "999999999999999999999999999999999999999999999999999999;1m"
+  csi 0x6d 38+,5+,2147483646,1
+
 !CSI leading zero
 PUSH "\e[007e"
   csi 0x65 7
@@ -104,6 +122,35 @@ PUSH "A\e[8mB"
   text 0x41
   csi 0x6d 8
   text 0x42
+
+!All sixteen CSI parameters are retained
+PUSH "\e[1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16m"
+  csi 0x6d 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16
+
+!Excess CSI parameters are discarded without modifying the final stored value
+PUSH "\e[1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;1"
+PUSH "6;"
+PUSH "17:18;19m\e[20m"
+  csi 0x6d 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16
+  csi 0x6d 20
+
+!The final retained CSI subparameter does not continue into discarded input
+PUSH "\e[1:2:3:4:5:6:7:8:9:10:11:12:13:14:15:16:17m"
+  csi 0x6d 1+,2+,3+,4+,5+,6+,7+,8+,9+,10+,11+,12+,13+,14+,15+,16
+
+!Excess empty CSI parameters are discarded
+PUSH "\e[;;;;;;;;;;;;;;;;;;;;;mOK"
+  csi 0x6d *,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*
+  text 0x4f, 0x4b
+
+!Excess CSI subparameters are discarded
+PUSH "\e[:::::::::::::::::::::mOK"
+  csi 0x6d *+,*+,*+,*+,*+,*+,*+,*+,*+,*+,*+,*+,*+,*+,*+,*
+  text 0x4f, 0x4b
+
+!CAN recovers from ignored CSI
+PUSH "\e[;;;;;;;;;;;;;;;;;;;;;\x18OK"
+  text 0x4f, 0x4b
 
 !Split write
 PUSH "\e"

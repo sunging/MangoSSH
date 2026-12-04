@@ -64,7 +64,7 @@ class RemoteBrowserChromeInstrumentedTest {
     @Composable
     private fun Browser(value: RemoteBrowserUiState, onNavigate: (String) -> Unit = {}, onRefresh: () -> Unit = {}) {
         RemoteFileBrowserScreen(value, onNavigate, {}, {}, onRefresh, {}, { _, _, _ -> }, { _, _, _ -> },
-            { _, _ -> }, { _, _ -> }, {}, {})
+            { _, _, _ -> }, { _, _, _ -> }, {}, {})
     }
 
     private fun breadcrumbScroll() = compose.onNodeWithTag("remote-breadcrumbs")

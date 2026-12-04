@@ -48,6 +48,24 @@ class CryptoPolicyEnforcementTest {
     }
 
     @Test
+    fun `security keys remain available for external authentication without being offered as host keys`() {
+        val securityKeyAlgorithms = setOf(
+            "sk-ssh-ed25519@openssh.com",
+            "sk-ecdsa-sha2-nistp256@openssh.com",
+            "sk-ssh-ed25519-cert-v01@openssh.com",
+            "sk-ecdsa-sha2-nistp256-cert-v01@openssh.com",
+        )
+        val defaultHostKeys = SshClientConfig.Builder().hostKeyAlgorithms.split(',')
+        assertTrue(defaultHostKeys.none { it in securityKeyAlgorithms })
+        for (preset in CryptoPolicyPreset.entries) {
+            val policy = SshCryptoPolicy.resolve(preset)
+            assertTrue(policy.algorithms.getValue(AlgorithmCategory.HOST_KEY).none { it in securityKeyAlgorithms })
+        }
+        val defaultUserKeys = SshCryptoPolicy.resolve().algorithms.getValue(AlgorithmCategory.PUBKEY)
+        assertTrue(defaultUserKeys.containsAll(securityKeyAlgorithms))
+    }
+
+    @Test
     fun `FUTURE refuses a classical only server`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val (client, remote) = PipedTransport.create()

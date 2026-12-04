@@ -159,24 +159,28 @@ internal class SftpRemoteOperationBackend(
                 node.requireSame(client.snapshot(node.path))
                 val input = client.open(node.path)
                 try {
+                    val sourceWindows = platform.resolve(node.path) == RemotePlatform.WINDOWS
+                    val destinationWindows = platform.resolve(destination) == RemotePlatform.WINDOWS
                     RemoteStagingIdentity.requireMatches(node.path, node.attributes, client.fstat(input), client.lstat(node.path),
-                        platform == RemotePlatform.WINDOWS)
+                        sourceWindows)
                     val reserved = client.lstat(temporary)
                     val output = client.open(temporary, write = true)
                     try {
                         val opened = client.fstat(output)
                         val named = client.lstat(temporary)
-                        RemoteStagingIdentity.requireMatches(temporary, reserved, opened, named, platform == RemotePlatform.WINDOWS)
-                        if (platform != RemotePlatform.WINDOWS) RemoteStagingIdentity.requirePrivateMode(reserved, opened, named)
-                        var offset = 0L
-                        while (control.shouldContinue()) {
-                            val bytes = client.read(input, offset, RemoteFileClient.SFTP_CHUNK_BYTES) ?: break
-                            if (bytes.isEmpty()) throw SourceChangedException()
+                        RemoteStagingIdentity.requireMatches(temporary, reserved, opened, named, destinationWindows)
+                        if (!destinationWindows) RemoteStagingIdentity.requirePrivateMode(reserved, opened, named)
+                        val offset = SftpPipeline.read(
+                            RemoteFileClient.SFTP_PIPELINE_DEPTH,
+                            RemoteFileClient.SFTP_CHUNK_BYTES,
+                            0L,
+                            readAt = { at, count -> client.read(input, at, count) },
+                            shouldContinue = control::shouldContinue,
+                        ) { bytes, reached ->
                             try {
-                                client.write(output, offset, bytes)
+                                client.write(output, reached - bytes.size, bytes)
                                 hash.update(bytes)
-                                offset += bytes.size
-                                if (node.attributes.size != null && offset > node.attributes.size) throw SourceChangedException()
+                                if (node.attributes.size != null && reached > node.attributes.size) throw SourceChangedException()
                                 progress(bytes.size.toLong())
                                 control.progressed()
                             } finally { bytes.fill(0) }

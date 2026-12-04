@@ -21,8 +21,6 @@
 #include <termios.h>
 #include <unistd.h>
 
-extern char** environ;
-
 namespace {
 
 constexpr char kLogTag[] = "MangoSSH";
@@ -117,6 +115,21 @@ std::string jstringToUtf8(JNIEnv* env, jstring value) {
     return result;
 }
 
+void secureZero(std::string& value) {
+    if (value.empty()) {
+        return;
+    }
+    volatile unsigned char* ptr = reinterpret_cast<volatile unsigned char*>(&value[0]);
+    for (size_t i = 0; i < value.size(); ++i) {
+        ptr[i] = 0;
+    }
+}
+
+void reapChild(pid_t pid) {
+    while (waitpid(pid, nullptr, 0) == -1 && errno == EINTR) {
+    }
+}
+
 bool configurePtySize(int fd, int columns, int rows) {
     winsize size{};
     size.ws_col = static_cast<unsigned short>(columns);
@@ -147,14 +160,56 @@ Java_website_sung_mangossh_session_MoshPtyNative_start(
     }
 
     std::string executable = jstringToUtf8(env, executableValue);
-    std::string host = jstringToUtf8(env, hostValue);
-    std::string key = jstringToUtf8(env, keyValue);
-    std::string terminal = jstringToUtf8(env, terminalValue);
-    std::string terminfoDirectory = jstringToUtf8(env, terminfoDirectoryValue);
     if (env->ExceptionCheck()) {
         return nullptr;
     }
-    const auto wipeKey = [&key]() { std::fill(key.begin(), key.end(), '\0'); };
+    std::string host = jstringToUtf8(env, hostValue);
+    if (env->ExceptionCheck()) {
+        return nullptr;
+    }
+    std::string key = jstringToUtf8(env, keyValue);
+    if (env->ExceptionCheck()) {
+        secureZero(key);
+        return nullptr;
+    }
+    std::string terminal = jstringToUtf8(env, terminalValue);
+    if (env->ExceptionCheck()) {
+        secureZero(key);
+        return nullptr;
+    }
+    std::string terminfoDirectory = jstringToUtf8(env, terminfoDirectoryValue);
+    if (env->ExceptionCheck()) {
+        secureZero(key);
+        return nullptr;
+    }
+
+    // Pass only the settings used by the packaged client. The Android linker
+    // resolves its system libraries directly, and other threads can change environ.
+    // Prepare every string before fork so the child only performs PTY setup and exec.
+    const std::string portText = std::to_string(port);
+    std::string keyEnv = "MOSH_KEY=" + key;
+    const std::string terminalEnv = "TERM=" + terminal;
+    const std::string terminfoEnv = "TERMINFO=" + terminfoDirectory;
+    char localeEnv[] = "LANG=C.UTF-8";
+    char* const environment[] = {
+        const_cast<char*>(keyEnv.c_str()),
+        const_cast<char*>(terminalEnv.c_str()),
+        const_cast<char*>(terminfoEnv.c_str()),
+        localeEnv,
+        nullptr,
+    };
+
+    char* const arguments[] = {
+        const_cast<char*>(executable.c_str()),
+        const_cast<char*>(host.c_str()),
+        const_cast<char*>(portText.c_str()),
+        nullptr,
+    };
+
+    const auto wipeKey = [&key, &keyEnv]() {
+        secureZero(key);
+        secureZero(keyEnv);
+    };
 
     int masterFd = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (masterFd == -1) {
@@ -232,28 +287,13 @@ Java_website_sung_mangossh_session_MoshPtyNative_start(
             _exit(126);
         }
 
-        if (setenv("MOSH_KEY", key.c_str(), 1) != 0 ||
-            setenv("TERM", terminal.c_str(), 1) != 0 ||
-            setenv("TERMINFO", terminfoDirectory.c_str(), 1) != 0 ||
-            setenv("LANG", "C.UTF-8", 1) != 0) {
-            const int error = errno;
-            writeAll(errorPipe[1], &error, sizeof(error));
-            _exit(126);
-        }
-
-        const std::string portText = std::to_string(port);
-        char* const arguments[] = {
-            const_cast<char*>(executable.c_str()),
-            const_cast<char*>(host.c_str()),
-            const_cast<char*>(portText.c_str()),
-            nullptr,
-        };
-        execve(executable.c_str(), arguments, environ);
+        execve(executable.c_str(), arguments, environment);
         const int error = errno;
         writeAll(errorPipe[1], &error, sizeof(error));
         _exit(127);
     }
 
+    wipeKey();
     closeFd(errorPipe[1]);
     int childError = 0;
     bool reachedEnd = false;
@@ -264,21 +304,19 @@ Java_website_sung_mangossh_session_MoshPtyNative_start(
         const int error = readSucceeded ? childError : readError;
         closeFd(masterFd);
         kill(childPid, SIGTERM);
-        waitpid(childPid, nullptr, 0);
-        wipeKey();
+        reapChild(childPid);
         errno = error;
         throwIOException(env, "execve mosh-client");
         return nullptr;
     }
 
-    wipeKey();
     logInfo("mosh.pty.started");
     const jlong values[] = {static_cast<jlong>(masterFd), static_cast<jlong>(childPid)};
     jlongArray result = env->NewLongArray(2);
     if (result == nullptr) {
         closeFd(masterFd);
-        kill(childPid, SIGTERM);
-        waitpid(childPid, nullptr, 0);
+        kill(childPid, SIGKILL);
+        reapChild(childPid);
         return nullptr;
     }
     env->SetLongArrayRegion(result, 0, 2, values);

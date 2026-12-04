@@ -62,6 +62,7 @@ struct VTermState
 
   const VTermStateCallbacks *callbacks;
   void *cbdata;
+  bool callbacks_has_premove;
 
   const VTermStateFallbacks *fallbacks;
   void *fbdata;
@@ -226,6 +227,7 @@ struct VTerm
         char leader[CSI_LEADER_MAX];
 
         int argi;
+        bool args_overflow;
         long args[CSI_ARGS_MAX];
       } csi;
       struct {
