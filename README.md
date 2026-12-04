@@ -105,16 +105,17 @@ MangoSSH is built in two flavors from the same source:
 
 ## Building from source
 
-```text
-git clone https://github.com/sunging/MangoSSH.git
+```sh
+git clone --recurse-submodules https://github.com/sunging/MangoSSH.git
 cd MangoSSH
-git submodule update --init --recursive
-gradlew.bat :app:assembleGithubDebug
 ```
 
-Use JDK 17 and an Android SDK. Building the native Mosh client needs a Linux
-x86_64 host (WSL works on Windows). See [Building MangoSSH](docs/building.md)
-for the native build, 16 KiB page-size checks, and the offline F-Droid build.
+Install a full JDK 17 and the Android SDK, then
+[prepare the native dependencies](docs/building.md#prepare-inputs-network-enabled).
+The Mosh and tsnet build tools need Linux x86_64, which can run under WSL on
+Windows. After setup, build the GitHub debug APK with
+`./gradlew :app:assembleGithubDebug` on Linux or
+`.\gradlew.bat :app:assembleGithubDebug` in Windows PowerShell.
 
 ## Documentation
 
@@ -133,9 +134,8 @@ for the native build, 16 KiB page-size checks, and the offline F-Droid build.
 
 ## Contributing
 
-Read [AGENTS.md](AGENTS.md) before opening a pull request. It covers the
-architecture, secret-handling rules, string-resource requirements, the
-verification commands, and the Conventional Commits workflow.
+The [contribution guide](CONTRIBUTING.md) covers reporting issues, setting up a
+development checkout, verifying changes, and opening a pull request.
 
 ## License
 

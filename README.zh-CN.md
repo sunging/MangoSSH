@@ -85,14 +85,12 @@ MangoSSH 由同一份源码构建出两个版本：
 
 ## 从源码构建
 
-```text
-git clone https://github.com/sunging/MangoSSH.git
+```sh
+git clone --recurse-submodules https://github.com/sunging/MangoSSH.git
 cd MangoSSH
-git submodule update --init --recursive
-gradlew.bat :app:assembleGithubDebug
 ```
 
-需要 JDK 17 和 Android SDK。构建原生 Mosh 客户端需要 Linux x86_64 环境（Windows 上可使用 WSL）。原生构建、16 KiB 页面大小校验和离线 F-Droid 构建见 [Building MangoSSH](docs/building.md)（英文）。
+安装完整的 JDK 17 和 Android SDK，并[准备原生依赖](docs/building.md#prepare-inputs-network-enabled)。Mosh 和 tsnet 的构建工具需要 Linux x86_64 环境，Windows 上可使用 WSL。准备完成后，在 Linux 上运行 `./gradlew :app:assembleGithubDebug`，或在 Windows PowerShell 中运行 `.\gradlew.bat :app:assembleGithubDebug`，即可构建 GitHub 调试版 APK。
 
 ## 文档
 
@@ -108,7 +106,7 @@ gradlew.bat :app:assembleGithubDebug
 
 ## 参与贡献
 
-提交 Pull Request 前请阅读 [AGENTS.md](AGENTS.md)，其中包括架构说明、机密信息处理规则、字符串资源要求、验证命令和 Conventional Commits 提交规范。
+[贡献指南](CONTRIBUTING.zh-CN.md)介绍如何反馈问题、准备开发环境、验证改动和提交 Pull Request。
 
 ## 许可证
 
