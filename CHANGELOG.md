@@ -17,7 +17,6 @@
 * hide terminal keyboard when returning to hosts ([#63](https://github.com/sunging/MangoSSH/issues/63)) ([7d4fe34](https://github.com/sunging/MangoSSH/commit/7d4fe3458be8c9f7d6e67b43373e87a7642c7dcc))
 * **import:** isolate malformed SSH config host sections ([ece599c](https://github.com/sunging/MangoSSH/commit/ece599c7de510a3da6fbd76a56044ba96d7701e4))
 * **mosh:** pass an explicit environment to the native client ([0f76ea2](https://github.com/sunging/MangoSSH/commit/0f76ea2685d53f2d328c5d84171e1eaf305a7747))
-* **notification:** use a separate icon for notifications ([7acbbe2](https://github.com/sunging/MangoSSH/commit/7acbbe263cc6ecb7c66b3d4122e8973076679dab))
 * **notification:** use a separate icon for notifications ([9221d6e](https://github.com/sunging/MangoSSH/commit/9221d6ec54913bd6c3e01c51d79b03037d7e2ce7))
 * **security,native:** harden app lock, mosh pty bridge, tsnet, backup and updater ([bd4aeb4](https://github.com/sunging/MangoSSH/commit/bd4aeb45ab62e78eb518c287d16e3329e90295d8))
 * **session:** resolve foreground service, forwarding, ssh and file-transfer races ([0b07a2b](https://github.com/sunging/MangoSSH/commit/0b07a2bbd524244c7522f638037c940ac1a88f61))
