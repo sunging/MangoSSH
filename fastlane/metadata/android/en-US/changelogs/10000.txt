@@ -1,0 +1,9 @@
+Choose when terminal pastes require confirmation.
+
+Use the new screen protection setting to block screenshots, screen recordings, and recent-app previews.
+
+Improved SSH, Mosh, embedded Tailscale, background port forwarding, and SFTP transfers.
+
+Improved PIN handling and how WebDAV backups reuse saved passwords.
+
+Fixed the keyboard staying visible after returning to the hosts list and added a dedicated notification icon.

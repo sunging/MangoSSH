@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.10.0](https://github.com/sunging/MangoSSH/compare/v0.9.0...v0.10.0) (2026-12-04)
+
+
+### Features
+
+* **security,ui:** add screen protection toggle, harden PIN/WebDAV UX and background forward recovery ([bd093ae](https://github.com/sunging/MangoSSH/commit/bd093aec3121de0cd743bec1bdc857b8006eef25))
+* **terminal:** make paste confirmation configurable ([dd6fbfa](https://github.com/sunging/MangoSSH/commit/dd6fbfa5d347299a31279290d354d84f0e211ccb)), closes [#64](https://github.com/sunging/MangoSSH/issues/64)
+
+
+### Bug Fixes
+
+* **browser:** retain upload selections across screen recreation ([dd3c70c](https://github.com/sunging/MangoSSH/commit/dd3c70c28562dca925286c0ba95b852e2e0f1147))
+* **cbssh:** drain forwarded data after a peer channel close ([ace1531](https://github.com/sunging/MangoSSH/commit/ace15315e25dcc7366e765f8cf8c9e065320dcab))
+* **cbssh:** harden packet logging, agent framing, crypto, timeouts and cleanup ([03bc413](https://github.com/sunging/MangoSSH/commit/03bc413d53554d2bb5a12e62021f51730f7982eb))
+* hide terminal keyboard when returning to hosts ([#63](https://github.com/sunging/MangoSSH/issues/63)) ([7d4fe34](https://github.com/sunging/MangoSSH/commit/7d4fe3458be8c9f7d6e67b43373e87a7642c7dcc))
+* **import:** isolate malformed SSH config host sections ([ece599c](https://github.com/sunging/MangoSSH/commit/ece599c7de510a3da6fbd76a56044ba96d7701e4))
+* **mosh:** pass an explicit environment to the native client ([0f76ea2](https://github.com/sunging/MangoSSH/commit/0f76ea2685d53f2d328c5d84171e1eaf305a7747))
+* **notification:** use a separate icon for notifications ([9221d6e](https://github.com/sunging/MangoSSH/commit/9221d6ec54913bd6c3e01c51d79b03037d7e2ce7))
+* **security,native:** harden app lock, mosh pty bridge, tsnet, backup and updater ([bd4aeb4](https://github.com/sunging/MangoSSH/commit/bd4aeb45ab62e78eb518c287d16e3329e90295d8))
+* **session:** resolve foreground service, forwarding, ssh and file-transfer races ([0b07a2b](https://github.com/sunging/MangoSSH/commit/0b07a2bbd524244c7522f638037c940ac1a88f61))
+* **termlib:** retain the complete sixteenth CSI parameter ([919c174](https://github.com/sunging/MangoSSH/commit/919c17437272ea721f8bff68f6798875fd0defdf))
+* **termlib:** update libvterm to termlib 0.3.15 and fix resize/close bugs ([86e0738](https://github.com/sunging/MangoSSH/commit/86e0738ea0bd3eeeb8492543ee34f0e7d7f3ff8d))
+* **transfers:** preserve staged data and recheck SAF destinations ([90781d1](https://github.com/sunging/MangoSSH/commit/90781d179eb8139edd6538921051f917c8a4a9b5))
+* **tsnet:** serialize backend lifecycle and recover cancelled retries ([9bf2414](https://github.com/sunging/MangoSSH/commit/9bf24140f423c8cc919091040d2b0346cb20df3b))
+* **ui,ci:** fix UI crashes/rotation bugs, enable R8 line numbers and isolate release signing ([c148d2b](https://github.com/sunging/MangoSSH/commit/c148d2ba66732387c06c7e85e90ef903004944c7))
+* **vault:** preserve conflicting legacy RSA host keys ([c39a832](https://github.com/sunging/MangoSSH/commit/c39a832adc2aff5e5687082c2ede1b95373ddca1))
+* **webdav:** scope saved passwords to the approved HTTPS account ([c5e67be](https://github.com/sunging/MangoSSH/commit/c5e67be6174206882655b0104d76a56e765ad7dd))
+
+
+### Performance Improvements
+
+* **session:** zero-alloc editor sizing, SFTP channel reuse/pipelining and cache throttling ([f32208f](https://github.com/sunging/MangoSSH/commit/f32208f6e5e76c1196a171d8ce333439239cb24f))
+
 ## [0.9.0](https://github.com/sunging/MangoSSH/compare/v0.8.2...v0.9.0) (2026-11-21)
 
 
