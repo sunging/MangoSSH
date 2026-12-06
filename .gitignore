@@ -1,7 +1,6 @@
 *.iml
 .gradle
-/.kotlin/
-/local.properties
+.kotlin/
 /.idea/
 .DS_Store
 /build
@@ -18,13 +17,13 @@ local.properties
 /app/release
 /app/github/
 /app/fdroid/
-/third_party/tailscale/.cache
 /third_party/termlib/build/
 /third_party/cbssh/build/
 /third_party/cbssh/protocol/build/
 /.tools/
 /.fdroid/
 /native/tsnetbridge/.build/
+/native/tsnetbridge/vendor/
 
 /app/build/
 /build-logic/build/

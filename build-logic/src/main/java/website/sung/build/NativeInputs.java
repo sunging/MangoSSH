@@ -29,14 +29,14 @@ public final class NativeInputs {
         return tree;
     }
 
-    /** Vendored Go inputs and every script hashed by build_tsnet, including notices. */
+    /** Go bridge sources, module locks, and scripts hashed by build_tsnet, including notices. */
     public static ConfigurableFileTree tsnet(Project root) {
         var tree = root.fileTree(root.getProjectDir());
         tree.include(
             "native/tsnetbridge/**",
             "tools/build-tsnet-android.sh", "tools/normalize-tsnet-aar.py",
             "tools/generate-tsnet-notices.py", "tools/lib/*.sh", "tools/patches/tailscale-*.patch"
-        ).exclude("native/tsnetbridge/.build/**");
+        ).exclude("native/tsnetbridge/.build/**", "native/tsnetbridge/vendor/**");
         return tree;
     }
 }
