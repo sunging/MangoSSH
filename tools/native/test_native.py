@@ -297,6 +297,49 @@ class NativeStateTests(unittest.TestCase):
         self.assertIn(f"-L{relocated}/lib", flags)
         self.assertNotIn(str(prefix), flags)
 
+    def test_vendor_audit_tracked_overlay_detects_drift(self):
+        import vendor_audit
+        upstream = self.root / "upstream"
+        local = self.root / "local"
+        (upstream / "src").mkdir(parents=True)
+        (local / "src").mkdir(parents=True)
+        (upstream / "src/a.kt").write_bytes(b"clean\n")
+        (upstream / "src/b.kt").write_bytes(b"base\n")
+        (upstream / "src/c.kt").write_bytes(b"removed\n")
+        (upstream / "LICENSE").write_bytes(b"Apache-2.0\n")
+        (local / "src/a.kt").write_bytes(b"clean\r\n")
+        (local / "src/b.kt").write_bytes(b"patched\r\n")
+        (local / "src/added.kt").write_bytes(b"added\n")
+        (local / "LICENSE").write_bytes(b"Apache-2.0\n")
+        run("git", "init", "-q", upstream)
+        run("git", "-C", upstream, "config", "user.email", "native-test@example.invalid")
+        run("git", "-C", upstream, "config", "user.name", "Native tests")
+        run("git", "-C", upstream, "add", ".")
+        run("git", "-C", upstream, "commit", "-qm", "upstream")
+        commit = run("git", "-C", upstream, "rev-parse", "HEAD")
+
+        manifest = {
+            "name": "fixture",
+            "version": "1.0.0",
+            "commit": commit,
+            "checkout": str(upstream),
+            "license": {"source": "LICENSE", "destination": str(local / "LICENSE")},
+            "trees": [{
+                "name": "src",
+                "mode": "tracked-overlay",
+                "source": "src",
+                "destination": str(local / "src"),
+                "localModified": ["b.kt"],
+                "localAdded": ["added.kt"],
+                "localRemoved": ["c.kt"],
+            }],
+        }
+        with mock.patch.object(vendor_audit, "ROOT", Path("/")):
+            vendor_audit.verify_component(manifest)
+            (local / "src/a.kt").write_bytes(b"unlisted edit\n")
+            with self.assertRaisesRegex(ValueError, "unlisted"):
+                vendor_audit.verify_component(manifest)
+
     def test_verify_tsnet_api_detects_missing_member(self):
         spec = importlib.util.spec_from_file_location("verify_tsnet_api", ROOT / "tools/native/verify-tsnet-api.py")
         verifier = importlib.util.module_from_spec(spec)
