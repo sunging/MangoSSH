@@ -41,7 +41,7 @@ jobs:
           - language: c-cpp
             build-mode: none
           - language: go
-            build-mode: autobuild
+            build-mode: manual
           - language: java-kotlin
             build-mode: manual
           - language: python
@@ -59,6 +59,11 @@ jobs:
         with:
           go-version-file: native/tsnetbridge/go.mod
           cache: false
+
+      - name: Prepare Go bridge dependencies
+        if: matrix.language == 'go'
+        run: |
+          MANGOSSH_GO_ROOT="$(go env GOROOT)" bash tools/fetch-tsnet-deps.sh
 
       - name: Set up JDK 17
         if: matrix.language == 'java-kotlin'
@@ -101,6 +106,20 @@ jobs:
             :third_party:termlib:compileDebugAndroidTestKotlin \
             :third_party:cbssh:testClasses \
             :third_party:cbssh:protocol:testClasses
+
+      - name: Build Go sources
+        if: matrix.language == 'go'
+        run: |
+          set -euo pipefail
+          source tools/lib/tsnet-version.sh
+          export GOMODCACHE="$PWD/.tools/go-mod-cache"
+          export GOTOOLCHAIN=local GOWORK=off GOPROXY=off GOSUMDB=off
+          trap 'rm -rf -- "$PWD/native/tsnetbridge/vendor"' EXIT
+          cd native/tsnetbridge
+          go mod vendor
+          chmod -R u+w vendor/tailscale.com
+          patch --batch --fuzz=0 --forward -p1 -d vendor/tailscale.com -i "$OLDPWD/$TSNET_PATCH_FILE"
+          go build -mod=vendor ./...
 
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@v4
