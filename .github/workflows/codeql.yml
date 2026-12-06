@@ -93,7 +93,7 @@ jobs:
       # Compile every Kotlin source set without Gradle's build cache or the
       # Kotlin daemon, so the CodeQL tracer observes each compiler invocation.
       - name: Build Java/Kotlin sources
-        if: matrix.build-mode == 'manual'
+        if: matrix.language == 'java-kotlin'
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon --no-build-cache --no-configuration-cache \
@@ -111,14 +111,15 @@ jobs:
         if: matrix.language == 'go'
         run: |
           set -euo pipefail
+          REPO_ROOT="$PWD"
           source tools/lib/tsnet-version.sh
-          export GOMODCACHE="$PWD/.tools/go-mod-cache"
+          export GOMODCACHE="$REPO_ROOT/.tools/go-mod-cache"
           export GOTOOLCHAIN=local GOWORK=off GOPROXY=off GOSUMDB=off
-          trap 'rm -rf -- "$PWD/native/tsnetbridge/vendor"' EXIT
+          trap 'rm -rf -- "$REPO_ROOT/native/tsnetbridge/vendor"' EXIT
           cd native/tsnetbridge
           go mod vendor
           chmod -R u+w vendor/tailscale.com
-          patch --batch --fuzz=0 --forward -p1 -d vendor/tailscale.com -i "$OLDPWD/$TSNET_PATCH_FILE"
+          patch --batch --fuzz=0 --forward -p1 -d vendor/tailscale.com -i "$REPO_ROOT/$TSNET_PATCH_FILE"
           go build -mod=vendor ./...
 
       - name: Perform CodeQL analysis
