@@ -297,6 +297,42 @@ class NativeStateTests(unittest.TestCase):
         self.assertIn(f"-L{relocated}/lib", flags)
         self.assertNotIn(str(prefix), flags)
 
+    def test_verify_tsnet_api_detects_missing_member(self):
+        spec = importlib.util.spec_from_file_location("verify_tsnet_api", ROOT / "tools/native/verify-tsnet-api.py")
+        verifier = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(verifier)
+        sample_stub = """
+Compiled from "Tsnetbridge.java"
+public abstract class tsnetbridge.Tsnetbridge {
+  public static void touch();
+  public static tsnetbridge.Runtime newRuntime(java.lang.String);
+}
+"""
+        sample_aar_ok = """
+Compiled from "Tsnetbridge.java"
+public abstract class tsnetbridge.Tsnetbridge {
+  public static void touch();
+  public static native tsnetbridge.Runtime newRuntime(java.lang.String);
+}
+"""
+        sample_aar_missing = """
+Compiled from "Tsnetbridge.java"
+public abstract class tsnetbridge.Tsnetbridge {
+  public static void touch();
+}
+"""
+        api_jar = self.root / "api.jar"
+        aar = self.root / "bridge.aar"
+        api_jar.write_bytes(b"jar")
+        with zipfile.ZipFile(aar, "w") as archive:
+            archive.writestr("classes.jar", b"classes")
+        with mock.patch.object(verifier, "CLASSES", ("tsnetbridge.Tsnetbridge",)):
+            with mock.patch.object(verifier.subprocess, "check_output", side_effect=[sample_stub, sample_aar_ok]):
+                verifier.verify_api(api_jar, aar, "javap")
+            with mock.patch.object(verifier.subprocess, "check_output", side_effect=[sample_stub, sample_aar_missing]):
+                with self.assertRaisesRegex(ValueError, "missing from packaged AAR"):
+                    verifier.verify_api(api_jar, aar, "javap")
+
 
 if __name__ == "__main__":
     unittest.main()

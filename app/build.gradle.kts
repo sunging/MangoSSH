@@ -415,7 +415,10 @@ tasks.register("verifyReleaseVersion") {
 }
 
 dependencies {
-    implementation(files(embeddedTsnetAar).builtBy(buildEmbeddedTsnetAar))
+    compileOnly(project(":native:tsnetbridge-api"))
+    runtimeOnly(files(embeddedTsnetAar).builtBy(buildEmbeddedTsnetAar))
+    testCompileOnly(project(":native:tsnetbridge-api"))
+    androidTestCompileOnly(project(":native:tsnetbridge-api"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.material)

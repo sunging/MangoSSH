@@ -24,6 +24,7 @@ local.properties
 /.fdroid/
 /native/tsnetbridge/.build/
 /native/tsnetbridge/vendor/
+/native/tsnetbridge-api/build/
 
 /app/build/
 /build-logic/build/
