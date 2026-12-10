@@ -225,19 +225,23 @@ def javac_version(java: Path) -> str:
 
 def build_tsnet(args):
     ndk = ndk_home()
-    go_root = Path(os.environ.get("MANGOSSH_GO_ROOT", ROOT / ".tools/go/1.27.4")).resolve()
+    go_version = str(CONFIG["go"]["version"])
+    go_root = Path(os.environ.get("MANGOSSH_GO_ROOT", ROOT / f".tools/go/{go_version}")).resolve()
+    go_mod_cache = Path(os.environ.get("MANGOSSH_GO_MOD_CACHE", ROOT / ".tools/go-mod-cache")).resolve()
+    if not go_mod_cache.is_dir():
+        raise ValueError(f"Prepared Go module cache required at {go_mod_cache}; run tools/fetch-tsnet-deps.sh")
     java = Path(os.environ.get("JAVA_HOME", ""))
     if not java.is_absolute() or not (java / "bin/javac").is_file():
-        raise ValueError("JAVA_HOME must provide a Linux JDK 17")
+        raise ValueError(f"JAVA_HOME must provide a Linux JDK {CONFIG['javaMajor']}")
     java_version = javac_version(java)
-    if not java_version.startswith("javac 17."):
-        raise ValueError(f"JDK 17 required, found {java_version}")
+    if not java_version.startswith(f"javac {CONFIG['javaMajor']}."):
+        raise ValueError(f"JDK {CONFIG['javaMajor']} required, found {java_version}")
     sdk = Path(os.environ.get("ANDROID_HOME", os.environ.get("ANDROID_SDK_ROOT", "")))
     android_jar = sdk / f"platforms/android-{CONFIG['androidApi']}/android.jar"
     if not android_jar.is_file():
         raise ValueError(f"Install SDK platform android-{CONFIG['androidApi']} before building tsnet")
     source = ROOT / "native/tsnetbridge"
-    source_files = files(source, exclude={".build"})
+    source_files = files(source, exclude={".build", "vendor"})
     scripts = [ROOT / "tools/build-tsnet-android.sh", ROOT / "tools/normalize-tsnet-aar.py", ROOT / "tools/generate-tsnet-notices.py"]
     scripts += sorted((ROOT / "tools/lib").glob("*.sh"))
     scripts += sorted((ROOT / "tools/patches").glob("tailscale-*.patch"))
@@ -252,12 +256,13 @@ def build_tsnet(args):
     def build(work, install):
         env = deterministic_env()
         env.update(ANDROID_NDK_HOME=str(ndk), MANGOSSH_GO_ROOT=str(go_root),
+                   MANGOSSH_GO_MOD_CACHE=str(go_mod_cache),
                    ABIS=" ".join(args.abis), MANGOSSH_TSNET_WORK_DIR=str(work / "gomobile"),
                    MANGOSSH_GOBIN=str(work / "go-bin"), MANGOSSH_TSNET_OUTPUT_DIR=str(install),
                    MANGOSSH_NATIVE_STATE=str(args.state),
                    MANGOSSH_ANDROID_API=str(CONFIG["androidApi"]))
         execute(["bash", ROOT / "tools/build-tsnet-android.sh"], env, work / "build.log")
-        if files(source, exclude={".build"}) != source_files:
+        if files(source, exclude={".build", "vendor"}) != source_files:
             raise ValueError("tsnet sources changed during build")
         with zipfile.ZipFile(install / "mangossh-tsnet.aar") as archive:
             actual = {name.split("/")[1] for name in archive.namelist() if re.fullmatch(r"jni/[^/]+/libgojni\.so", name)}

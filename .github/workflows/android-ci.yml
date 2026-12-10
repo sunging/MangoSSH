@@ -125,6 +125,7 @@ jobs:
           python3 tools/check-ssh-migration.py \
             app/build/outputs/apk/github/debug/app-github-debug.apk \
             app/build/outputs/apk/fdroid/debug/app-fdroid-debug.apk
+          python3 tools/native/verify-tsnet-api.py
 
       # This is continuous delivery of an installable debug artifact. Tagged
       # production releases are signed by the dedicated release workflow.

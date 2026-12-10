@@ -38,10 +38,10 @@ sourceSets.main { java.srcDir(kaitai.flatMap { it.destination }) }
 
 dependencies {
     testImplementation(kotlin("test"))
-    api("io.kaitai:kaitai-struct-runtime:0.11")
-    kaitaiCompiler("io.kaitai:kaitai-struct-compiler_2.13:0.11")
-    testImplementation("org.junit.jupiter:junit-jupiter:6.1.3")
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher:6.1.3")
+    api(libs.kaitai.struct.runtime)
+    kaitaiCompiler(libs.kaitai.struct.compiler)
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
 }
 
 tasks.test { useJUnitPlatform() }

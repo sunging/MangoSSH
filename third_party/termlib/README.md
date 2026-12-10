@@ -1,12 +1,15 @@
 # ConnectBot termlib 0.3.15 (MangoSSH patch)
 
-This directory contains the Kotlin sources from ConnectBot termlib 0.3.14,
-with the native JNI and libvterm tree updated to upstream release 0.3.15
-(`7a50d641ec92ef164645af1f4e39d0bf1a86b480`, including libvterm r847 and the
-CSI argument bounds fixes). The upstream project is
+This directory contains the Kotlin and native JNI/libvterm sources from
+ConnectBot termlib 0.3.15 (`7a50d641ec92ef164645af1f4e39d0bf1a86b480`, including
+libvterm r847 and the CSI argument bounds fixes). The upstream project is
 <https://github.com/connectbot/termlib> and is licensed under Apache-2.0.
 Upstream's own unit, screenshot and benchmark tests are not vendored; the
 tests here cover MangoSSH's modifications.
+
+`upstream.json` tracks both the native patch queue and the exact set of locally
+added/modified Kotlin files (`python3 tools/native/vendor_audit.py verify termlib`
+and `python3 tools/native/vendor_audit.py diff termlib`).
 
 MangoSSH carries the following source modifications, kept additive to the
 upstream defaults so a future re-sync is a straightforward re-apply. Each
@@ -77,13 +80,14 @@ so none of these messages, which can include terminal state, are emitted.
 
 JNI and libvterm sources are imported from that same commit under `src/main/cpp`
 and built by AGP/CMake with NDK r27d. The Maven AAR is no longer a native input.
-`native-import.json` records the mapping and ordered patches:
+`upstream.json` records the mapping and ordered patches:
 `native-patches/android-build.patch` adds the r27 16 KiB linker options and
 path normalization; `native-patches/keyboard-protocols.patch` adds the legacy,
 xterm modifyOtherKeys and kitty "disambiguate" key encodings and their libvterm
 tests. `native-patches/screen-resize-size-arithmetic.patch` keeps screen resize
 allocation, row offsets and move lengths in `size_t` arithmetic. Verify with
-`python3 tools/native/termlib.py /path/to/pinned-upstream`; `--update` is an explicit
+`python3 tools/native/termlib.py /path/to/pinned-upstream` (or
+`python3 tools/native/vendor_audit.py verify termlib`); `--update` is an explicit
 source maintenance operation that replaces the imported native tree.
 
 libvterm carries its own MIT license under `src/main/cpp/libvterm/LICENSE`, also

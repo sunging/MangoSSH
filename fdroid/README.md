@@ -23,6 +23,21 @@ Use the existing `ncurses` srclib from `mirror/ncurses` at the locked 6.4 commit
 Set `MANGOSSH_MOSH_DEPS_DIR` to that directory before the offline Gradle
 build.
 
+Because `native/tsnetbridge/vendor/` is no longer committed in the repository,
+new `fdroiddata` build entries no longer need `scanignore` entries for
+`native/tsnetbridge/vendor/**/*.gz` and instead populate `.tools/go-mod-cache`
+during `build:` before `verify-sources`:
+
+```yaml
+    scanignore:
+      - third_party/mosh4android/src/fuzz/terminal_corpus
+      - third_party/mosh4android/src/fuzz/terminal_parser_corpus
+    build:
+      # ... after preparing $$go$$ in .tools/go/<version> ...
+      - bash tools/fetch-tsnet-deps.sh
+      - python3 tools/native/build.py verify-sources
+```
+
 The ignored `.fdroid/` directory (with a leading dot) is a local workspace for
 source downloads, fdroiddata checkouts, validation environments, and release
 artifacts. It is separate from this documentation directory and is not a

@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "name": "termlib",
+  "version": "0.3.15",
+  "repository": "https://github.com/connectbot/termlib.git",
+  "commit": "7a50d641ec92ef164645af1f4e39d0bf1a86b480",
+  "checkout": ".tools/termlib-source",
+  "license": {
+    "source": "LICENSE",
+    "destination": "third_party/termlib/LICENSE"
+  },
+  "extraLicenseChecks": [
+    {
+      "source": "third_party/termlib/src/main/cpp/libvterm/LICENSE",
+      "destination": "app/src/main/assets/licenses/MIT-libvterm.txt",
+      "fromUpstream": "lib/src/main/cpp/libvterm/LICENSE"
+    }
+  ],
+  "trees": [
+    {
+      "name": "native",
+      "mode": "patch-queue",
+      "source": "lib/src/main/cpp",
+      "destination": "third_party/termlib/src/main/cpp",
+      "patches": [
+        "third_party/termlib/native-patches/android-build.patch",
+        "third_party/termlib/native-patches/keyboard-protocols.patch",
+        "third_party/termlib/native-patches/altscreen-resize-scrollback.patch",
+        "third_party/termlib/native-patches/altscreen-resize-default-pen.patch",
+        "third_party/termlib/native-patches/screen-resize-size-arithmetic.patch",
+        "third_party/termlib/native-patches/csi-final-argument.patch"
+      ]
+    },
+    {
+      "name": "kotlin",
+      "mode": "tracked-overlay",
+      "source": "lib/src/main/java",
+      "destination": "third_party/termlib/src/main/java",
+      "localModified": [
+        "org/connectbot/terminal/AccessibilityOverlay.kt",
+        "org/connectbot/terminal/KeyboardHandler.kt",
+        "org/connectbot/terminal/Terminal.kt",
+        "org/connectbot/terminal/TerminalDispatcher.kt",
+        "org/connectbot/terminal/TerminalEmulator.kt",
+        "org/connectbot/terminal/TerminalScreenState.kt",
+        "org/connectbot/terminal/TerminalSnapshot.kt"
+      ],
+      "localAdded": [
+        "org/connectbot/terminal/ConptyDetector.kt",
+        "org/connectbot/terminal/MouseReport.kt"
+      ],
+      "localRemoved": []
+    }
+  ]
+}

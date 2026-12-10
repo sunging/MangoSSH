@@ -45,40 +45,39 @@ The reproducible bridge build pins:
 - `golang.org/x/mobile v0.0.0-20260709172247-6129f5bee9d5`.
 
 Local and GitHub release preparation use `tools/fetch-go.sh` to install the
-SHA-256-pinned official Go archive; Go itself is not compiled. Download scripts
-verify the published Go SHA-256, Temurin
+SHA-256-pinned official Go archive and `tools/fetch-tsnet-deps.sh` to populate
+and verify `.tools/go-mod-cache` against `native/tsnetbridge/go.sum`; Go itself
+is not compiled. Download scripts verify the published Go SHA-256, Temurin
 SHA-256, and NDK size/SHA-1 before extracting. F-Droid builds instead require
-those toolchains to be supplied by the build environment and fail before any
-download is attempted. The complete Go module source graph is committed under
-`native/tsnetbridge/vendor`. In addition to `go.sum`, both patched Tailscale
-source files have pinned pre-patch and post-patch SHA-256 values.
-The vendor tree already includes
-`tools/patches/tailscale-v1.106.3-tsnet-no-logtail.patch`, so ordinary `go test`
-and source analysis see the same network-refresh API as Android builds.
-The production build verifies the patched hashes, reverses the patch in its
-disposable copy to verify the upstream hashes, then reapplies it with
-zero-fuzz `patch` dry runs. The bridge tests consume this same vendor tree with
-network access disabled; updating dependencies is a separate maintenance step.
-A source mismatch, skipped hunk, or unexpected result stops the build.
+the Go toolchain to be supplied by the build environment and populate the Go
+module cache in `build:` before offline Gradle assembly.
+`native/tsnetbridge/vendor` is deliberately not committed; during the offline
+build `tools/build-tsnet-android.sh` runs `go mod verify` and `go mod vendor`
+from the verified cache, checks the upstream SHA-256 of both Tailscale files,
+and applies `tools/patches/tailscale-tsnet-no-logtail.patch` forward once with
+zero fuzz before verifying the patched SHA-256 values. `tools/test-tsnet-bridge.sh`
+materializes and patches an isolated copy the same way with network access
+disabled. A source mismatch, skipped hunk, or unexpected result stops the build.
 
-`tools/lib/tsnet-version.sh` pins the upstream tag and commit and provides the
-linker stamps consumed by Tailscale's `version.Long()` and `version.Short()`.
-Both report `1.106.3`, including in the GOPATH gomobile build where Go module
-build information is absent. The upstream commit is stamped separately;
-the MangoSSH source and patch retain the local changes' provenance. Stamped
-version tests run with the same flags before binding the Android libraries.
+`tools/lib/tsnet-version.sh` reads `native/toolchains.json` for the pinned
+upstream tag and commit and provides the linker stamps consumed by Tailscale's
+`version.Long()` and `version.Short()`. Both report `1.106.3`, including in the
+GOPATH gomobile build where Go module build information is absent. The upstream
+commit is stamped separately; the MangoSSH source and patch retain the local
+changes' provenance. Stamped version tests run with the same flags before
+binding the Android libraries.
 
 The audited patch is deliberately narrow. It disables creation of the raw
 logtail buffer when no-support logging is disabled, routes the loopback SOCKS5
 dial through `tsnet.Server.Dial`, extends only the initial SOCKS5 destination
 dial to 30 seconds, and exposes a network-monitor refresh hook for Android.
 
-`app/build.gradle.kts` reads this same pin from
-`native/tsnetbridge/vendor/tailscale.com/VERSION.txt` at configure time, cross-
-checks it against `vendor/modules.txt`, and generates a Kotlin constant that
-Settings → Embedded Tailscale displays below the enrollment card. That path
-never touches the gomobile build, so the display can't drift from the source
-`tools/build-tsnet-android.sh` actually links into `mangossh-tsnet.aar`.
+`app/build.gradle.kts` reads this same pin from `native/tsnetbridge/go.mod`,
+cross-checks it against `native/tsnetbridge/go.sum` and `native/toolchains.json`,
+and generates a Kotlin constant that Settings → Embedded Tailscale displays
+below the enrollment card. `:app` compiles against `:native:tsnetbridge-api`,
+whose signatures are verified against `mangossh-tsnet.aar!/classes.jar` by
+`tools/native/verify-tsnet-api.py`.
 
 From a glibc-compatible Linux x86_64 host at the repository root:
 

@@ -77,7 +77,8 @@ public class NativeInputsTest {
             "tools/ssh-test-fixture.py", "tools/run-device-regressions.sh",
             "tools/native/test_native.py", "tools/native/verify-apk.py",
             "tools/native/__pycache__/state.cpython-312.pyc",
-            "native/tsnetbridge/.build/generated.go"
+            "native/tsnetbridge/.build/generated.go",
+            "native/tsnetbridge/vendor/ignored.go"
         }) write(root, path, "unrelated generated or test file");
         BuildResult result = run(root);
         assertTrue(result.getOutput().contains("Reusing configuration cache"));
@@ -88,7 +89,7 @@ public class NativeInputsTest {
         File root = fixture();
         run(root);
         for (String path : new String[] {
-            "native/tsnetbridge/bridge.go", "native/tsnetbridge/vendor/example/source.go",
+            "native/tsnetbridge/bridge.go", "native/tsnetbridge/go.sum",
             "tools/build-tsnet-android.sh", "tools/normalize-tsnet-aar.py",
             "tools/generate-tsnet-notices.py", "tools/lib/go-toolchain.sh",
             "tools/patches/tailscale-example.patch"

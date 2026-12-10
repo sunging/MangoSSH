@@ -26,6 +26,18 @@ internal data class ThirdPartyNotice(
  */
 internal val thirdPartyNotices = listOf(
     ThirdPartyNotice(
+        name = "ConnectBot cbssh",
+        license = "Apache-2.0",
+        url = "https://github.com/connectbot/cbssh",
+        licenseAsset = "licenses/Apache-2.0-cbssh.txt",
+    ),
+    ThirdPartyNotice(
+        name = "Bouncy Castle (Poly1305 & SNTRUP761)",
+        license = "MIT",
+        url = "https://www.bouncycastle.org/",
+        licenseAsset = "licenses/MIT-BouncyCastle.txt",
+    ),
+    ThirdPartyNotice(
         name = "OkHttp",
         license = "Apache-2.0",
         url = "https://github.com/square/okhttp",
@@ -49,6 +61,12 @@ internal val thirdPartyNotices = listOf(
         license = "Apache-2.0",
         url = "https://github.com/connectbot/termlib",
         licenseAsset = "licenses/Apache-2.0-ConnectBot-Terminal.txt",
+    ),
+    ThirdPartyNotice(
+        name = "libvterm",
+        license = "MIT",
+        url = "https://www.leonerd.org.uk/code/libvterm/",
+        licenseAsset = "licenses/MIT-libvterm.txt",
     ),
     ThirdPartyNotice(
         name = "Tailscale tsnet",

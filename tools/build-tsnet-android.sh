@@ -15,20 +15,15 @@ source "$PROJECT_DIR/tools/lib/go-toolchain.sh"
 GO_VERSION="$MANGOSSH_GO_VERSION"
 # shellcheck source=tools/lib/tsnet-version.sh
 source "$PROJECT_DIR/tools/lib/tsnet-version.sh"
-TAILSCALE_TSNET_GO_SHA256="c9882b4de500a16bb1b4df7318185336a006114c759ef67d44b8b2a10af03613"
-TAILSCALE_SOCKS5_GO_SHA256="def06cde57f053f7e7b5348d6a3da17255899349a3a49871ca29520d07898140"
-TAILSCALE_TSNET_PATCHED_SHA256="87a9d5211b443b3087afd45c9f575fb123b6967a101bb3f098200a4f666d961a"
-TAILSCALE_SOCKS5_PATCHED_SHA256="308de0ad1ebf6321ab4df1dfed836dbd92285359f7c4e00dd5a5a0df5e585602"
-GOMOBILE_VERSION="v0.0.0-20260709172247-6129f5bee9d5"
-NDK_REVISION="27.3.13750724"
+NDK_REVISION="$MANGOSSH_NDK_REVISION"
 GO_ROOT="${MANGOSSH_GO_ROOT:-${GOROOT:-$TOOLS_DIR/go/$GO_VERSION}}"
+GOMODCACHE="${MANGOSSH_GO_MOD_CACHE:-$TOOLS_DIR/go-mod-cache}"
 GOBIN="${MANGOSSH_GOBIN:-$TOOLS_DIR/go-bin/$GO_VERSION}"
 WORK_DIR="${MANGOSSH_TSNET_WORK_DIR:-$PROJECT_DIR/build/native/tsnet-standalone}"
 WORK_LOCK="$WORK_DIR.lock"
 OUTPUT_DIR="${MANGOSSH_TSNET_OUTPUT_DIR:-$PROJECT_DIR/app/build/generated/tsnet}"
 OUTPUT_AAR="$OUTPUT_DIR/mangossh-tsnet.aar"
-PATCH_FILE="$PROJECT_DIR/tools/patches/tailscale-v1.106.3-tsnet-no-logtail.patch"
-VENDOR_DIR="$BRIDGE_DIR/vendor"
+PATCH_FILE="$PROJECT_DIR/$TSNET_PATCH_FILE"
 
 ANDROID_SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 [[ -d "$ANDROID_SDK_DIR" ]] || {
@@ -39,54 +34,58 @@ export ANDROID_HOME="$ANDROID_SDK_DIR"
 export ANDROID_SDK_ROOT="$ANDROID_SDK_DIR"
 
 mangossh_require_go "$GO_ROOT"
-[[ -f "$VENDOR_DIR/modules.txt" ]] || {
-    printf 'Vendored Go sources are required at %s.\n' "$VENDOR_DIR" >&2
+[[ -d "$GOMODCACHE" ]] || {
+    printf 'Prepared Go module cache is required at %s (run tools/fetch-tsnet-deps.sh).\n' "$GOMODCACHE" >&2
     exit 1
 }
-grep -Fqx "# golang.org/x/mobile $GOMOBILE_VERSION" "$VENDOR_DIR/modules.txt" || {
-    printf 'Vendored gomobile source does not match %s.\n' "$GOMOBILE_VERSION" >&2
+[[ -f "$PATCH_FILE" ]] || {
+    printf 'Missing tsnet patch file: %s\n' "$PATCH_FILE" >&2
     exit 1
 }
-grep -Fqx "# tailscale.com $TAILSCALE_VERSION" "$VENDOR_DIR/modules.txt" || {
-    printf 'Vendored Tailscale source does not match %s.\n' "$TAILSCALE_VERSION" >&2
+grep -Eq "^[[:space:]]*(require[[:space:]]+)?tailscale\.com[[:space:]]+${TAILSCALE_VERSION}([[:space:]]|$)" \
+    "$BRIDGE_DIR/go.mod" || {
+    printf 'go.mod does not pin tailscale.com %s.\n' "$TAILSCALE_VERSION" >&2
     exit 1
 }
-[[ "$(cat "$VENDOR_DIR/tailscale.com/VERSION.txt")" == "${TAILSCALE_VERSION#v}" ]] || {
-    printf 'Vendored Tailscale version does not match linker stamps.\n' >&2
+grep -Eq "^[[:space:]]*golang\.org/x/mobile[[:space:]]+${GOMOBILE_VERSION}([[:space:]]|$)" \
+    "$BRIDGE_DIR/go.mod" || {
+    printf 'go.mod does not pin golang.org/x/mobile %s.\n' "$GOMOBILE_VERSION" >&2
     exit 1
 }
+
 export PATH="$GO_ROOT/bin:$GOBIN:$PATH"
 export GOBIN
+export GOMODCACHE
 export GOWORK=off
 export GOTOOLCHAIN=local
 export GOPROXY=off GOSUMDB=off
-export GOFLAGS="-mod=vendor -trimpath"
+export GOFLAGS="-trimpath"
 export CGO_ENABLED=1
-export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-315532800}"
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$MANGOSSH_SOURCE_DATE_EPOCH}"
 
 [[ -x "${JAVA_HOME:-}/bin/javac" ]] || {
-    echo 'JAVA_HOME must provide a prepared JDK 17.' >&2; exit 1;
+    echo "JAVA_HOME must provide a prepared JDK $MANGOSSH_JAVA_MAJOR." >&2; exit 1;
 }
-"$JAVA_HOME/bin/javac" -version 2>&1 | grep -q '^javac 17\.' || {
-    echo 'JDK 17 is required.' >&2; exit 1;
+"$JAVA_HOME/bin/javac" -version 2>&1 | grep -q "^javac ${MANGOSSH_JAVA_MAJOR}\\." || {
+    echo "JDK $MANGOSSH_JAVA_MAJOR is required." >&2; exit 1;
 }
 export JAVA_HOME
 export PATH="$JAVA_HOME/bin:$PATH"
 NDK_HOME="${ANDROID_NDK_HOME:-$TOOLS_DIR/android-ndk-linux/$NDK_REVISION}"
 [[ -x "$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ]] || {
-    echo 'Prepare Android NDK r27d before compilation.' >&2; exit 1;
+    echo "Prepare Android NDK $NDK_REVISION before compilation." >&2; exit 1;
 }
-grep -q '^Pkg.Revision = 27\.3\.13750724$' "$NDK_HOME/source.properties" || {
-    printf 'Android NDK revision %s (r27d) is required at %s.\n' "$NDK_REVISION" "$NDK_HOME" >&2
+grep -Fxq "Pkg.Revision = $NDK_REVISION" "$NDK_HOME/source.properties" || {
+    printf 'Android NDK revision %s is required at %s.\n' "$NDK_REVISION" "$NDK_HOME" >&2
     exit 1
 }
 export ANDROID_NDK_HOME="$NDK_HOME"
 
 mkdir -p "$GOBIN" "$OUTPUT_DIR"
-# Go's tool directive makes the pinned command packages available from vendor
-# without treating them as ordinary module imports. Resolve and install those
-# exact binaries instead of invoking a network-capable `go install` command.
+# Go's tool directive makes the pinned command packages available from go.mod
+# without network access when GOMODCACHE is verified offline.
 pushd "$BRIDGE_DIR" >/dev/null
+go mod verify
 gomobile_tool="$(go tool -n gomobile)"
 gobind_tool="$(go tool -n gobind)"
 [[ -e "$GOBIN/gomobile" && "$gomobile_tool" -ef "$GOBIN/gomobile" ]] ||
@@ -119,22 +118,32 @@ GOPATH_ROOT="$WORK_DIR/gopath"
 BRIDGE_WORK_DIR="$GOPATH_ROOT/src/website.sung.mangossh/tsnetbridge"
 mkdir -p "$BRIDGE_WORK_DIR"
 cp "$BRIDGE_DIR"/*.go "$BRIDGE_DIR/go.mod" "$BRIDGE_DIR/go.sum" "$BRIDGE_WORK_DIR/"
-cp -a "$VENDOR_DIR" "$BRIDGE_WORK_DIR/vendor"
-find "$BRIDGE_WORK_DIR/vendor" -type d -exec chmod 0755 {} +
-find "$BRIDGE_WORK_DIR/vendor" -type f -exec chmod 0644 {} +
 
 pushd "$BRIDGE_WORK_DIR" >/dev/null
-TAILSCALE_MODULE_DIR="$BRIDGE_WORK_DIR/vendor/tailscale.com"
+go mod vendor
+VENDOR_DIR="$BRIDGE_WORK_DIR/vendor"
+[[ -f "$VENDOR_DIR/modules.txt" ]] || {
+    printf 'go mod vendor did not produce %s/modules.txt.\n' "$VENDOR_DIR" >&2
+    exit 1
+}
+grep -Fqx "# golang.org/x/mobile $GOMOBILE_VERSION" "$VENDOR_DIR/modules.txt" || {
+    printf 'Vendored gomobile source does not match %s.\n' "$GOMOBILE_VERSION" >&2
+    exit 1
+}
+grep -Fqx "# tailscale.com $TAILSCALE_VERSION" "$VENDOR_DIR/modules.txt" || {
+    printf 'Vendored Tailscale source does not match %s.\n' "$TAILSCALE_VERSION" >&2
+    exit 1
+}
+[[ "$(cat "$VENDOR_DIR/tailscale.com/VERSION.txt")" == "${TAILSCALE_VERSION#v}" ]] || {
+    printf 'Vendored Tailscale version does not match linker stamps.\n' >&2
+    exit 1
+}
+
+TAILSCALE_MODULE_DIR="$VENDOR_DIR/tailscale.com"
 [[ -d "$TAILSCALE_MODULE_DIR" ]] || {
     printf 'Unable to locate vendored Tailscale module.\n' >&2
     exit 1
 }
-printf '%s  %s\n%s  %s\n' \
-    "$TAILSCALE_TSNET_PATCHED_SHA256" "$TAILSCALE_MODULE_DIR/tsnet/tsnet.go" \
-    "$TAILSCALE_SOCKS5_PATCHED_SHA256" "$TAILSCALE_MODULE_DIR/net/socks5/socks5.go" |
-    sha256sum --check --status -
-patch --batch --fuzz=0 --dry-run --reverse -p1 -d "$TAILSCALE_MODULE_DIR" -i "$PATCH_FILE"
-patch --batch --fuzz=0 --reverse -p1 -d "$TAILSCALE_MODULE_DIR" -i "$PATCH_FILE"
 printf '%s  %s\n%s  %s\n' \
     "$TAILSCALE_TSNET_GO_SHA256" \
     "$TAILSCALE_MODULE_DIR/tsnet/tsnet.go" \
@@ -150,24 +159,23 @@ printf '%s  %s\n%s  %s\n' \
     "$TAILSCALE_SOCKS5_PATCHED_SHA256" \
     "$TAILSCALE_MODULE_DIR/net/socks5/socks5.go" |
     sha256sum --check --status -
-# Full bridge tests are a separate verification task; production compilation
-# still validates the linker version stamp in the GOPATH layout below.
-go list -deps -json ./... > "$WORK_DIR/modules.json"
+
+go list -mod=vendor -deps -json ./... > "$WORK_DIR/modules.json"
 python3 "$PROJECT_DIR/tools/generate-tsnet-notices.py" \
     "$WORK_DIR/modules.json" \
     "$WORK_DIR/tsnet-third-party-notices.txt" \
     "$TAILSCALE_VERSION" \
-    "$BRIDGE_WORK_DIR/vendor"
+    "$VENDOR_DIR"
 
 # gomobile creates a temporary module and runs `go mod tidy` for each target
 # when invoked from module mode. GOPATH mode is deliberately used for the bind
 # step so every import resolves through the copied, audited source tree without
 # network access or a generated module cache.
-cp -a "$BRIDGE_WORK_DIR/vendor/." "$GOPATH_ROOT/src/"
+cp -a "$VENDOR_DIR/." "$GOPATH_ROOT/src/"
 # Resolve each dependency at its canonical import path. Keeping a package-local
 # vendor tree in GOPATH mode gives version a vendor-prefixed linker symbol,
 # causing the upstream -X version stamps to be silently ignored.
-rm -rf -- "$BRIDGE_WORK_DIR/vendor"
+rm -rf -- "$VENDOR_DIR"
 TAILSCALE_MODULE_DIR="$GOPATH_ROOT/src/tailscale.com"
 export GO111MODULE=off
 export GOPATH="$GOPATH_ROOT"
@@ -189,7 +197,7 @@ done
 target_csv="$(IFS=,; echo "${targets[*]}")"
 "$GOBIN/gomobile" bind \
     -target "$target_csv" \
-    -androidapi "${MANGOSSH_ANDROID_API:-26}" \
+    -androidapi "${MANGOSSH_ANDROID_API}" \
     -trimpath \
     -tags "ts_omit_cachenetmap,ts_omit_netlog" \
     -ldflags "$TAILSCALE_LDFLAGS -linkmode=external -extldflags=-Wl,-z,max-page-size=16384,-z,common-page-size=16384 -buildid=" \

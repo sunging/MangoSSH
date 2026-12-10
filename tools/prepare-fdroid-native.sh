@@ -10,6 +10,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=tools/lib/linux-host.sh
 source "$PROJECT_DIR/tools/lib/linux-host.sh"
+# shellcheck source=tools/lib/toolchains.sh
+source "$PROJECT_DIR/tools/lib/toolchains.sh"
 mangossh_require_linux_x86_64
 mangossh_require_commands bash cmake git grep ln rm
 
@@ -18,13 +20,13 @@ die() {
     exit 1
 }
 
-[[ -x "${JAVA_HOME:-}/bin/javac" ]] || die "JAVA_HOME must provide JDK 17"
-"$JAVA_HOME/bin/javac" -version 2>&1 | grep -q '^javac 17\.' || die "JDK 17 is required"
+[[ -x "${JAVA_HOME:-}/bin/javac" ]] || die "JAVA_HOME must provide JDK $MANGOSSH_JAVA_MAJOR"
+"$JAVA_HOME/bin/javac" -version 2>&1 | grep -q "^javac ${MANGOSSH_JAVA_MAJOR}\\." || die "JDK $MANGOSSH_JAVA_MAJOR is required"
 [[ -d "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}" ]] || die "ANDROID_HOME or ANDROID_SDK_ROOT is required"
 [[ -x "${ANDROID_NDK_HOME:-}/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ]] ||
-    die "ANDROID_NDK_HOME must provide Android NDK r27d"
-grep -q '^Pkg.Revision = 27\.3\.13750724$' "$ANDROID_NDK_HOME/source.properties" ||
-    die "Android NDK revision 27.3.13750724 (r27d) is required"
+    die "ANDROID_NDK_HOME must provide Android NDK $MANGOSSH_NDK_REVISION"
+grep -Fxq "Pkg.Revision = $MANGOSSH_NDK_REVISION" "$ANDROID_NDK_HOME/source.properties" ||
+    die "Android NDK revision $MANGOSSH_NDK_REVISION is required"
 [[ -d "${MANGOSSH_MOSH_DEPS_DIR:-}" ]] || die "MANGOSSH_MOSH_DEPS_DIR is required"
 
 for secret_name in \
@@ -44,7 +46,7 @@ export GOTOOLCHAIN=local
 export GOPROXY=off
 export GOSUMDB=off
 export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
-export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-315532800}"
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$MANGOSSH_SOURCE_DATE_EPOCH}"
 export LC_ALL=C
 export TZ=UTC
 

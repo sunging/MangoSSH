@@ -13,29 +13,38 @@ git submodule update --init --recursive
 bash tools/fetch-fdroid-sources.sh
 bash tools/fetch-android-ndk.sh
 bash tools/fetch-go.sh
+bash tools/fetch-tsnet-deps.sh
+python3 tools/native/vendor_audit.py fetch
+# Or run all preparation steps together:
+python3 tools/native/deps.py prepare
 sdkmanager 'cmake;3.22.1' 'platforms;android-26' 'platforms;android-37.1' 'build-tools;36.0.0'
 export ANDROID_NDK_HOME="$PWD/.tools/android-ndk-linux/27.3.13750724"
 export MANGOSSH_MOSH_DEPS_DIR="$PWD/.fdroid/sources"
 ```
 
 Set `JAVA_HOME` to JDK 17 and `ANDROID_HOME` to the SDK.
-Go 1.27.4 and gomobile remain pinned by the existing Go contracts;
-`go.mod`, `go.sum` and vendor are not replaced by a second dependency database.
+Go `1.27.4`, gomobile, NDK `27.3.13750724`, and tsnet patch hashes are pinned
+in `native/toolchains.json` (sourced by `tools/lib/toolchains.sh`). `go.mod`
+and `go.sum` lock the Go module graph and verify `.tools/go-mod-cache`
+offline without committing a `vendor/` directory.
 The historically named `tools/fdroid-sources.lock` is the single source lock for
 Mosh dependencies in **all** distributions. External F-Droid srclibs can provide
 the same directory layout: zlib, protobuf (recursive submodules), ncurses, nettle.
 
-The build adapters, compiler contract and vendored Go text use canonical LF
+The build adapters, compiler contract and Go bridge files use canonical LF
 endings on every host. Respect `.gitattributes` when creating Windows worktrees:
-CRLF in `vendor/modules.txt` breaks the shell version check and different file
-bytes produce different native cache identities. Binary vendor fixtures remain binary.
+different file bytes produce different native cache identities.
 
 Preparation moves a clean existing dependency checkout to the locked commit and
 resumes an interrupted fetch in place. It refuses checkouts with local changes
 and non-Git directories; preserve that work before retrying. Ordinary compilation never
 fetches tools or source, even without `-PmangosshOfflineBuild=true`. Gradle Maven
-resolution is controlled separately by `--offline`; prefetch dependencies before
-using it. CI's shared preparation action follows this same separation.
+resolution is controlled separately by `--offline` and verified against
+`gradle/verification-metadata.xml`; prefetch dependencies before
+using `--offline`. When updating Maven dependencies, refresh checksums across both
+Windows and Linux (`./gradlew --write-verification-metadata sha256 ...`) with
+`<verify-signatures>false</verify-signatures>`. CI's shared preparation action
+follows this same separation.
 
 ## Build
 
@@ -82,9 +91,11 @@ both adapters force the script compilation stage offline.
 Complete [input preparation](#prepare-inputs-network-enabled) before the first
 Gradle sync. On Windows, also configure the Windows SDK/NDK and the Linux
 toolchain paths for WSL as described in [Build](#build). Open the repository root
-as a project and select your full JDK 17 as the Gradle JDK. Studio's phased sync
-can run `:app:buildEmbeddedTsnetAar` to make the embedded tsnet classes available
-to the IDE, so the native inputs must be ready at sync time.
+as a project and select your full JDK 17 as the Gradle JDK. `:app` compiles
+against the lightweight `:native:tsnetbridge-api` stub module, so Gradle sync and
+Kotlin compilation do not invoke WSL or `buildEmbeddedTsnetAar`; the real gomobile
+AAR is still built and packaged at APK/AAB assembly time and verified against the
+stub signatures by `tools/native/verify-tsnet-api.py`.
 
 ## Source policy and local edits
 
@@ -107,20 +118,22 @@ requires matching HEAD and recursive gitlinks. Dirty identities appear in the
 manifest; release builds reject worktree mode. Locked mode exports canonical Git
 blobs so Windows line-ending conversion cannot alter the compiled source.
 
-termlib JNI and libvterm come from the same upstream commit as its Kotlin import.
-To verify or replay that import against a prepared upstream checkout:
+termlib and cbssh record their pinned upstream commits, license mappings, and
+local modifications in `third_party/termlib/upstream.json` and
+`third_party/cbssh/upstream.json`:
 
 ```sh
+python3 tools/native/vendor_audit.py verify
+python3 tools/native/vendor_audit.py diff cbssh
 python3 tools/native/termlib.py /path/to/pinned-termlib
 # Explicit source maintenance only; preserve local changes first:
 python3 tools/native/termlib.py /path/to/pinned-termlib --update
 ```
 
-`third_party/termlib/native-import.json` records the source mapping and ordered
-patches. Ordinary builds consume the checked-in source and never run the importer.
-Go source updates must regenerate vendor, replay the Tailscale patch and version
-metadata, update notices, and review the complete resulting diff. `go mod verify`
-alone does not authenticate a vendor directory.
+Ordinary builds consume the checked-in source and never run the importer or
+fetcher. Go source updates must update `native/toolchains.json`, `go.mod`/`go.sum`,
+refresh `.tools/go-mod-cache` via `tools/fetch-tsnet-deps.sh`, replay the Tailscale
+patch and hash checks, update notices, and review the complete resulting diff.
 
 ## Outputs, incrementality and concurrency
 
@@ -203,8 +216,11 @@ Run the Android unit, lint and instrumentation compilation tasks in AGENTS.md.
 Native contract checks and offline bridge tests:
 
 ```sh
+python3 tools/native/deps.py verify
 python3 tools/native/test_native.py
 python3 tools/native/build.py verify-sources
+python3 tools/native/vendor_audit.py verify
+python3 tools/native/check-notices.py
 bash tools/test-mosh-no-gmp.sh
 bash tools/test-go-toolchain.sh
 bash tools/test-tsnet-bridge.sh
