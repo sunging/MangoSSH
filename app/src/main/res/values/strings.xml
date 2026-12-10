@@ -549,9 +549,16 @@
     <string name="settings_terminal_auto_detect_urls_summary">Scans visible text for plain-text URLs so they can be tapped, in addition to explicit terminal hyperlinks.</string>
     <string name="settings_terminal_keep_screen_on_title">Keep screen on</string>
     <string name="settings_terminal_keep_screen_on_summary">Prevents the screen from sleeping while a terminal is open.</string>
+    <string name="settings_terminal_start_in_immersive_title">Start in immersive mode</string>
+    <string name="settings_terminal_start_in_immersive_summary">Hides the system bars, title bar, and shortcut bar when opening a terminal. Tap the top-right button to exit anytime.</string>
     <string name="settings_terminal_pinch_zoom_title">Maximum pinch zoom</string>
     <string name="settings_terminal_pinch_zoom_summary">Largest magnification allowed when pinch-zooming a terminal.</string>
     <string name="settings_terminal_pinch_zoom_value">%1$sx</string>
+    <string name="settings_shortcuts_bar_visibility_title">Shortcut bar visibility</string>
+    <string name="settings_shortcuts_bar_visibility_summary">Controls whether the shortcut bar starts visible. Long-press the top-right button or use the terminal selection menu to toggle it during a session.</string>
+    <string name="settings_shortcuts_bar_visibility_show">Always show</string>
+    <string name="settings_shortcuts_bar_visibility_hide_with_physical_keyboard">Hide with physical keyboard</string>
+    <string name="settings_shortcuts_bar_visibility_hide">Always hide</string>
     <string name="settings_shortcuts_input_modes_title">Key behavior</string>
     <string name="settings_shortcuts_right_alt_title">Right Alt key</string>
     <string name="settings_shortcuts_right_alt_summary">How the right Alt (AltGr) key behaves.</string>

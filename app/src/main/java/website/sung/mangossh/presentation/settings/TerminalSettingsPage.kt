@@ -120,6 +120,13 @@ private fun TerminalBehaviorCard(
             onCheckedChange = callbacks.onSetKeepScreenOn,
             modifier = Modifier.testTag("settings_keep_screen_on_switch"),
         )
+        SettingsSwitchRow(
+            title = stringResource(R.string.settings_terminal_start_in_immersive_title),
+            summary = stringResource(R.string.settings_terminal_start_in_immersive_summary),
+            checked = behavior.startInImmersiveMode,
+            onCheckedChange = callbacks.onSetStartInImmersiveMode,
+            modifier = Modifier.testTag("settings_start_in_immersive_switch"),
+        )
         SettingsChoiceRow(
             label = stringResource(R.string.settings_terminal_pinch_zoom_title),
             options = TerminalBehavior.pinchZoomChoices(behavior.maxPinchZoomScale),

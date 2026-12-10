@@ -1,6 +1,7 @@
 package website.sung.mangossh.domain
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,6 +17,8 @@ class TerminalBehaviorTest {
         assertEquals(3f, behavior.maxPinchZoomScale)
         assertEquals(TerminalRightAltMode.CHARACTER_MODIFIER, behavior.rightAltMode)
         assertEquals(TerminalDelKeyMode.DELETE, behavior.delKeyMode)
+        assertFalse(behavior.startInImmersiveMode)
+        assertEquals(TerminalShortcutBarVisibility.SHOW, behavior.shortcutBarVisibility)
     }
 
     /** Deliberately not the prior behavior: Ctrl+Enter should insert a newline in Claude Code and Codex. */
@@ -115,5 +118,35 @@ class TerminalBehaviorTest {
         assertNull(TerminalRightAltMode.fromPreference("auto"))
         assertEquals(TerminalDelKeyMode.BACKSPACE, TerminalDelKeyMode.fromPreference("backspace"))
         assertNull(TerminalDelKeyMode.fromPreference("del"))
+    }
+
+    @Test
+    fun shortcutBarVisibilityPreferenceIdsResolveOnlyKnownValues() {
+        assertEquals(TerminalShortcutBarVisibility.SHOW, TerminalShortcutBarVisibility.fromPreference("show"))
+        assertEquals(
+            TerminalShortcutBarVisibility.HIDE_WITH_PHYSICAL_KEYBOARD,
+            TerminalShortcutBarVisibility.fromPreference("hide_with_physical_keyboard"),
+        )
+        assertEquals(TerminalShortcutBarVisibility.HIDE, TerminalShortcutBarVisibility.fromPreference("hide"))
+        assertNull(TerminalShortcutBarVisibility.fromPreference("unknown"))
+        assertNull(TerminalShortcutBarVisibility.fromPreference(null))
+    }
+
+    @Test
+    fun shortcutBarInitialVisibilityDependsOnPolicyAndHardwareKeyboard() {
+        assertTrue(TerminalShortcutBarVisibility.SHOW.initiallyVisible(hardwareKeyboardAttached = false))
+        assertTrue(TerminalShortcutBarVisibility.SHOW.initiallyVisible(hardwareKeyboardAttached = true))
+        assertTrue(
+            TerminalShortcutBarVisibility.HIDE_WITH_PHYSICAL_KEYBOARD.initiallyVisible(
+                hardwareKeyboardAttached = false,
+            ),
+        )
+        assertFalse(
+            TerminalShortcutBarVisibility.HIDE_WITH_PHYSICAL_KEYBOARD.initiallyVisible(
+                hardwareKeyboardAttached = true,
+            ),
+        )
+        assertFalse(TerminalShortcutBarVisibility.HIDE.initiallyVisible(hardwareKeyboardAttached = false))
+        assertFalse(TerminalShortcutBarVisibility.HIDE.initiallyVisible(hardwareKeyboardAttached = true))
     }
 }

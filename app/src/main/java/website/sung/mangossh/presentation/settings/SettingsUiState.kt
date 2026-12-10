@@ -20,6 +20,7 @@ import website.sung.mangossh.domain.TerminalDelKeyMode
 import website.sung.mangossh.domain.TerminalFont
 import website.sung.mangossh.domain.TerminalPasteConfirmationMode
 import website.sung.mangossh.domain.TerminalRightAltMode
+import website.sung.mangossh.domain.TerminalShortcutBarVisibility
 import website.sung.mangossh.domain.TerminalShortcutConfig
 import website.sung.mangossh.domain.TerminalThemeId
 import website.sung.mangossh.presentation.AppLanguage
@@ -154,6 +155,7 @@ internal data class TerminalSettingsCallbacks(
     val onSetKeepScreenOn: (Boolean) -> Unit,
     val onSetMaxPinchZoomScale: (Float) -> Unit,
     val onSetPasteConfirmationMode: (TerminalPasteConfirmationMode) -> Unit,
+    val onSetStartInImmersiveMode: (Boolean) -> Unit = {},
 )
 
 @Immutable
@@ -162,6 +164,7 @@ internal data class ShortcutSettingsCallbacks(
     val onSetRightAltMode: (TerminalRightAltMode) -> Unit,
     val onSetDelKeyMode: (TerminalDelKeyMode) -> Unit,
     val onSetCtrlEnterSendsLineFeed: (Boolean) -> Unit,
+    val onSetShortcutBarVisibility: (TerminalShortcutBarVisibility) -> Unit = {},
 )
 
 @Immutable

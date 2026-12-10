@@ -529,9 +529,16 @@
     <string name="settings_terminal_auto_detect_urls_summary">扫描可见文本中的纯文本 URL 以便点按，作为终端超链接之外的补充。</string>
     <string name="settings_terminal_keep_screen_on_title">保持屏幕常亮</string>
     <string name="settings_terminal_keep_screen_on_summary">打开终端时防止屏幕休眠。</string>
+    <string name="settings_terminal_start_in_immersive_title">默认以沉浸模式打开</string>
+    <string name="settings_terminal_start_in_immersive_summary">打开终端时隐藏系统栏、标题栏和快捷键栏，可随时点击右上角按钮退出。</string>
     <string name="settings_terminal_pinch_zoom_title">最大双指缩放倍数</string>
     <string name="settings_terminal_pinch_zoom_summary">双指缩放终端时允许的最大放大倍数。</string>
     <string name="settings_terminal_pinch_zoom_value">%1$s 倍</string>
+    <string name="settings_shortcuts_bar_visibility_title">快捷键栏显示</string>
+    <string name="settings_shortcuts_bar_visibility_summary">控制打开终端时是否默认显示快捷键栏，会话中可随时长按右上角按钮或通过终端选择菜单切换。</string>
+    <string name="settings_shortcuts_bar_visibility_show">始终显示</string>
+    <string name="settings_shortcuts_bar_visibility_hide_with_physical_keyboard">连接物理键盘时隐藏</string>
+    <string name="settings_shortcuts_bar_visibility_hide">始终隐藏</string>
     <string name="settings_shortcuts_input_modes_title">按键行为</string>
     <string name="settings_shortcuts_right_alt_title">右 Alt 键</string>
     <string name="settings_shortcuts_right_alt_summary">右 Alt（AltGr）键的行为方式。</string>

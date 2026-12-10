@@ -22,6 +22,7 @@ import org.junit.Test
 import website.sung.mangossh.domain.ConnectionProtocol
 import website.sung.mangossh.domain.TerminalAppearance
 import website.sung.mangossh.domain.TerminalBehavior
+import website.sung.mangossh.domain.TerminalShortcutBarVisibility
 import website.sung.mangossh.domain.TerminalShortcutConfig
 import website.sung.mangossh.session.TerminalClipboardCopy
 import website.sung.mangossh.session.TerminalSessionPhase
@@ -40,6 +41,8 @@ class TerminalSessionScreenChromeInstrumentedTest {
     private var sessionFontSizeSp by mutableStateOf<Int?>(null)
     private var mounted by mutableStateOf(true)
     private var instanceKey by mutableIntStateOf(0)
+    private var behaviorState by mutableStateOf(TerminalBehavior())
+    private var hardwareKeyboardAttachedState by mutableStateOf(false)
 
     @Test
     fun closedTerminalDoesNotAddARecoveryBarAboveTheKeyboard() {
@@ -144,6 +147,71 @@ class TerminalSessionScreenChromeInstrumentedTest {
         composeRule.onNodeWithTag("terminal_immersive_exit").assertDoesNotExist()
     }
 
+    @Test
+    fun startsInImmersiveModeWhenConfiguredAndExitRestoresBothBars() {
+        mount(behavior = TerminalBehavior(startInImmersiveMode = true))
+
+        composeRule.onNodeWithTag("terminal_title_bar").assertDoesNotExist()
+        composeRule.onNodeWithTag("terminal_shortcut_bar").assertDoesNotExist()
+        composeRule.onNodeWithTag("terminal_immersive_exit").assertExists()
+
+        composeRule.onNodeWithTag("terminal_immersive_exit").performClick()
+
+        composeRule.onNodeWithTag("terminal_title_bar").assertExists()
+        composeRule.onNodeWithTag("terminal_shortcut_bar").assertExists()
+        composeRule.onNodeWithTag("terminal_immersive_exit").assertDoesNotExist()
+    }
+
+    @Test
+    fun hidesShortcutBarByDefaultWhenConfiguredAndTopBarMenuRestoresIt() {
+        mount(behavior = TerminalBehavior(shortcutBarVisibility = TerminalShortcutBarVisibility.HIDE))
+
+        composeRule.onNodeWithTag("terminal_title_bar").assertExists()
+        composeRule.onNodeWithTag("terminal_shortcut_bar").assertDoesNotExist()
+
+        openChromeMenu()
+        composeRule.onNodeWithTag("terminal_menu_toggle_shortcut_bar").performClick()
+
+        composeRule.onNodeWithTag("terminal_shortcut_bar").assertExists()
+    }
+
+    @Test
+    fun hidesShortcutBarWithPhysicalKeyboardAndSyncsWhenKeyboardChanges() {
+        mount(
+            behavior = TerminalBehavior(
+                shortcutBarVisibility = TerminalShortcutBarVisibility.HIDE_WITH_PHYSICAL_KEYBOARD,
+            ),
+            hardwareKeyboardAttached = true,
+        )
+
+        composeRule.onNodeWithTag("terminal_title_bar").assertExists()
+        composeRule.onNodeWithTag("terminal_shortcut_bar").assertDoesNotExist()
+
+        composeRule.runOnIdle { hardwareKeyboardAttachedState = false }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("terminal_shortcut_bar").assertExists()
+
+        composeRule.runOnIdle { hardwareKeyboardAttachedState = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("terminal_shortcut_bar").assertDoesNotExist()
+    }
+
+    @Test
+    fun startingInImmersiveWithHiddenShortcutBarKeepsShortcutBarHiddenOnExit() {
+        mount(
+            behavior = TerminalBehavior(
+                startInImmersiveMode = true,
+                shortcutBarVisibility = TerminalShortcutBarVisibility.HIDE,
+            ),
+        )
+
+        composeRule.onNodeWithTag("terminal_immersive_exit").assertExists()
+        composeRule.onNodeWithTag("terminal_immersive_exit").performClick()
+
+        composeRule.onNodeWithTag("terminal_title_bar").assertExists()
+        composeRule.onNodeWithTag("terminal_shortcut_bar").assertDoesNotExist()
+    }
+
     private fun openChromeMenu() {
         composeRule.onNodeWithTag("terminal_immersive_toggle").performTouchInput { longClick() }
     }
@@ -157,7 +225,13 @@ class TerminalSessionScreenChromeInstrumentedTest {
         composeRule.waitForIdle()
     }
 
-    private fun mount(phase: TerminalSessionPhase = TerminalSessionPhase.CONNECTING) {
+    private fun mount(
+        phase: TerminalSessionPhase = TerminalSessionPhase.CONNECTING,
+        behavior: TerminalBehavior = TerminalBehavior(),
+        hardwareKeyboardAttached: Boolean = false,
+    ) {
+        behaviorState = behavior
+        hardwareKeyboardAttachedState = hardwareKeyboardAttached
         composeRule.setContent {
             if (mounted) {
                 key(instanceKey) {
@@ -182,7 +256,7 @@ class TerminalSessionScreenChromeInstrumentedTest {
                         ),
                         terminalEmulator = emulator,
                         appearance = TerminalAppearance(),
-                        behavior = TerminalBehavior(),
+                        behavior = behaviorState,
                         shortcutConfig = TerminalShortcutConfig.defaults(),
                         clipboardCopies = remember(instanceKey) { MutableSharedFlow<TerminalClipboardCopy>() },
                         pasteGeneration = { 0L },
@@ -193,6 +267,7 @@ class TerminalSessionScreenChromeInstrumentedTest {
                         onRequestLeave = {},
                         sessionFontSizeSp = sessionFontSizeSp,
                         onSessionFontSizeChange = { sessionFontSizeSp = it },
+                        hardwareKeyboardAttached = hardwareKeyboardAttachedState,
                     )
                 }
             }

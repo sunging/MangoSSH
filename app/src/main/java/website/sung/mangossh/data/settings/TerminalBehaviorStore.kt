@@ -9,6 +9,7 @@ import website.sung.mangossh.domain.TerminalBehavior
 import website.sung.mangossh.domain.TerminalDelKeyMode
 import website.sung.mangossh.domain.TerminalPasteConfirmationMode
 import website.sung.mangossh.domain.TerminalRightAltMode
+import website.sung.mangossh.domain.TerminalShortcutBarVisibility
 
 /**
  * Stores non-secret, device-local terminal emulator and input behavior.
@@ -49,6 +50,13 @@ class TerminalBehaviorStore(context: Context) {
     /** Persists the confirmation mode for subsequent paste requests in all terminals. */
     fun setPasteConfirmationMode(mode: TerminalPasteConfirmationMode) = update { it.copy(pasteConfirmationMode = mode) }
 
+    /** Persists whether newly opened terminal sessions start in immersive mode. */
+    fun setStartInImmersiveMode(enabled: Boolean) = update { it.copy(startInImmersiveMode = enabled) }
+
+    /** Persists the default shortcut bar visibility policy for newly opened sessions. */
+    fun setShortcutBarVisibility(visibility: TerminalShortcutBarVisibility) =
+        update { it.copy(shortcutBarVisibility = visibility) }
+
     private fun update(transform: (TerminalBehavior) -> TerminalBehavior) {
         val next = transform(_behavior.value).normalized()
         persist(next)
@@ -68,6 +76,9 @@ class TerminalBehaviorStore(context: Context) {
         val maxPinchZoomScale = readFloat(KEY_MAX_PINCH_ZOOM_SCALE, TerminalBehavior.DEFAULT_MAX_PINCH_ZOOM_SCALE)
         val pasteConfirmationMode = TerminalPasteConfirmationMode.fromPreference(readString(KEY_PASTE_CONFIRMATION_MODE))
             ?: TerminalPasteConfirmationMode.DEFAULT
+        val startInImmersiveMode = readBoolean(KEY_START_IN_IMMERSIVE_MODE, false)
+        val shortcutBarVisibility = TerminalShortcutBarVisibility.fromPreference(readString(KEY_SHORTCUT_BAR_VISIBILITY))
+            ?: TerminalShortcutBarVisibility.DEFAULT
         return TerminalBehavior(
             scrollbackLines = scrollbackLines,
             boldAsBright = boldAsBright,
@@ -78,6 +89,8 @@ class TerminalBehaviorStore(context: Context) {
             ctrlEnterSendsLineFeed = ctrlEnterSendsLineFeed,
             maxPinchZoomScale = maxPinchZoomScale,
             pasteConfirmationMode = pasteConfirmationMode,
+            startInImmersiveMode = startInImmersiveMode,
+            shortcutBarVisibility = shortcutBarVisibility,
         ).normalized()
     }
 
@@ -112,6 +125,8 @@ class TerminalBehaviorStore(context: Context) {
             putBoolean(KEY_CTRL_ENTER_LINE_FEED, behavior.ctrlEnterSendsLineFeed)
             putFloat(KEY_MAX_PINCH_ZOOM_SCALE, behavior.maxPinchZoomScale)
             putString(KEY_PASTE_CONFIRMATION_MODE, behavior.pasteConfirmationMode.preferenceValue)
+            putBoolean(KEY_START_IN_IMMERSIVE_MODE, behavior.startInImmersiveMode)
+            putString(KEY_SHORTCUT_BAR_VISIBILITY, behavior.shortcutBarVisibility.preferenceValue)
         }
     }
 
@@ -126,5 +141,7 @@ class TerminalBehaviorStore(context: Context) {
         const val KEY_CTRL_ENTER_LINE_FEED = "ctrl_enter_line_feed"
         const val KEY_MAX_PINCH_ZOOM_SCALE = "max_pinch_zoom_scale"
         const val KEY_PASTE_CONFIRMATION_MODE = "paste_confirmation_mode"
+        const val KEY_START_IN_IMMERSIVE_MODE = "start_in_immersive_mode"
+        const val KEY_SHORTCUT_BAR_VISIBILITY = "shortcut_bar_visibility"
     }
 }

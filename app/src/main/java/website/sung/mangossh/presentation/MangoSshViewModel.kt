@@ -50,6 +50,7 @@ import website.sung.mangossh.domain.TerminalFont
 import website.sung.mangossh.domain.TerminalPasteConfirmationMode
 import website.sung.mangossh.domain.TerminalRightAltMode
 import website.sung.mangossh.domain.SshTerminalType
+import website.sung.mangossh.domain.TerminalShortcutBarVisibility
 import website.sung.mangossh.domain.TerminalShortcutConfig
 import website.sung.mangossh.domain.TerminalThemeId
 import website.sung.mangossh.domain.AppLockDelay
@@ -678,6 +679,16 @@ class MangoSshViewModel @JvmOverloads constructor(
     /** Applies the selected confirmation mode to subsequent terminal paste requests. */
     fun setTerminalPasteConfirmationMode(mode: TerminalPasteConfirmationMode) {
         terminalBehaviorStore.setPasteConfirmationMode(mode)
+    }
+
+    /** Persists whether newly opened terminal sessions start in immersive mode. */
+    fun setTerminalStartInImmersiveMode(enabled: Boolean) {
+        terminalBehaviorStore.setStartInImmersiveMode(enabled)
+    }
+
+    /** Persists the default shortcut bar visibility policy for newly opened sessions. */
+    fun setTerminalShortcutBarVisibility(visibility: TerminalShortcutBarVisibility) {
+        terminalBehaviorStore.setShortcutBarVisibility(visibility)
     }
 
     /** Applied to connections opened after this call; zero disables SSH transport keepalives. */

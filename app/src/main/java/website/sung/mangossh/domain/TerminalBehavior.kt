@@ -44,6 +44,29 @@ enum class TerminalPasteConfirmationMode(val preferenceValue: String) {
     }
 }
 
+/** Controls whether the terminal shortcut bar starts visible when opening a session. */
+enum class TerminalShortcutBarVisibility(val preferenceValue: String) {
+    SHOW("show"),
+    HIDE_WITH_PHYSICAL_KEYBOARD("hide_with_physical_keyboard"),
+    HIDE("hide"),
+    ;
+
+    /** Returns whether the shortcut bar should initially appear for [hardwareKeyboardAttached]. */
+    fun initiallyVisible(hardwareKeyboardAttached: Boolean): Boolean = when (this) {
+        SHOW -> true
+        HIDE_WITH_PHYSICAL_KEYBOARD -> !hardwareKeyboardAttached
+        HIDE -> false
+    }
+
+    companion object {
+        val DEFAULT: TerminalShortcutBarVisibility = SHOW
+
+        /** Looks up a persisted value, leaving unrecognized values for the caller to default. */
+        fun fromPreference(value: String?): TerminalShortcutBarVisibility? =
+            entries.firstOrNull { it.preferenceValue == value }
+    }
+}
+
 /**
  * User-selectable terminal emulator and input behavior.
  *
@@ -58,6 +81,10 @@ enum class TerminalPasteConfirmationMode(val preferenceValue: String) {
  * [ctrlEnterSendsLineFeed] is the exception: it defaults to on, so Ctrl+Enter
  * inserts a newline in Claude Code and Codex (both bind Ctrl+J to newline but
  * not Ctrl+Enter) instead of submitting.
+ *
+ * [startInImmersiveMode] defaults to false and [shortcutBarVisibility] defaults
+ * to [TerminalShortcutBarVisibility.SHOW] so existing installs keep seeing the
+ * standard terminal chrome until opted in.
  */
 data class TerminalBehavior(
     val scrollbackLines: Int = DEFAULT_SCROLLBACK_LINES,
@@ -69,6 +96,8 @@ data class TerminalBehavior(
     val ctrlEnterSendsLineFeed: Boolean = true,
     val maxPinchZoomScale: Float = DEFAULT_MAX_PINCH_ZOOM_SCALE,
     val pasteConfirmationMode: TerminalPasteConfirmationMode = TerminalPasteConfirmationMode.DEFAULT,
+    val startInImmersiveMode: Boolean = false,
+    val shortcutBarVisibility: TerminalShortcutBarVisibility = TerminalShortcutBarVisibility.DEFAULT,
 ) {
     /**
      * Produces a safe persisted value when preferences are damaged or from a

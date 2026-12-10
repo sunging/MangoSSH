@@ -767,8 +767,7 @@ private fun ActiveTerminalContent(
     val visiblePrompt = activePrompt ?: sessionPrompts.firstOrNull { it.sessionId != activeSession.id }
     val configuration = LocalConfiguration.current
     val hardwareKeyboardAttached = remember(configuration.keyboard, configuration.hardKeyboardHidden) {
-        configuration.keyboard == Configuration.KEYBOARD_QWERTY &&
-            configuration.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
+        configuration.hasHardwareKeyboardAttached()
     }
     val backSendsEscape = hardwareKeyboardAttached && activeSession.phase == TerminalSessionPhase.OPEN
     BackHandler(enabled = visiblePrompt == null) {
@@ -806,6 +805,7 @@ private fun ActiveTerminalContent(
             onSessionFontSizeChange = { fontSizeSp ->
                 viewModel.setSessionTerminalFontSize(activeSession.id, fontSizeSp)
             },
+            hardwareKeyboardAttached = hardwareKeyboardAttached,
         )
     }
     visiblePrompt?.let { prompt ->

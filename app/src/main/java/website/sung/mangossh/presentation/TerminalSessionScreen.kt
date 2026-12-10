@@ -119,6 +119,7 @@ import website.sung.mangossh.domain.TerminalAppearance
 import website.sung.mangossh.domain.TerminalBehavior
 import website.sung.mangossh.domain.TerminalFont
 import website.sung.mangossh.domain.TerminalShortcutAction
+import website.sung.mangossh.domain.TerminalShortcutBarVisibility
 import website.sung.mangossh.domain.TerminalShortcutConfig
 import website.sung.mangossh.domain.TerminalSpecialKey
 import website.sung.mangossh.ui.theme.terminalChromeColorScheme
@@ -151,6 +152,7 @@ fun TerminalSessionScreen(
     onWorkspaces: () -> Unit = {},
     onDiagnostics: () -> Unit = {},
     attention: website.sung.mangossh.session.SessionAttention = website.sung.mangossh.session.SessionAttention.NONE,
+    hardwareKeyboardAttached: Boolean = LocalConfiguration.current.hasHardwareKeyboardAttached(),
 ) {
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
@@ -177,9 +179,22 @@ fun TerminalSessionScreen(
     // title bar's own fullscreen button, and the terminal's text-selection overflow menu —
     // the latter stays reachable even after the title bar itself is hidden, so it doubles
     // as the way back.
-    var immersive by rememberSaveable(session.id) { mutableStateOf(false) }
+    var immersive by rememberSaveable(session.id) { mutableStateOf(behavior.startInImmersiveMode) }
     var topBarVisible by rememberSaveable(session.id) { mutableStateOf(true) }
-    var shortcutBarVisible by rememberSaveable(session.id) { mutableStateOf(true) }
+    var shortcutBarVisible by rememberSaveable(session.id) {
+        mutableStateOf(behavior.shortcutBarVisibility.initiallyVisible(hardwareKeyboardAttached))
+    }
+    var lastHardwareKeyboardAttached by rememberSaveable(session.id) {
+        mutableStateOf(hardwareKeyboardAttached)
+    }
+    LaunchedEffect(hardwareKeyboardAttached, behavior.shortcutBarVisibility) {
+        if (hardwareKeyboardAttached != lastHardwareKeyboardAttached) {
+            lastHardwareKeyboardAttached = hardwareKeyboardAttached
+            if (behavior.shortcutBarVisibility == TerminalShortcutBarVisibility.HIDE_WITH_PHYSICAL_KEYBOARD) {
+                shortcutBarVisible = !hardwareKeyboardAttached
+            }
+        }
+    }
     var chromeMenuExpanded by remember(session.id) { mutableStateOf(false) }
     // A short window above the opening keyboard hides the title bar and merges shortcut
     // rows until the keyboard starts to close. Landscape always uses a single shortcut
@@ -836,6 +851,11 @@ private fun ColumnScope.ChromeVisibilityMenuItems(
         onClick = { onSetShortcutBarShown(!shortcutBarShown) },
     )
 }
+
+/** Reports whether a physical QWERTY keyboard is currently attached and exposed. */
+internal fun Configuration.hasHardwareKeyboardAttached(): Boolean =
+    keyboard == Configuration.KEYBOARD_QWERTY &&
+        hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
 
 /** Maps a bundled appearance option to its packaged Android font resource. */
 internal fun TerminalFont.fontResourceId(): Int = when (this) {

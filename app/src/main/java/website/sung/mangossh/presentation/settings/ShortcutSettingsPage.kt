@@ -13,6 +13,7 @@ import website.sung.mangossh.R
 import website.sung.mangossh.domain.TerminalBehavior
 import website.sung.mangossh.domain.TerminalDelKeyMode
 import website.sung.mangossh.domain.TerminalRightAltMode
+import website.sung.mangossh.domain.TerminalShortcutBarVisibility
 import website.sung.mangossh.presentation.TerminalShortcutSettingsCard
 import website.sung.mangossh.ui.components.MangoPreferenceGroup
 import website.sung.mangossh.ui.components.MangoSectionHeader
@@ -42,6 +43,20 @@ internal fun ShortcutSettingsPage(
                 config = state.config,
                 onSave = callbacks.onSaveShortcuts,
             )
+        }
+        item {
+            MangoPreferenceGroup(modifier = Modifier.testTag("terminal_shortcut_bar_visibility_card")) {
+                SettingsChoiceRow(
+                    label = stringResource(R.string.settings_shortcuts_bar_visibility_title),
+                    options = TerminalShortcutBarVisibility.entries,
+                    selected = state.behavior.shortcutBarVisibility,
+                    optionLabel = { it.label() },
+                    onSelect = callbacks.onSetShortcutBarVisibility,
+                    supportingText = stringResource(R.string.settings_shortcuts_bar_visibility_summary),
+                    optionTestTag = { "settings_shortcut_bar_visibility_${it.preferenceValue}" },
+                    modifier = Modifier.testTag("settings_shortcut_bar_visibility_control"),
+                )
+            }
         }
         item {
             MangoSectionHeader(
@@ -104,5 +119,15 @@ private fun TerminalDelKeyMode.label(): String = stringResource(
     when (this) {
         TerminalDelKeyMode.DELETE -> R.string.settings_shortcuts_del_key_delete
         TerminalDelKeyMode.BACKSPACE -> R.string.settings_shortcuts_del_key_backspace
+    },
+)
+
+@Composable
+private fun TerminalShortcutBarVisibility.label(): String = stringResource(
+    when (this) {
+        TerminalShortcutBarVisibility.SHOW -> R.string.settings_shortcuts_bar_visibility_show
+        TerminalShortcutBarVisibility.HIDE_WITH_PHYSICAL_KEYBOARD ->
+            R.string.settings_shortcuts_bar_visibility_hide_with_physical_keyboard
+        TerminalShortcutBarVisibility.HIDE -> R.string.settings_shortcuts_bar_visibility_hide
     },
 )

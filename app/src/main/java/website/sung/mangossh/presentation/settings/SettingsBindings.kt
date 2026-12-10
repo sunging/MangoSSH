@@ -48,12 +48,14 @@ internal fun rememberSettingsCallbacks(
                 onSetKeepScreenOn = viewModel::setTerminalKeepScreenOn,
                 onSetMaxPinchZoomScale = viewModel::setTerminalMaxPinchZoomScale,
                 onSetPasteConfirmationMode = viewModel::setTerminalPasteConfirmationMode,
+                onSetStartInImmersiveMode = viewModel::setTerminalStartInImmersiveMode,
             ),
             shortcuts = ShortcutSettingsCallbacks(
                 onSaveShortcuts = viewModel::saveTerminalShortcuts,
                 onSetRightAltMode = viewModel::setTerminalRightAltMode,
                 onSetDelKeyMode = viewModel::setTerminalDelKeyMode,
                 onSetCtrlEnterSendsLineFeed = viewModel::setTerminalCtrlEnterSendsLineFeed,
+                onSetShortcutBarVisibility = viewModel::setTerminalShortcutBarVisibility,
             ),
             connection = ConnectionSettingsCallbacks(
                 onSetKeepaliveSeconds = viewModel::setConnectionKeepaliveSeconds,
