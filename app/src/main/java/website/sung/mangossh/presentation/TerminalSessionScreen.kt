@@ -9,6 +9,7 @@ import android.os.Build
 import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -40,12 +41,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.FullscreenExit
+import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.KeyboardHide
+import androidx.compose.material.icons.outlined.MonitorHeart
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.WebAsset
+import androidx.compose.material.icons.outlined.WebAssetOff
+import androidx.compose.material.icons.outlined.Workspaces
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -487,13 +497,33 @@ fun TerminalSessionScreen(
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
-                            DropdownMenu(
+                            TerminalChromeMenu(
                                 expanded = chromeMenuExpanded,
                                 onDismissRequest = { chromeMenuExpanded = false },
                             ) {
-                                DropdownMenuItem(text = { Text(stringResource(R.string.connection_diagnostics)) }, onClick = { chromeMenuExpanded = false; onDiagnostics() })
-                                if (isOpen) DropdownMenuItem(text = { Text(stringResource(R.string.host_policy_workspace)) }, onClick = { chromeMenuExpanded = false; onWorkspaces() })
-                                if (session.phase == TerminalSessionPhase.CLOSED) DropdownMenuItem(text = { Text(stringResource(R.string.terminal_reconnect)) }, onClick = { chromeMenuExpanded = false; onReconnect() })
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.connection_diagnostics)) },
+                                    leadingIcon = { Icon(Icons.Outlined.MonitorHeart, contentDescription = null) },
+                                    onClick = { chromeMenuExpanded = false; onDiagnostics() },
+                                )
+                                if (isOpen) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.host_policy_workspace)) },
+                                        leadingIcon = { Icon(Icons.Outlined.Workspaces, contentDescription = null) },
+                                        onClick = { chromeMenuExpanded = false; onWorkspaces() },
+                                    )
+                                }
+                                if (session.phase == TerminalSessionPhase.CLOSED) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.terminal_reconnect)) },
+                                        leadingIcon = { Icon(Icons.Outlined.Refresh, contentDescription = null) },
+                                        onClick = { chromeMenuExpanded = false; onReconnect() },
+                                    )
+                                }
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(vertical = 4.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                )
                                 ChromeVisibilityMenuItems(
                                     titleBarShown = showTopBar,
                                     shortcutBarShown = showShortcutBar,
@@ -510,6 +540,7 @@ fun TerminalSessionScreen(
                                 DropdownMenuItem(
                                     modifier = Modifier.testTag("terminal_menu_reset_zoom"),
                                     text = { Text(stringResource(R.string.terminal_reset_zoom)) },
+                                    leadingIcon = { Icon(Icons.Outlined.FormatSize, contentDescription = null) },
                                     onClick = {
                                         onSessionFontSizeChange(appearance.fontSizeSp)
                                         chromeMenuExpanded = false
@@ -732,6 +763,30 @@ private fun TerminalPasteConfirmation(
 }
 
 /**
+ * Styled dropdown menu for terminal chrome actions.
+ *
+ * Mirrors the shape, surface container, border, and elevation of `termlib`'s
+ * selection overflow menu so both terminal long-press menus share the same
+ * visual appearance under the terminal-derived theme.
+ */
+@Composable
+private fun TerminalChromeMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        shape = MaterialTheme.shapes.large,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 6.dp,
+        content = content,
+    )
+}
+
+/**
  * The two bar-visibility toggles shared between the title bar's long-press menu and the
  * terminal's text-selection overflow menu. [tagPrefix] keeps each caller's testTags distinct
  * (`"${tagPrefix}_toggle_title_bar"` / `"${tagPrefix}_toggle_shortcut_bar"`). Labels reflect
@@ -755,6 +810,12 @@ private fun ColumnScope.ChromeVisibilityMenuItems(
                 ),
             )
         },
+        leadingIcon = {
+            Icon(
+                imageVector = if (titleBarShown) Icons.Outlined.WebAssetOff else Icons.Outlined.WebAsset,
+                contentDescription = null,
+            )
+        },
         onClick = { onSetTitleBarShown(!titleBarShown) },
     )
     DropdownMenuItem(
@@ -764,6 +825,12 @@ private fun ColumnScope.ChromeVisibilityMenuItems(
                 stringResource(
                     if (shortcutBarShown) R.string.terminal_hide_shortcut_bar else R.string.terminal_show_shortcut_bar,
                 ),
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = if (shortcutBarShown) Icons.Outlined.KeyboardHide else Icons.Outlined.Keyboard,
+                contentDescription = null,
             )
         },
         onClick = { onSetShortcutBarShown(!shortcutBarShown) },

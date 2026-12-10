@@ -30,11 +30,18 @@ import android.icu.lang.UProperty
 import android.text.TextPaint
 import android.view.KeyEvent
 import androidx.annotation.VisibleForTesting
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.splineBasedDecay
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -45,20 +52,35 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.HighlightAlt
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -72,6 +94,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -90,6 +113,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
@@ -102,6 +126,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
@@ -216,16 +241,6 @@ private const val MIN_ZOOM_SCALE = 0.5f
  * Maximum zoom scale for pinch-to-zoom gesture.
  */
 private const val MAX_ZOOM_SCALE = 3f
-
-/**
- * Size of the copy button when selection is active in dp.
- */
-private val COPY_BUTTON_SIZE = 48.dp
-
-/**
- * Vertical offset for the copy button above the selection in dp.
- */
-private val COPY_BUTTON_OFFSET = 48.dp
 
 /**
  * Touch radius in dp for detecting selection handle touches.
@@ -351,12 +366,13 @@ private const val DOUBLE_UNDERLINE_SPACING = 2f
  * @param onFontSizeCommit Invoked with the new font size when a pinch-to-zoom gesture ends and persists
  *                         its result. Pinch-to-zoom is otherwise a transient visual effect; this callback
  *                         is how a host observes and persists the committed outcome.
- * @param selectionMenuExtras Optional extra items appended (below a divider) to the selection
- *                            overflow menu, for host-app entries such as chrome visibility
- *                            toggles. Receives a `dismiss` callback that clears the current
- *                            selection and closes the menu — the only way a caller can do so,
- *                            since this composable does not expose a [SelectionController] by
- *                            default.
+ * @param selectionMenuExtras Optional extra items appended (below a divider) to the styled
+ *                            selection overflow menu, for host-app entries such as chrome
+ *                            visibility toggles. Hosts should supply [DropdownMenuItem]s with a
+ *                            `leadingIcon` so appended items match the built-in menu style.
+ *                            Receives a `dismiss` callback that clears the current selection and
+ *                            closes the menu — the only way a caller can do so, since this
+ *                            composable does not expose a [SelectionController] by default.
  */
 @Composable
 fun Terminal(
@@ -1960,98 +1976,83 @@ internal fun TerminalWithAccessibility(
             )
         }
 
-        // Copy button (+ overflow menu) when text is selected
+        // Selection floating toolbar (+ overflow menu) when text is selected
         if (selectionManager.mode != SelectionMode.NONE && !selectionManager.isSelecting && !isDraggingHandle) {
             val range = selectionManager.selectionRange
             if (range != null) {
                 val endPosition = range.getEndPosition()
-                val buttonRowWidthPx = with(density) { (COPY_BUTTON_SIZE * 2 + 8.dp).toPx() }
-                val buttonHeightPx = with(density) { COPY_BUTTON_SIZE.toPx() }
-
-                val buttonX = (endPosition.second * baseCharWidth)
-                    .coerceAtMost(availableWidth - buttonRowWidthPx)
-                    .coerceAtLeast(0f)
-
-                // Try placing below the selection first
                 val handleHeightPx = with(density) { SELECTION_HANDLE_WIDTH.toPx() }
                 val marginPx = with(density) { 8.dp.toPx() }
                 val endViewportRow = (endPosition.first - screenState.visibleLineIndex(0))
                     .coerceIn(0, screenState.snapshot.rows - 1)
-                var buttonY = (endViewportRow + 1) * baseCharHeight + handleHeightPx + marginPx
-
-                if (buttonY + buttonHeightPx > availableHeight) {
-                    // Doesn't fit below, place above the selection (clearing the handle if it's there)
-                    // Note: endPosition might have a handle pointing down, but if the selection is
-                    // short, we might be overlapping the start handle which points up.
-                    buttonY = endViewportRow * baseCharHeight - handleHeightPx - buttonHeightPx - marginPx
-                }
-
                 val context = LocalContext.current
                 var overflowMenuExpanded by remember { mutableStateOf(false) }
 
                 Box(
-                    modifier = Modifier
-                        .offset(
-                            x = with(density) { buttonX.toDp() },
-                            y = with(density) { buttonY.coerceAtLeast(0f).toDp() },
-                        ),
+                    modifier = Modifier.layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                        val anchorX = endPosition.second * baseCharWidth
+                        val minX = marginPx
+                        val maxX = availableWidth - placeable.width - marginPx
+                        val x = (
+                            if (maxX < minX) {
+                                max(0f, (availableWidth - placeable.width) / 2f)
+                            } else {
+                                (anchorX - placeable.width / 2f).coerceIn(minX, maxX)
+                            }
+                            ).roundToInt()
+
+                        // Try placing below the selection first; fall back above if it overflows.
+                        val belowY = (endViewportRow + 1) * baseCharHeight + handleHeightPx + marginPx
+                        val rawY = if (belowY + placeable.height > availableHeight) {
+                            endViewportRow * baseCharHeight - handleHeightPx - placeable.height - marginPx
+                        } else {
+                            belowY
+                        }
+                        val y = rawY.coerceAtLeast(0f).roundToInt()
+
+                        layout(placeable.width, placeable.height) {
+                            placeable.place(x, y)
+                        }
+                    },
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FloatingActionButton(
-                            onClick = {
+                    val visibleState = remember { MutableTransitionState(false).apply { targetState = true } }
+                    AnimatedVisibility(
+                        visibleState = visibleState,
+                        enter = fadeIn(tween(SELECTION_TOOLBAR_ENTER_MS)) +
+                            scaleIn(initialScale = SELECTION_TOOLBAR_INITIAL_SCALE, animationSpec = tween(SELECTION_TOOLBAR_ENTER_MS)),
+                    ) {
+                        SelectionToolbar(
+                            onCopy = {
                                 val selectedText =
                                     selectionManager.getSelectedText(screenState.snapshot, screenState.scrollbackPosition)
                                 clipboard.copyPlainText(scope, selectedText)
                                 selectionManager.clearSelection()
                             },
-                            modifier = Modifier.size(COPY_BUTTON_SIZE),
-                            containerColor = Color.White,
-                            contentColor = Color.Black,
-                        ) {
-                            Text(stringResource(R.string.terminal_selection_copy), style = MaterialTheme.typography.labelSmall)
-                        }
-
-                        Box {
-                            val moreOptionsLabel = stringResource(R.string.terminal_selection_more_options_description)
-                            FloatingActionButton(
-                                onClick = {
-                                    overflowMenuExpanded = true
-                                },
-                                modifier = Modifier
-                                    .size(COPY_BUTTON_SIZE)
-                                    .semantics {
-                                        contentDescription = moreOptionsLabel
-                                        role = Role.Button
-                                    },
-                                containerColor = Color.White,
-                                contentColor = Color.Black,
-                            ) {
-                                Text(stringResource(R.string.terminal_selection_more_options), style = MaterialTheme.typography.labelSmall)
-                            }
-
-                            DropdownMenu(
-                                expanded = overflowMenuExpanded,
-                                onDismissRequest = {
-                                    overflowMenuExpanded = false
-                                },
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.terminal_selection_select_all)) },
-                                    onClick = {
+                            onPaste = if (onPasteRequest != null) {
+                                {
+                                    selectionManager.clearSelection()
+                                    onPasteRequest()
+                                }
+                            } else {
+                                null
+                            },
+                            moreOptionsLabel = stringResource(R.string.terminal_selection_more_options_description),
+                            onMoreClick = { overflowMenuExpanded = true },
+                            overflowMenu = {
+                                SelectionOverflowMenu(
+                                    expanded = overflowMenuExpanded,
+                                    onDismissRequest = { overflowMenuExpanded = false },
+                                    selectionMode = selectionManager.mode,
+                                    onSelectAll = {
                                         selectionController.selectAll()
                                         overflowMenuExpanded = false
                                     },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.terminal_selection_select_all_visible)) },
-                                    onClick = {
+                                    onSelectAllVisible = {
                                         selectionController.selectAllVisible()
                                         overflowMenuExpanded = false
                                     },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.terminal_selection_share)) },
-                                    onClick = {
+                                    onShare = {
                                         val selectedText = selectionManager.getSelectedText(
                                             screenState.snapshot,
                                             screenState.scrollbackPosition,
@@ -2070,40 +2071,18 @@ internal fun TerminalWithAccessibility(
                                         }
                                         overflowMenuExpanded = false
                                     },
-                                )
-                                if (onPasteRequest != null) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.terminal_selection_paste)) },
-                                        onClick = {
-                                            selectionManager.clearSelection()
-                                            onPasteRequest()
-                                            overflowMenuExpanded = false
-                                        },
-                                    )
-                                }
-                                DropdownMenuItem(
-                                    text = {
-                                        val modeLabel = when (selectionManager.mode) {
-                                            SelectionMode.CHARACTER -> stringResource(R.string.terminal_selection_mode_character)
-                                            SelectionMode.WORD -> stringResource(R.string.terminal_selection_mode_word)
-                                            else -> stringResource(R.string.terminal_selection_mode_line)
-                                        }
-                                        Text(modeLabel)
-                                    },
-                                    onClick = {
-                                        selectionController.toggleSelectionMode()
+                                    onToggleMode = {
                                         // Keep menu open for easy cycling
+                                        selectionController.toggleSelectionMode()
                                     },
-                                )
-                                if (selectionMenuExtras != null) {
-                                    HorizontalDivider()
-                                    selectionMenuExtras {
+                                    selectionMenuExtras = selectionMenuExtras,
+                                    onDismissExtras = {
                                         selectionManager.clearSelection()
                                         overflowMenuExpanded = false
-                                    }
-                                }
-                            }
-                        }
+                                    },
+                                )
+                            },
+                        )
                     }
                 }
             }
@@ -2138,6 +2117,174 @@ internal fun TerminalWithAccessibility(
                         .focusable(),
                 )
             }
+        }
+    }
+}
+
+private const val SELECTION_TOOLBAR_ENTER_MS = 120
+private const val SELECTION_TOOLBAR_INITIAL_SCALE = 0.92f
+
+/**
+ * Floating pill toolbar displayed near an active terminal text selection.
+ *
+ * Reads colors from [MaterialTheme.colorScheme] so it matches the host's
+ * terminal-derived palette, with an outline border and elevation to keep it
+ * distinct from terminal cells underneath.
+ */
+@Composable
+private fun SelectionToolbar(
+    onCopy: () -> Unit,
+    onPaste: (() -> Unit)?,
+    moreOptionsLabel: String,
+    onMoreClick: () -> Unit,
+    overflowMenu: @Composable () -> Unit,
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 6.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .height(48.dp)
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ToolbarAction(
+                icon = Icons.Outlined.ContentCopy,
+                label = stringResource(R.string.terminal_selection_copy),
+                onClick = onCopy,
+            )
+            if (onPaste != null) {
+                ToolbarDivider()
+                ToolbarAction(
+                    icon = Icons.Outlined.ContentPaste,
+                    label = stringResource(R.string.terminal_selection_paste),
+                    onClick = onPaste,
+                )
+            }
+            ToolbarDivider()
+            Box {
+                IconButton(
+                    onClick = onMoreClick,
+                    modifier = Modifier.semantics {
+                        contentDescription = moreOptionsLabel
+                        role = Role.Button
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.MoreVert,
+                        contentDescription = null,
+                    )
+                }
+                overflowMenu()
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolbarAction(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 40.dp)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+        )
+    }
+}
+
+@Composable
+private fun ToolbarDivider() {
+    VerticalDivider(
+        modifier = Modifier.height(20.dp),
+        color = MaterialTheme.colorScheme.outlineVariant,
+    )
+}
+
+@Composable
+private fun SelectionOverflowMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    selectionMode: SelectionMode,
+    onSelectAll: () -> Unit,
+    onSelectAllVisible: () -> Unit,
+    onShare: () -> Unit,
+    onToggleMode: () -> Unit,
+    selectionMenuExtras: (@Composable ColumnScope.(dismiss: () -> Unit) -> Unit)?,
+    onDismissExtras: () -> Unit,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        shape = MaterialTheme.shapes.large,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 6.dp,
+    ) {
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.terminal_selection_select_all)) },
+            leadingIcon = { Icon(Icons.Outlined.SelectAll, contentDescription = null) },
+            onClick = onSelectAll,
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.terminal_selection_select_all_visible)) },
+            leadingIcon = { Icon(Icons.Outlined.HighlightAlt, contentDescription = null) },
+            onClick = onSelectAllVisible,
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.terminal_selection_share)) },
+            leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
+            onClick = onShare,
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.terminal_selection_mode)) },
+            leadingIcon = { Icon(Icons.Outlined.TextFields, contentDescription = null) },
+            trailingIcon = {
+                val modeLabel = when (selectionMode) {
+                    SelectionMode.CHARACTER -> stringResource(R.string.terminal_selection_mode_character)
+                    SelectionMode.WORD -> stringResource(R.string.terminal_selection_mode_word)
+                    else -> stringResource(R.string.terminal_selection_mode_line)
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ) {
+                    Text(
+                        text = modeLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+            },
+            onClick = onToggleMode,
+        )
+        if (selectionMenuExtras != null) {
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 4.dp),
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
+            selectionMenuExtras(onDismissExtras)
         }
     }
 }
