@@ -265,7 +265,9 @@ app-private cache storage, verify the download's SHA-256 against the release's
 published `SHA256SUMS` asset, and hand the verified file to the system package
 installer. A release with no `SHA256SUMS` cannot be installed in-app; MangoSSH
 links to the release page instead. Checking is manual ("Check now") plus an
-opt-in, throttled automatic check (at most once every 24 hours) on app start.
+opt-in, throttled automatic check (normally at most once every 24 hours) on app start.
+Automatic checks default to off. An existing stored choice is retained on upgrade.
+A manual check does not enable future checks.
 
 No request is made to GitHub until you open the update check or an automatic
 check is due, and no GitHub token is ever sent. The feature is hidden at runtime
