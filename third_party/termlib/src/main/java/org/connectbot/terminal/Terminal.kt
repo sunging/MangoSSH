@@ -1644,58 +1644,60 @@ internal fun TerminalWithAccessibility(
                             longPressJob?.cancel()
                             gestureType = GestureType.Zoom
 
-                            // Handle zoom using Compose's built-in gesture calculations
-                            isZooming = true
+                            // A host font change can restart pointerInput while both fingers
+                            // are still down. Discard the preview on every exit and only
+                            // commit a size after a normal release.
+                            val zoomedFontSize = try {
+                                isZooming = true
 
-                            val centerX = (down.position.x + secondPointer.position.x) / 2f
-                            val centerY = (down.position.y + secondPointer.position.y) / 2f
-                            zoomOrigin = TransformOrigin(
-                                pivotFractionX = centerX / size.width,
-                                pivotFractionY = centerY / size.height,
-                            )
+                                val centerX = (down.position.x + secondPointer.position.x) / 2f
+                                val centerY = (down.position.y + secondPointer.position.y) / 2f
+                                zoomOrigin = TransformOrigin(
+                                    pivotFractionX = centerX / size.width,
+                                    pivotFractionY = centerY / size.height,
+                                )
 
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                if (event.changes.all { !it.pressed }) break
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    if (event.changes.any { it.isConsumed }) return@awaitEachGesture
+                                    if (event.changes.all { !it.pressed }) break
 
-                                if (event.changes.size > 1) {
-                                    val gestureZoom = event.calculateZoom()
-                                    val gesturePan = event.calculatePan()
+                                    if (event.changes.size > 1) {
+                                        val gestureZoom = event.calculateZoom()
+                                        val gesturePan = event.calculatePan()
 
-                                    // Clamp the transient scale so it can never carry the
-                                    // eventually-committed font size past min/maxFontSize,
-                                    // on top of the gesture's own min/maxZoomScale range.
-                                    val lowerBound = max(
-                                        currentMinZoomScale,
-                                        minFontSize.value / calculatedFontSize.value,
-                                    )
-                                    val upperBound = min(
-                                        currentMaxZoomScale,
-                                        maxFontSize.value / calculatedFontSize.value,
-                                    )
-                                    val oldScale = zoomScale
-                                    val newScale =
-                                        (oldScale * gestureZoom).coerceIn(
-                                            lowerBound,
-                                            upperBound,
+                                        // Clamp the transient scale so it can never carry the
+                                        // eventually-committed font size past min/maxFontSize,
+                                        // on top of the gesture's own min/maxZoomScale range.
+                                        val lowerBound = max(
+                                            currentMinZoomScale,
+                                            minFontSize.value / calculatedFontSize.value,
                                         )
+                                        val upperBound = min(
+                                            currentMaxZoomScale,
+                                            maxFontSize.value / calculatedFontSize.value,
+                                        )
+                                        val oldScale = zoomScale
+                                        val newScale =
+                                            (oldScale * gestureZoom).coerceIn(
+                                                lowerBound,
+                                                upperBound,
+                                            )
 
-                                    zoomOffset += gesturePan
-                                    zoomScale = newScale
+                                        zoomOffset += gesturePan
+                                        zoomScale = newScale
 
-                                    event.changes.forEach { it.consume() }
+                                        event.changes.forEach { it.consume() }
+                                    }
                                 }
-                            }
 
-                            // Gesture ended - fold the transient scale into the persistent
-                            // font size instead of discarding it, so pinch-to-zoom actually
-                            // changes the terminal's row/column layout (and the remote pty
-                            // size) rather than only its on-screen appearance.
-                            val zoomedFontSize =
                                 commitZoomFontSize(calculatedFontSize, zoomScale, minFontSize, maxFontSize)
-                            isZooming = false
-                            zoomScale = 1f
-                            zoomOffset = Offset.Zero
+                            } finally {
+                                isZooming = false
+                                zoomScale = 1f
+                                zoomOffset = Offset.Zero
+                                zoomOrigin = TransformOrigin.Center
+                            }
                             if (zoomedFontSize != calculatedFontSize) {
                                 committedFontSize = zoomedFontSize
                                 currentOnFontSizeCommit?.invoke(zoomedFontSize)
