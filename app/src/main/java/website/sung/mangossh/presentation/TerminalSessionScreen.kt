@@ -371,13 +371,18 @@ fun TerminalSessionScreen(
     // change under an open keyboard (leaving immersive mode, rotating). Resize mode stops
     // the pan; with edge-to-edge it only dispatches insets. Restored for the other screens,
     // which still rely on the pan to keep their text fields visible.
-    DisposableEffect(activity) {
+    DisposableEffect(activity, isOpen) {
         val window = activity?.window
         val previousMode = window?.attributes?.softInputMode
         if (window != null && previousMode != null) {
+            // A newly focused, unspecified window may hide the previous IME during rotation.
+            // Let the terminal editor own visibility while respecting an explicit window policy.
+            val mode = if (isOpen && (previousMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE) ==
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED
+            ) previousMode or WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED else previousMode
             @Suppress("DEPRECATION")
             window.setSoftInputMode(
-                (previousMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or
+                (mode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or
                     WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
             )
         }

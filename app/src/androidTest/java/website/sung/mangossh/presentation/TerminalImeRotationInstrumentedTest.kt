@@ -45,6 +45,30 @@ class TerminalImeRotationInstrumentedTest {
     }
 
     @Test
+    fun explicitlyDismissingTheKeyboardAfterRotationDoesNotReopenIt() {
+        rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+        assertKeyboardDoesNotCoverShortcuts(rows = 2)
+        rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+        assertKeyboardDoesNotCoverShortcuts(rows = 1)
+        composeRule.runOnUiThread {
+            val decor = composeRule.activity.window.decorView
+            androidx.core.view.WindowCompat.getInsetsController(composeRule.activity.window, decor)
+                .hide(WindowInsetsCompat.Type.ime())
+        }
+        awaitHiddenKeyboard()
+        // Stay in the same focused terminal beyond the delayed confirmation window.
+        SystemClock.sleep(1_850)
+        composeRule.runOnUiThread {
+            val activity = composeRule.activity
+            assertTrue(activity.window.decorView.hasWindowFocus())
+            assertFalse(activity.keyboardFrame().isVisible)
+            assertEquals(false, ViewCompat.getRootWindowInsets(activity.window.decorView)
+                ?.isVisible(WindowInsetsCompat.Type.ime()))
+        }
+        rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+    }
+
+    @Test
     fun shortcutsStayAboveTheKeyboardAfterImmersiveModeAndRotation() {
         rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
         assertKeyboardDoesNotCoverShortcuts(rows = 2)
@@ -148,7 +172,7 @@ class TerminalImeRotationInstrumentedTest {
                     unchangedSince = now
                 }
                 // Let the IME animation and Compose layout settle after rotation.
-                now - unchangedSince >= 100 && layout.fitsAboveKeyboard()
+                now - unchangedSince >= 350 && layout.fitsAboveKeyboard()
             }
         } catch (timeout: ComposeTimeoutException) {
             val imeState = composeRule.runOnUiThread {
