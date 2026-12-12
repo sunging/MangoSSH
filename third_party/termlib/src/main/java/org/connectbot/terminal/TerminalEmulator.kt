@@ -19,6 +19,7 @@
 // Modified by MangoSSH in 2026 to report mouse tracking and coalesce background snapshots.
 // Modified by MangoSSH in 2026 to ignore, rather than reject, calls after close.
 // Modified by MangoSSH in 2026 to isolate alternate-screen history and track evictions.
+// Modified by MangoSSH in 2026 to enqueue cancellable toolbar batches with keyboard input.
 package org.connectbot.terminal
 
 import android.icu.lang.UCharacter
@@ -115,6 +116,14 @@ sealed interface TerminalEmulator : AutoCloseable {
      * is checked on the command thread and again on the keyboard-output callback thread.
      */
     fun pasteText(text: String, canPaste: () -> Boolean)
+
+    /**
+     * Queues one bounded group of logical keys in the keyboard/IME FIFO. [dispatch] must only
+     * call dispatchKey/dispatchCharacter on the supplied emulator, using immutable captured
+     * values. It runs on the command worker under the native state lock, never on the UI thread.
+     * [canSend] must be thread-safe. It is rechecked before delivering the encoded bytes.
+     */
+    fun enqueueKeyBatch(canSend: () -> Boolean, dispatch: (TerminalEmulator) -> Unit)
 
     /** Policy controlling whether incoming inline image commands are accepted. */
     val inlineImages: InlineImages
@@ -389,12 +398,13 @@ internal class TerminalEmulatorImpl(
     }
     internal val commands = TerminalDispatcher()
     private val snapshots = TerminalDispatcher()
-    private var outputBatch: ByteArrayOutputStream? = null
+    private class OutputBatch(val accept: () -> Boolean) : ByteArrayOutputStream(4096)
+    private var outputBatch: OutputBatch? = null
 
     internal fun batchOutput(acceptOutput: () -> Boolean = { true }, action: () -> Unit) = synchronized(damageLock) {
         checkNotClosed()
         check(outputBatch == null)
-        val batch = ByteArrayOutputStream(4096)
+        val batch = OutputBatch(acceptOutput)
         outputBatch = batch
         try {
             action()
@@ -753,6 +763,12 @@ internal class TerminalEmulatorImpl(
         enqueueCommand { onKeyboardInput(bytes) }
     }
 
+    override fun enqueueKeyBatch(canSend: () -> Boolean, dispatch: (TerminalEmulator) -> Unit) {
+        enqueueCommand {
+            if (canSend()) batchOutput(acceptOutput = canSend) { dispatch(this) }
+        }
+    }
+
     override fun pasteText(text: String, canPaste: () -> Boolean) {
         enqueueCommand {
             if (!canPaste()) return@enqueueCommand
@@ -1074,8 +1090,9 @@ internal class TerminalEmulatorImpl(
 
             propertyChanged = true
             requestProcessPendingUpdatesLocked()
+            // VTERM_SB_POP_WRAPPED is meaningful only for an intact, untruncated row.
+            return if (line.softWrapped && line.cells.size == cols) 2 else 1
         }
-        return 1
     }
 
     override fun onKeyboardInput(data: ByteArray): Int {
@@ -1084,7 +1101,8 @@ internal class TerminalEmulatorImpl(
             if (batch.size() >= 16 * 1024) {
                 val chunk = batch.toByteArray()
                 batch.reset()
-                postCallback { onKeyboardInput.invoke(chunk) }
+                val accept = batch.accept
+                postCallback { if (accept()) onKeyboardInput.invoke(chunk) }
             }
             return 0
         }
@@ -1255,8 +1273,24 @@ internal class TerminalEmulatorImpl(
                 transferRanges[row * 2 + 1] = maxOf(transferRanges[row * 2 + 1], end)
             }
         }
+        // The outgoing wrap for row N is encoded by row N+1's continuation flag.
+        // A later write can wrap after an already-painted final column while damaging
+        // only N+1. Request one record solely for its header, never patch half a wide cell.
+        val wrapOnly = BooleanArray(rows)
+        for (row in 1 until rows) {
+            val previous = row - 1
+            if (transferRanges[row * 2 + 1] == 0 || transferRanges[previous * 2 + 1] != 0) continue
+            transferRanges[previous * 2] = 0
+            transferRanges[previous * 2 + 1] = 1
+            wrapOnly[previous] = true
+        }
         var builder: PackedCells.Builder? = null
         screenTransfer.fetch(terminalNative, transferRanges) { row, start, count, buffer, offset, softWrapped ->
+            if (wrapOnly[row]) {
+                val line = currentLines[row]
+                if (line.softWrapped != softWrapped) currentLines[row] = line.copy(softWrapped = softWrapped)
+                return@fetch
+            }
             val previous = currentLines[row].cells
             if (builder == null && (previous.size != cols || !previous.matches(buffer, offset, start, count))) {
                 builder = PackedCells.Builder(cols).apply { copy(previous, 0, start) }

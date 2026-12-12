@@ -1,0 +1,173 @@
+diff --git a/Terminal.cpp b/Terminal.cpp
+--- a/Terminal.cpp
++++ b/Terminal.cpp
+@@ -14,6 +14,7 @@
+  * See the License for the specific language governing permissions and
+  * limitations under the License.
+  */
++// Modified by MangoSSH in 2026 to exchange exact soft wraps with scrollback.
+ #include "Terminal.h"
+ 
+ #include <cstring>
+@@ -295,7 +296,6 @@
+ int Terminal::resize(int rows, int cols) {
+     std::scoped_lock lock(mLock);
+ 
+-    // Scrollback callbacks during resize still inspect the old lineinfo array.
+     if (mVt) {
+         vterm_set_size(mVt, rows, cols);
+     }
+@@ -575,19 +575,8 @@
+ int Terminal::termSbPushline(int cols, const VTermScreenCell* cells, void* user) {
+     auto* term = static_cast<Terminal*>(user);
+ 
+-    // Check if row 1 (the next line after the one being pushed) is a continuation.
+-    // If row 1 has continuation=1, it means the line being pushed (row 0) ended with
+-    // a soft wrap rather than a hard line break.
+-    VTermState* state = vterm_obtain_state(term->mVt);
+-    bool softWrapped = false;
+-    if (state && term->mRows > 1) {
+-        const VTermLineInfo* nextLineInfo = vterm_state_get_lineinfo(state, 1);
+-        if (nextLineInfo) {
+-            softWrapped = nextLineInfo->continuation != 0;
+-        }
+-    }
+-
+-    term->invokePushScrollbackLine(cols, cells, softWrapped);
++    // A shrink can push multiple rows, even from an inactive primary buffer.
++    term->invokePushScrollbackLine(cols, cells, vterm_screen_sb_wraps_next(term->mVts));
+     return 1;
+ }
+ 
+@@ -887,9 +876,10 @@
+     if (!bytes) { argumentError(env, "Invalid scrollback buffer"); return 0; }
+     constexpr int capacity = BUFFER_BYTES / CELL_BYTES;
+     bool continuation = false;
++    jint result = 0;
+     for (int start = 0; start < cols; start += capacity) {
+         const int count = std::min(capacity, cols - start);
+-        const auto result = env->CallIntMethod(mCallbacks, mPopScrollbackMethod, cols, start, count, buffer.get());
++        result = env->CallIntMethod(mCallbacks, mPopScrollbackMethod, cols, start, count, buffer.get());
+         if (env->ExceptionCheck() || !result) return 0;
+         for (int i = 0; i < count; ++i) {
+             auto& cell = cells[start + i];
+@@ -910,7 +900,8 @@
+             continuation = cell.width == 2;
+         }
+     }
+-    return 1;
++    // The last chunk reports whether the restored line wraps into the next row.
++    return result;
+ }
+ 
+ void Terminal::invokeClearScrollback() {
+diff --git a/libvterm/include/vterm.h b/libvterm/include/vterm.h
+--- a/libvterm/include/vterm.h
++++ b/libvterm/include/vterm.h
+@@ -1,3 +1,4 @@
++/* Modified by MangoSSH in 2026 to preserve soft wraps across scrollback transfers. */
+ #ifndef __VTERM_H__
+ #define __VTERM_H__
+ 
+@@ -564,6 +565,13 @@
+ void  vterm_screen_set_callbacks(VTermScreen *screen, const VTermScreenCallbacks *callbacks, void *user);
+ void *vterm_screen_get_cbdata(VTermScreen *screen);
+ 
++/* During sb_pushline, describes the break *after* this specific row. The
++ * upstream sb_pushline4 continuation describes the break *before* it. */
++bool vterm_screen_sb_wraps_next(const VTermScreen *screen);
++
++/* sb_popline may return this instead of 1 to restore an outgoing soft wrap. */
++#define VTERM_SB_POP_WRAPPED 2
++
+ void vterm_screen_callbacks_has_pushline4(VTermScreen *screen);
+ 
+ void  vterm_screen_set_unrecognised_fallbacks(VTermScreen *screen, const VTermStateFallbacks *fallbacks, void *user);
+diff --git a/libvterm/src/screen.c b/libvterm/src/screen.c
+--- a/libvterm/src/screen.c
++++ b/libvterm/src/screen.c
+@@ -1,3 +1,4 @@
++/* Modified by MangoSSH in 2026 to preserve soft wraps during height-only resize. */
+ #include "vterm_internal.h"
+ 
+ #include <stdio.h>
+@@ -48,6 +49,7 @@
+ 
+   const VTermScreenCallbacks *callbacks;
+   void *cbdata;
++  bool sb_wraps_next;
+   bool callbacks_has_pushline4;
+ 
+   VTermDamageSize damage_merge;
+@@ -282,8 +284,10 @@
+ 
+ /* Pushes a row of the given buffer to scrollback. A resize passes the buffer
+  * it is reflowing, because the active one may be the altscreen */
+-static void sb_pushline_from_row(VTermScreen *screen, const ScreenCell *buffer, int row, bool continuation)
+-{
++static void sb_pushline_from_row(VTermScreen *screen, const ScreenCell *buffer, int row,
++                                 bool continuation, bool wraps_next)
++{
++  screen->sb_wraps_next = wraps_next;
+   VTermPos pos = { .row = row };
+   for(pos.col = 0; pos.col < screen->cols; pos.col++)
+     get_buffer_cell(screen, buffer, pos, screen->sb_buffer + pos.col);
+@@ -305,7 +309,9 @@
+      screen->buffer == screen->buffers[BUFIDX_PRIMARY]) { // not altscreen
+     for(int row = 0; row < rect.end_row; row++) {
+       const VTermLineInfo *lineinfo = vterm_state_get_lineinfo(screen->state, row);
+-      sb_pushline_from_row(screen, screen->buffer, row, lineinfo->continuation);
++      const VTermLineInfo *next = row + 1 < screen->rows
++          ? vterm_state_get_lineinfo(screen->state, row + 1) : NULL;
++      sb_pushline_from_row(screen, screen->buffer, row, lineinfo->continuation, next && next->continuation);
+     }
+   }
+ 
+@@ -768,7 +774,10 @@
+         new_col++;
+       }
+ 
+-      new_lineinfo[new_row].continuation = (new_row > new_row_start);
++      /* Without reflow each physical row maps one-to-one, including soft breaks.
++       * Width changes can truncate cells, so only retain the old flag at equal width. */
++      new_lineinfo[new_row].continuation = screen->reflow ? new_row > new_row_start
++          : old_cols == new_cols && old_lineinfo && old_lineinfo[old_row_start].continuation;
+     }
+ 
+     old_row = old_row_start - 1;
+@@ -795,7 +804,8 @@
+           (screen->callbacks_has_pushline4 && screen->callbacks && screen->callbacks->sb_pushline4))
+       for(int row = 0; row <= old_row; row++) {
+         const VTermLineInfo *lineinfo = old_lineinfo + row;
+-        sb_pushline_from_row(screen, old_buffer, row, lineinfo->continuation);
++        sb_pushline_from_row(screen, old_buffer, row, lineinfo->continuation,
++                             row + 1 < old_rows && old_lineinfo[row + 1].continuation);
+       }
+     if(active)
+       statefields->pos.row -= (old_row + 1);
+@@ -804,8 +814,12 @@
+       screen->callbacks && screen->callbacks->sb_popline) {
+     /* Try to backfill rows by popping scrollback buffer */
+     while(new_row >= 0) {
+-      if(!(screen->callbacks->sb_popline(old_cols, screen->sb_buffer, screen->cbdata)))
++      int popped = screen->callbacks->sb_popline(old_cols, screen->sb_buffer, screen->cbdata);
++      if(!popped)
+         break;
++
++      if(!screen->reflow && old_cols == new_cols && new_row + 1 < new_rows)
++        new_lineinfo[new_row + 1].continuation = popped == VTERM_SB_POP_WRAPPED;
+ 
+       VTermPos pos = { .row = new_row };
+       for(pos.col = 0; pos.col < old_cols && pos.col < new_cols; pos.col += screen->sb_buffer[pos.col].width) {
+@@ -1166,6 +1180,11 @@
+   return screen->cbdata;
+ }
+ 
++bool vterm_screen_sb_wraps_next(const VTermScreen *screen)
++{
++  return screen->sb_wraps_next;
++}
++
+ void vterm_screen_callbacks_has_pushline4(VTermScreen *screen)
+ {
+   screen->callbacks_has_pushline4 = true;

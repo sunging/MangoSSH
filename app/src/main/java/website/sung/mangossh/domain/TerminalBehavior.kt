@@ -1,5 +1,18 @@
 package website.sung.mangossh.domain
 
+/** Device-local commands, unbound until the user chooses a Ctrl+Shift letter. */
+enum class TerminalLocalAction(val preferenceValue: String) {
+    SEARCH("search"),
+    BOTTOM("bottom"),
+    RECENT("recent"),
+    ;
+
+    companion object {
+        /** Ctrl+Shift+V already invokes paste. No plain or AltGr combination is reserved. */
+        val letters = ('A'..'Z').filterNot { it == 'V' }
+    }
+}
+
 /** How the right-alt (AltGr) key behaves in the terminal keyboard handler. */
 enum class TerminalRightAltMode(val preferenceValue: String) {
     CHARACTER_MODIFIER("character_modifier"),
@@ -101,12 +114,19 @@ data class TerminalBehavior(
     val startInImmersiveMode: Boolean = false,
     val shortcutBarVisibility: TerminalShortcutBarVisibility = TerminalShortcutBarVisibility.DEFAULT,
     val volumeKeysAdjustFontSize: Boolean = false,
+    val localShortcuts: Map<TerminalLocalAction, Char> = emptyMap(),
 ) {
     /**
      * Produces a safe persisted value when preferences are damaged or from a
      * newer app version. Out-of-range values return to their bundled default.
      */
     fun normalized(): TerminalBehavior = copy(
+        localShortcuts = buildMap {
+            for (action in TerminalLocalAction.entries) {
+                val letter = localShortcuts[action] ?: continue
+                if (letter in TerminalLocalAction.letters && letter !in values) put(action, letter)
+            }
+        },
         scrollbackLines = scrollbackLines.takeIf { it in MIN_SCROLLBACK_LINES..MAX_SCROLLBACK_LINES }
             ?: DEFAULT_SCROLLBACK_LINES,
         maxPinchZoomScale = maxPinchZoomScale.takeIf { it in MIN_MAX_PINCH_ZOOM_SCALE..MAX_MAX_PINCH_ZOOM_SCALE }

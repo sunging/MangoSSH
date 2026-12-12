@@ -446,6 +446,7 @@ fun MangoSshApp(
     if (terminalTarget != null) {
         ActiveTerminalContent(
             viewModel = viewModel,
+            terminalSessions = sessions,
             activeSession = terminalTarget.first,
             terminalEmulator = terminalTarget.second,
             hosts = hosts,
@@ -454,7 +455,7 @@ fun MangoSshApp(
             endedTerminals = endedTerminals,
             sessionPrompts = sessionPrompts,
             userMessage = userMessage,
-            activeSessionId = activeSessionId,
+            currentSessionId = { activeSessionId },
             leaveSessionId = leaveSessionId,
             onChangeActiveSessionId = { activeSessionId = it },
             onChangeLeaveSessionId = { leaveSessionId = it },
@@ -729,6 +730,7 @@ fun MangoSshApp(
 @Composable
 private fun ActiveTerminalContent(
     viewModel: MangoSshViewModel,
+    terminalSessions: List<website.sung.mangossh.session.TerminalSessionState>,
     activeSession: website.sung.mangossh.session.TerminalSessionState,
     terminalEmulator: org.connectbot.terminal.TerminalEmulator,
     hosts: List<ConnectionProfile>,
@@ -737,12 +739,16 @@ private fun ActiveTerminalContent(
     endedTerminals: List<website.sung.mangossh.session.EndedTerminalRecord>,
     sessionPrompts: List<SessionPrompt>,
     userMessage: UiText?,
-    activeSessionId: String?,
+    currentSessionId: () -> String?,
     leaveSessionId: String?,
     onChangeActiveSessionId: (String?) -> Unit,
     onChangeLeaveSessionId: (String?) -> Unit,
 ) {
     val resourceStates by viewModel.resourceStates.collectAsStateWithLifecycle()
+    val visits by viewModel.terminalVisits.collectAsStateWithLifecycle()
+    val recent = remember(visits.recent, terminalSessions, activeSession.id) {
+        visits.alternatives(activeSession.id, terminalSessions)
+    }
     val sessionFontSizeOverrides by viewModel.sessionFontSizeOverrides.collectAsStateWithLifecycle()
     val terminalAppearance by viewModel.terminalAppearance.collectAsStateWithLifecycle()
     val terminalBehavior by viewModel.terminalBehavior.collectAsStateWithLifecycle()
@@ -790,10 +796,21 @@ private fun ActiveTerminalContent(
     val hardwareKeyboardAttached = remember(configuration.keyboard, configuration.hardKeyboardHidden) {
         configuration.hasHardwareKeyboardAttached()
     }
+    // Check the live navigation state even before Compose has disposed the previous screen.
+    val inputGeneration: () -> Long? = {
+        if (currentSessionId() == activeSession.id) {
+            viewModel.terminalPasteGeneration(activeSession.id, terminalEmulator)
+        } else null
+    }
     val backSendsEscape = hardwareKeyboardAttached && activeSession.phase == TerminalSessionPhase.OPEN
     BackHandler(enabled = visiblePrompt == null) {
         if (backSendsEscape) {
-            terminalEmulator.dispatchKey(0, VTermKey.ESCAPE)
+            val generation = inputGeneration()
+            if (generation != null) {
+                terminalEmulator.enqueueKeyBatch(
+                    canSend = { inputGeneration() == generation },
+                ) { it.dispatchKey(0, VTermKey.ESCAPE) }
+            }
         } else {
             if (activeSession.phase == TerminalSessionPhase.CLOSED) onChangeActiveSessionId(null) else onChangeLeaveSessionId(activeSession.id)
         }
@@ -801,17 +818,25 @@ private fun ActiveTerminalContent(
     androidx.compose.runtime.key(activeSession.id) {
         TerminalSessionScreen(
             session = activeSession,
+            recentSessions = recent,
+            onSwitchSession = { id ->
+                // Recheck immediately: a session can end while the picker is open.
+                if (viewModel.sessions.value.any { it.id == id && it.canSwitchToTerminal() } &&
+                    viewModel.terminalEmulator(id) != null
+                ) {
+                    onChangeLeaveSessionId(null)
+                    onChangeActiveSessionId(id)
+                }
+            },
+            expandedRows = activeSession.id in visits.expanded,
+            onExpandedRowsChange = { viewModel.expandTerminalRows(activeSession.id, it) },
             attention = sessionAttention[activeSession.id] ?: SessionAttention.NONE,
             terminalEmulator = terminalEmulator,
             appearance = terminalAppearance,
             behavior = terminalBehavior,
             shortcutConfig = terminalShortcutConfig,
             clipboardCopies = viewModel.terminalClipboardCopies,
-            pasteGeneration = {
-                if (activeSessionId == activeSession.id) {
-                    viewModel.terminalPasteGeneration(activeSession.id, terminalEmulator)
-                } else null
-            },
+            pasteGeneration = inputGeneration,
             resourceState = resourceStates[activeSession.id] ?: website.sung.mangossh.session.ServerResourceState(),
             onRequestResources = { viewModel.requestServerResources(activeSession.id) },
             onResourceMonitoringChange = { viewModel.setServerResourceMonitoring(activeSession.id, it) },

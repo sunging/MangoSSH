@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// Modified by MangoSSH in 2026 to return the restored row break to libvterm.
 package org.connectbot.terminal
 
 /**
@@ -108,7 +109,8 @@ internal interface TerminalCallbacks {
      *
      * @param cols Number of columns expected
      * @param cells Array to fill with screen cells
-     * @return 0 on success
+     * @return 0 when unavailable, 1 on success, or 2 (VTERM_SB_POP_WRAPPED) on the final
+     *   chunk of a restored row which continues on the next row at this same width.
      */
     // Do not remove the stored row until its final chunk has been written.
     fun popScrollbackLine(cols: Int, start: Int, count: Int, cells: java.nio.ByteBuffer): Int

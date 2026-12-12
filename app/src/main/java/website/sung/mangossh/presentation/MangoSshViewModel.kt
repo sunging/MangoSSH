@@ -55,6 +55,7 @@ import website.sung.mangossh.domain.TerminalFont
 import website.sung.mangossh.domain.TerminalPasteConfirmationMode
 import website.sung.mangossh.domain.TerminalRightAltMode
 import website.sung.mangossh.domain.SshTerminalType
+import website.sung.mangossh.domain.TerminalLocalAction
 import website.sung.mangossh.domain.TerminalShortcutBarVisibility
 import website.sung.mangossh.domain.TerminalShortcutConfig
 import website.sung.mangossh.domain.TerminalThemeId
@@ -256,6 +257,16 @@ class MangoSshViewModel @JvmOverloads constructor(
             else -> profile.copy(startupSnippetId = null)
         })
     }
+    private val _terminalVisits = MutableStateFlow(TerminalVisits())
+    internal val terminalVisits = _terminalVisits.asStateFlow()
+
+    /** A temporary two-row override lives across screen changes until this session ends. */
+    internal fun expandTerminalRows(id: String, expanded: Boolean) {
+        if (sessions.value.any { it.id == id && it.canSwitchToTerminal() }) {
+            _terminalVisits.update { it.expand(id, expanded) }
+        }
+    }
+
     val sessions = sessionController.sessions
     val activePortForwards = sessionController.portForwards
     val scpTransfers = sessionController.scpTransfers
@@ -486,6 +497,7 @@ class MangoSshViewModel @JvmOverloads constructor(
             sessionEndedEvents.collect { event ->
                 remoteBrowserCoordinator.handleSessionEnded(event)
                 remoteEditorCoordinator.onDisconnect(event.sessionId)
+                _terminalVisits.update { it.forget(event.sessionId) }
                 clearSessionTerminalFontSize(event.sessionId)
             }
         }
@@ -716,6 +728,11 @@ class MangoSshViewModel @JvmOverloads constructor(
     /** Persists the default shortcut bar visibility policy for newly opened sessions. */
     fun setTerminalShortcutBarVisibility(visibility: TerminalShortcutBarVisibility) {
         terminalBehaviorStore.setShortcutBarVisibility(visibility)
+    }
+
+    /** Updates the optional local shortcut without touching toolbar macros or remote input. */
+    fun setTerminalLocalShortcut(action: TerminalLocalAction, letter: Char?) {
+        terminalBehaviorStore.setLocalShortcut(action, letter)
     }
 
     /** Applies immediately to the terminal currently on screen. */
@@ -1325,7 +1342,12 @@ class MangoSshViewModel @JvmOverloads constructor(
     fun evaluateAutoLock(nowElapsedMillis: Long = SystemClock.elapsedRealtime()) = appLockCoordinator.evaluateAutoLock(nowElapsedMillis)
 
     /** Mirrors actual screen visibility without pausing protocol processing. */
-    fun setVisibleTerminal(sessionId: String?) = sessionController.setVisibleTerminal(sessionId)
+    fun setVisibleTerminal(sessionId: String?) {
+        sessionController.setVisibleTerminal(sessionId)
+        if (sessionId != null && sessions.value.any { it.id == sessionId && it.canSwitchToTerminal() }) {
+            _terminalVisits.update { it.visit(sessionId) }
+        }
+    }
     fun unlockWithPin(pin: String) = appLockCoordinator.unlockWithPin(pin)
 
     fun checkForUpdates() = updateManager.checkNow()

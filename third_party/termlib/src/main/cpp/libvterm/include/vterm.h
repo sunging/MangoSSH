@@ -1,3 +1,4 @@
+/* Modified by MangoSSH in 2026 to preserve soft wraps across scrollback transfers. */
 #ifndef __VTERM_H__
 #define __VTERM_H__
 
@@ -563,6 +564,13 @@ VTermScreen *vterm_obtain_screen(VTerm *vt);
 
 void  vterm_screen_set_callbacks(VTermScreen *screen, const VTermScreenCallbacks *callbacks, void *user);
 void *vterm_screen_get_cbdata(VTermScreen *screen);
+
+/* During sb_pushline, describes the break *after* this specific row. The
+ * upstream sb_pushline4 continuation describes the break *before* it. */
+bool vterm_screen_sb_wraps_next(const VTermScreen *screen);
+
+/* sb_popline may return this instead of 1 to restore an outgoing soft wrap. */
+#define VTERM_SB_POP_WRAPPED 2
 
 void vterm_screen_callbacks_has_pushline4(VTermScreen *screen);
 
