@@ -12,8 +12,8 @@ class StringResourcesContractTest {
     @Test
     fun englishAndSimplifiedChineseExposeTheSameFormattingContract() {
         val appDir = locateAppDirectory()
-        val english = readResources(appDir.resolve("src/main/res/values/strings.xml"))
-        val chinese = readResources(appDir.resolve("src/main/res/values-zh-rCN/strings.xml"))
+        val english = readResources(appDir.resolve("src/main/res/values"))
+        val chinese = readResources(appDir.resolve("src/main/res/values-zh-rCN"))
 
         val expectedNames = english
             .filterValues { it.translatable }
@@ -56,7 +56,17 @@ class StringResourcesContractTest {
         error("Unable to locate the app module from ${System.getProperty("user.dir")}")
     }
 
-    private fun readResources(path: Path): Map<String, ResourceContract> {
+    private fun readResources(directory: Path): Map<String, ResourceContract> = buildMap {
+        Files.newDirectoryStream(directory, "*.xml").use { files ->
+            for (path in files) {
+                for ((name, contract) in readFile(path)) {
+                    check(put(name, contract) == null) { "Duplicate resource $name in $path" }
+                }
+            }
+        }
+    }
+
+    private fun readFile(path: Path): Map<String, ResourceContract> {
         val document = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(path.toFile())
         val result = linkedMapOf<String, ResourceContract>()
         val children = document.documentElement.childNodes
@@ -65,6 +75,7 @@ class StringResourcesContractTest {
             if (element.tagName != "string" && element.tagName != "plurals") continue
             val name = element.getAttribute("name")
             val translatable = element.getAttribute("translatable") != "false"
+            check(name !in result) { "Duplicate resource $name in $path" }
             result[name] = ResourceContract(
                 translatable = translatable,
                 placeholders = PLACEHOLDER.findAll(element.textContent)
