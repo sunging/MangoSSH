@@ -1,0 +1,28 @@
+<resources>
+    <string name="draft_title">Local drafts</string>
+    <string name="draft_intro">Select a draft to preview it, save a copy, or open it in the editor. Drafts are encrypted on this device and excluded from backups.</string>
+    <string name="draft_capacity">%1$d of %2$d drafts stored. Once full, saving a new draft removes the oldest one.</string>
+    <string name="draft_unreadable">Could not read %1$d drafts. They are still on this device. Refresh to try again.</string>
+    <string name="draft_empty">No local drafts</string>
+    <string name="draft_empty_file">Empty file</string>
+    <string name="draft_quick">Quick Connect</string>
+    <string name="draft_missing">Host unavailable</string>
+    <string name="draft_no_session">Open a session with the original host and account, then try again. The verified host key, route and jumps must also match.</string>
+    <string name="draft_restore_help">The editor reads the current file over a matching session. You can compare versions before restoring. Nothing is uploaded until you save.</string>
+    <string name="draft_open">Open in editor</string>
+    <string name="draft_legacy">This older draft lacks a verified host identity. Reopen the original file from the saved host to check whether it can be restored.</string>
+    <string name="draft_legacy_review">This older draft matches the original file but has no stored host key. Confirm the destination before restoring.</string>
+    <string name="draft_orphan">The original host is unavailable. You can still save a local copy.</string>
+    <string name="draft_action_failed">Could not complete this action. The draft may have changed. Refresh the list and try again.</string>
+    <string name="draft_truncated">Preview shortened. A saved copy includes the full text.</string>
+    <string name="draft_delete_confirm">Permanently remove the local draft for %1$s? This leaves the remote file unchanged.</string>
+    <string name="draft_export">Save local copy</string>
+    <string name="draft_export_confirm">The copy will contain unencrypted UTF-8 text. Apps with access to the chosen location can read it. The encrypted draft will stay in MangoSSH.</string>
+    <string name="draft_exported">Saved a local copy</string>
+    <string name="draft_remove_damaged">Remove unreadable draft</string>
+    <string name="draft_remove_damaged_detail">The local draft for the open file %1$s could not be read after retrying. Permanently remove only this draft? Its text cannot be recovered after removal. The remote file will stay unchanged.</string>
+    <string name="draft_confirm_destination">Check the current destination</string>
+    <string name="draft_unverified_origin">The original host of this older draft cannot be verified. Even identical files can belong to different servers. Only restore if this is the intended destination.</string>
+    <string name="draft_current_destination">Authenticated account: %1$s\nHost: %2$s\nPort: %3$d\nRoute: %4$s\nFile: %5$s</string>
+    <string name="draft_restore_here">Restore for this host</string>
+</resources>

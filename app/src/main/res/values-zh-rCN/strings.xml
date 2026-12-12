@@ -455,7 +455,7 @@
     <string name="ui_starting">正在启动</string>
     <string name="ui_starting_opens_a_connection_dedicated_to_this_forward_so_no_terminal_is">启动后会为此转发单独建立连接，无需先打开终端。</string>
     <string name="ui_tailnet_routing_reaches_the_target_through_the_device_s_enabled_tailscal">Tailnet 路由通过设备已启用的 Tailscale VPN 访问目标；认证方式会设为 Tailscale SSH。</string>
-    <string name="ui_the_host_and_its_port_forwarding_rules_will_be_permanently_removed_this">主机及其关联的端口转发规则将被永久移除。此操作无法撤销。</string>
+    <string name="ui_the_host_and_its_port_forwarding_rules_will_be_permanently_removed_this">主机及其关联的端口转发规则将被永久移除。本机草稿会继续加密保留，直至手动删除或达到上限后被替换。</string>
     <string name="ui_the_pin_is_stored_only_on_this_device_as_a_salted_verifier_and_cannot_be">PIN 只在本机保存为加盐验证值，不能恢复。</string>
     <string name="ui_the_saved_server_key_differs_from_this_connection_continue_only_after_co">保存的服务器密钥与本次连接不一致。仅在确认服务器确实重装或更换密钥后才继续。</string>
     <string name="ui_this_directory_is_empty">此目录为空。</string>
@@ -775,7 +775,7 @@
     <string name="editor_draft_show_changes">查看差异</string>
     <string name="editor_drafts_cleared">已清除编辑草稿</string>
     <string name="settings_editor_drafts_title">编辑草稿</string>
-    <string name="settings_editor_drafts_detail">未保存的远程文件修改会加密保存在本机，不会进入备份。</string>
+    <string name="settings_editor_drafts_detail">移除主机后，草稿仍加密保存在本机，不会进入备份。从本机草稿箱另存的副本不加密。</string>
     <string name="settings_editor_drafts_clear">清除编辑草稿</string>
     <string name="settings_editor_drafts_confirm">删除本机所有未保存的编辑草稿？</string>
     <string name="transfer_preview_title">传输预览</string>

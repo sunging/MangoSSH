@@ -414,11 +414,37 @@ class MangoSshViewModel @JvmOverloads constructor(
             viewModelScope, runtime.remoteDrafts, sessionController::readEditableText, sessionController::saveEditableText,
             canOpen = { sessionId -> !_appLocked.value && remoteBrowser.value?.sessionId == sessionId },
             onOpenFailed = { _userMessage.value = uiText(R.string.editor_failure) },
+            sessionLabel = { id -> sessions.value.firstOrNull { it.id == id }?.title },
+            accessGeneration = { runtime.accessState.generation.takeUnless { _appLocked.value } },
+            legacyProfileMatches = { host ->
+                vault.snapshot.value.profiles.any {
+                    it.id == host.profileId && it.hostname == host.hostname && it.port == host.port &&
+                        it.username == host.username && it.route == host.route && it.jumpProfileIds == host.jumpProfileIds
+                }
+            },
             verifiedIdentity = sessionController::verifiedDraftIdentity,
             onSaved = ::remoteEditorSaved,
         )
     }
     internal val remoteEditor get() = remoteEditorCoordinator.state
+
+    /** Only already-open, verified sessions may receive an explicit inbox handoff. */
+    internal val draftInbox by lazy {
+        DraftInboxCoordinator(viewModelScope, runtime.remoteDrafts, runtime.accessState,
+            sessions = {
+                sessions.value.filter {
+                    it.phase == website.sung.mangossh.session.TerminalSessionPhase.OPEN &&
+                        it.kind != website.sung.mangossh.session.SessionKind.PORT_FORWARD
+                }.mapNotNull { session ->
+                    sessionController.verifiedDraftIdentity(session.id)?.let { session.id to it }
+                }
+            },
+            openEditor = remoteEditorCoordinator::openFromInbox,
+            openOutput = { uri -> getApplication<Application>().contentResolver.openOutputStream(uri, "wt") },
+            authorizeExport = { cancelled, approved ->
+                if (authorizeSensitive(onCancelled = cancelled, action = approved)) approved()
+            })
+    }
 
     fun editRemoteText(path: String) {
         val browser = remoteBrowser.value ?: return
@@ -431,7 +457,11 @@ class MangoSshViewModel @JvmOverloads constructor(
     internal fun discardAndCloseRemoteEditor() = remoteEditorCoordinator.close(discardConfirmed = true, keepSavedDraft = false)
     internal fun keepDraftAndCloseRemoteEditor() = remoteEditorCoordinator.close(discardConfirmed = false, keepSavedDraft = true)
     fun reloadRemoteEditor() = remoteEditorCoordinator.reload()
+    internal fun confirmLegacyDraft(request: LegacyDraftConfirmation) = remoteEditorCoordinator.confirmLegacy(request)
+    internal fun dismissLegacyDraft() = remoteEditorCoordinator.dismissLegacy()
     fun restoreRemoteDraft() = remoteEditorCoordinator.restore()
+    internal fun deleteDamagedDraft(revision: website.sung.mangossh.data.drafts.DamagedDraftRevision) =
+        remoteEditorCoordinator.deleteDamaged(revision)
     fun discardRemoteDraft() = remoteEditorCoordinator.discardRecovered()
     fun reviewRemoteSave() = remoteEditorCoordinator.review()
     fun dismissRemoteReview() = remoteEditorCoordinator.dismissReview()
@@ -445,13 +475,14 @@ class MangoSshViewModel @JvmOverloads constructor(
     }
 
     private fun onAppLocked() {
+        draftInbox.close()
         remoteEditorCoordinator.onLocked()
         backupCoordinator.cancel()
     }
 
     /** Removes every stored editor draft on this device. */
     fun clearEditorDrafts() = remoteEditorCoordinator.clearDrafts {
-        _userMessage.value = uiText(R.string.editor_drafts_cleared)
+        _userMessage.value = uiText(if (it) R.string.editor_drafts_cleared else R.string.draft_action_failed)
     }
 
     private val remoteBrowserCoordinator = RemoteBrowserCoordinator(
@@ -1416,6 +1447,7 @@ class MangoSshViewModel @JvmOverloads constructor(
     fun releasePageUrl(): String? = updateManager.releasePageUrl()
 
     override fun onCleared() {
+        draftInbox.close()
         backupCoordinator.cancel()
         updateManager.close()
     }

@@ -475,7 +475,7 @@
     <string name="ui_starting">Starting</string>
     <string name="ui_starting_opens_a_connection_dedicated_to_this_forward_so_no_terminal_is">Starting opens a connection dedicated to this forward, so no terminal is needed first.</string>
     <string name="ui_tailnet_routing_reaches_the_target_through_the_device_s_enabled_tailscal">Tailnet routing reaches the target through the device\'s enabled Tailscale VPN; authentication uses Tailscale SSH.</string>
-    <string name="ui_the_host_and_its_port_forwarding_rules_will_be_permanently_removed_this">The host and its port-forwarding rules will be permanently removed. This cannot be undone.</string>
+    <string name="ui_the_host_and_its_port_forwarding_rules_will_be_permanently_removed_this">The host and its port-forwarding rules will be permanently removed. Local drafts stay encrypted on this device until you delete them or newer drafts replace them.</string>
     <string name="ui_the_pin_is_stored_only_on_this_device_as_a_salted_verifier_and_cannot_be">The PIN is stored only on this device as a salted verifier and cannot be recovered.</string>
     <string name="ui_the_saved_server_key_differs_from_this_connection_continue_only_after_co">The saved server key differs from this connection. Continue only after confirming the server was rebuilt or its key was replaced.</string>
     <string name="ui_this_directory_is_empty">This directory is empty.</string>
@@ -801,7 +801,7 @@
     <string name="editor_draft_show_changes">Show changes</string>
     <string name="editor_drafts_cleared">Editor drafts cleared</string>
     <string name="settings_editor_drafts_title">Editor drafts</string>
-    <string name="settings_editor_drafts_detail">Unsaved remote file edits are stored encrypted on this device and never included in backups.</string>
+    <string name="settings_editor_drafts_detail">Drafts stay encrypted on this device after host removal and are excluded from backups. A copy you save from Local drafts is unencrypted.</string>
     <string name="settings_editor_drafts_clear">Clear editor drafts</string>
     <string name="settings_editor_drafts_confirm">Delete all unsaved editor drafts on this device?</string>
     <string name="transfer_preview_title">Transfer preview</string>

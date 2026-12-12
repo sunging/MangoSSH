@@ -297,6 +297,8 @@ fun MangoSshApp(
                 viewModel::closeRemoteEditor, onReview = viewModel::reviewRemoteSave, onDismissReview = viewModel::dismissRemoteReview,
                 onRestoreDraft = viewModel::restoreRemoteDraft, onDiscardDraft = viewModel::discardRemoteDraft,
                 onRetryDraft = viewModel::flushRemoteDraft, onKeepAndClose = viewModel::keepDraftAndCloseRemoteEditor,
+                onConfirmLegacy = viewModel::confirmLegacyDraft, onDismissLegacy = viewModel::dismissLegacyDraft,
+                onDeleteDamaged = viewModel::deleteDamagedDraft,
                 onDiscardAndClose = viewModel::discardAndCloseRemoteEditor)
         }
         sessionPrompts.firstOrNull()?.let { prompt ->
@@ -306,6 +308,15 @@ fun MangoSshApp(
         return
     }
     val hosts by viewModel.hosts.collectAsStateWithLifecycle()
+    val draftInbox by viewModel.draftInbox.state.collectAsStateWithLifecycle()
+    draftInbox?.let {
+        DraftInboxScreen(it, hosts, viewModel.draftInbox)
+        sessionPrompts.firstOrNull()?.let { prompt ->
+            SessionPromptDialog(prompt) { values -> viewModel.respondToSessionPrompt(prompt, values) }
+        }
+        userMessage?.let { UserMessageDialog(it, viewModel::dismissUserMessage) }
+        return
+    }
     val visibleHosts by viewModel.visibleHosts.collectAsStateWithLifecycle()
     val hostQuery by viewModel.hostQuery.collectAsStateWithLifecycle()
     val hostSortMode by viewModel.hostSortMode.collectAsStateWithLifecycle()
@@ -552,7 +563,8 @@ fun MangoSshApp(
                                 )
                             }
                             if (selectedSection == AppSection.HOSTS) {
-                                TextButton(onClick = { showSshConfigImport = true }) { Text(stringResource(R.string.ssh_config_import_short)) }
+                                HostFileActions(wide = LocalWindowInfo.current.containerDpSize.width >= 600.dp,
+                                    onImport = { showSshConfigImport = true }, onDrafts = viewModel.draftInbox::show)
                                 IconButton(onClick = {
                                     hostSearchFocusRequested = true
                                     hostSearchActive = true

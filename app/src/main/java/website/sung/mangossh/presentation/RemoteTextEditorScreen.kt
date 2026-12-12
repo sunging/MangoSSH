@@ -3,6 +3,8 @@ package website.sung.mangossh.presentation
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -12,9 +14,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import website.sung.mangossh.R
+import website.sung.mangossh.data.drafts.DamagedDraftRevision
 import website.sung.mangossh.session.DiffLine
 import website.sung.mangossh.session.EditableRemoteText
 import website.sung.mangossh.session.MAX_REMOTE_PREVIEW_BYTES
+import website.sung.mangossh.session.TransferHostIdentity
 import website.sung.mangossh.session.RemoteWriteNames
 
 /**
@@ -27,7 +31,16 @@ internal data class RecoveredDraft(
     val savedAtEpochMillis: Long,
     val remoteChanged: Boolean,
     val changes: List<DiffLine?>?,
+    val legacy: Boolean = false,
 )
+
+/** One approval prompt for a legacy draft. Its display metadata never includes the host key. */
+internal class LegacyDraftConfirmation(host: TransferHostIdentity, internal val generation: Long) {
+    val username = host.username
+    val hostname = host.hostname
+    val port = host.port
+    val route = host.route
+}
 
 /** What a Save would change, shown before anything is written; null [changes] means too large to show. */
 internal data class EditorReview(val changes: List<DiffLine?>?)
@@ -47,6 +60,7 @@ internal data class RemoteEditorUiState(
     val metadataFailure: Boolean = false,
     val profileId: String? = null,
     val recovered: RecoveredDraft? = null,
+    val legacyConfirmation: LegacyDraftConfirmation? = null,
     val review: EditorReview? = null,
     val instance: Long = 0,
     val revision: Long = 0,
@@ -55,8 +69,11 @@ internal data class RemoteEditorUiState(
     val disconnected: Boolean = false,
     val invalidName: Boolean = false,
     val draftReadFailed: Boolean = false,
+    val damagedSlot: DamagedDraftRevision? = null,
+    val repeatedDamage: Boolean = false,
     val draftPersistence: DraftPersistence = DraftPersistence.NONE,
     val lastDraftSavedAt: Long? = null,
+    val localDraftCount: Int = 0,
 ) {
     val identity: RemoteEditorIdentity get() = RemoteEditorIdentity(sessionId, source.path, instance)
     val canSave: Boolean get() = !busy && !disconnected && !draftReadFailed && recovered == null && encodedBytes <= MAX_REMOTE_PREVIEW_BYTES
@@ -72,7 +89,9 @@ internal fun RemoteTextEditorScreen(state: RemoteEditorUiState, onChange: (Strin
     onSave: (String?, Boolean) -> Unit, onReload: () -> Unit, onClose: () -> Unit,
     onReview: () -> Unit = { onSave(null, false) }, onDismissReview: () -> Unit = {},
     onRestoreDraft: () -> Unit = {}, onDiscardDraft: () -> Unit = {}, onRetryDraft: () -> Unit = {},
-    onKeepAndClose: () -> Unit = {}, onDiscardAndClose: () -> Unit = onClose) {
+    onKeepAndClose: () -> Unit = {}, onDiscardAndClose: () -> Unit = onClose,
+    onDeleteDamaged: (DamagedDraftRevision) -> Unit = {},
+    onConfirmLegacy: (LegacyDraftConfirmation) -> Unit = {}, onDismissLegacy: () -> Unit = {}) {
     var confirmReload by remember(state.identity, state.revision) { mutableStateOf(false) }
     var confirmLeave by remember(state.identity, state.revision) { mutableStateOf(false) }
     var confirmDirect by remember(state.identity, state.revision) { mutableStateOf(false) }
@@ -97,8 +116,23 @@ internal fun RemoteTextEditorScreen(state: RemoteEditorUiState, onChange: (Strin
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (state.draftReadFailed) {
                 Text(stringResource(R.string.editor_draft_unreadable), color = MaterialTheme.colorScheme.error)
-                TextButton(enabled = !state.busy && !state.disconnected, onClick = onReload) {
-                    Text(stringResource(R.string.common_retry))
+                FlowRow {
+                    TextButton(enabled = !state.busy && !state.disconnected, onClick = onReload) {
+                        Text(stringResource(R.string.common_retry))
+                    }
+                    val damaged = state.damagedSlot
+                    if (state.repeatedDamage && damaged != null && !state.disconnected) {
+                        var confirm by remember(state.identity, damaged) { mutableStateOf(false) }
+                        TextButton(enabled = !state.busy, onClick = { confirm = true }) {
+                            Text(stringResource(R.string.draft_remove_damaged))
+                        }
+                        if (confirm) DestructiveConfirmationDialog(
+                            title = stringResource(R.string.draft_remove_damaged),
+                            message = stringResource(R.string.draft_remove_damaged_detail, state.source.path),
+                            onDismiss = { confirm = false },
+                            onConfirm = { confirm = false; onDeleteDamaged(damaged) },
+                        )
+                    }
                 }
             }
             if (recovered != null) RecoveredDraftCard(recovered, state.busy, onRestoreDraft, onDiscardDraft)
@@ -122,6 +156,23 @@ internal fun RemoteTextEditorScreen(state: RemoteEditorUiState, onChange: (Strin
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
         }
+    }
+    state.legacyConfirmation?.let { target ->
+        AlertDialog(onDismissRequest = onDismissLegacy,
+            title = { Text(stringResource(R.string.draft_confirm_destination)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(stringResource(R.string.draft_unverified_origin), color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.draft_current_destination, target.username, target.hostname,
+                        target.port, target.route.label(), state.source.path))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { onConfirmLegacy(target) }) { Text(stringResource(R.string.draft_restore_here)) }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissLegacy) { Text(stringResource(R.string.common_cancel)) }
+            })
     }
     state.review?.let { review ->
         AlertDialog(onDismissRequest = onDismissReview, title = { Text(stringResource(R.string.editor_review_title)) },
@@ -163,16 +214,24 @@ internal fun RemoteTextEditorScreen(state: RemoteEditorUiState, onChange: (Strin
 @Composable
 private fun RecoveredDraftCard(recovered: RecoveredDraft, busy: Boolean, onRestore: () -> Unit, onDiscard: () -> Unit) {
     var showChanges by remember { mutableStateOf(false) }
+    var confirmDiscard by remember { mutableStateOf(false) }
+    if (confirmDiscard) DestructiveConfirmationDialog(
+        title = stringResource(R.string.editor_discard),
+        message = stringResource(R.string.editor_discard_detail),
+        onDismiss = { confirmDiscard = false },
+        onConfirm = { confirmDiscard = false; onDiscard() },
+    )
     Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(stringResource(R.string.editor_draft_found,
                 android.text.format.DateUtils.getRelativeTimeSpanString(recovered.savedAtEpochMillis).toString()))
+            if (recovered.legacy) Text(stringResource(R.string.draft_legacy_review), color = MaterialTheme.colorScheme.error)
             if (recovered.remoteChanged) {
                 Text(stringResource(R.string.editor_draft_remote_changed), color = MaterialTheme.colorScheme.error)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(enabled = !busy, onClick = onRestore) { Text(stringResource(R.string.editor_draft_restore)) }
-                TextButton(enabled = !busy, onClick = onDiscard) { Text(stringResource(R.string.editor_discard)) }
+                TextButton(enabled = !busy, onClick = { confirmDiscard = true }) { Text(stringResource(R.string.editor_discard)) }
                 TextButton(onClick = { showChanges = !showChanges }) { Text(stringResource(R.string.editor_draft_show_changes)) }
             }
             if (showChanges) DiffView(recovered.changes, Modifier.heightIn(max = 240.dp))
@@ -192,6 +251,7 @@ private fun DraftPersistenceStatus(state: RemoteEditorUiState, onRetryDraft: () 
     }
     if (status != null) Text(stringResource(status), color = if (state.draftPersistence == DraftPersistence.FAILED)
         MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+    DraftCapacityWarning(state.localDraftCount)
     if (savedTime != null) Text(stringResource(R.string.editor_draft_last_saved_at, savedTime))
     if (state.draftPersistence == DraftPersistence.FAILED && state.recovered == null) {
         TextButton(enabled = !state.busy, onClick = onRetryDraft) { Text(stringResource(R.string.editor_draft_retry)) }
