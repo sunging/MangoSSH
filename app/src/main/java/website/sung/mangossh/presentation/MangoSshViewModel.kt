@@ -47,7 +47,9 @@ import website.sung.mangossh.domain.AppThemeMode
 import website.sung.mangossh.domain.ConnectionProfile
 import website.sung.mangossh.domain.ConnectionProfileDraft
 import website.sung.mangossh.domain.HostSortMode
-import website.sung.mangossh.domain.matchesHostQuery
+import website.sung.mangossh.domain.HostShortcutPreset
+import website.sung.mangossh.domain.canReorder
+import website.sung.mangossh.domain.visibleInHostList
 import website.sung.mangossh.domain.TerminalAppearance
 import website.sung.mangossh.domain.TerminalCustomColors
 import website.sung.mangossh.domain.TerminalDelKeyMode
@@ -174,6 +176,18 @@ class MangoSshViewModel @JvmOverloads constructor(
     )
     private val hostListPreferencesStore = runtime.hostListPreferences
 
+    private val _favoritesOnly = MutableStateFlow(false)
+    internal val favoritesOnly = _favoritesOnly.asStateFlow()
+    internal val hostPresets = terminalShortcutStore.presetsFor(
+        ids = combine(vault.snapshot, vault.status) { snapshot, status ->
+            if (status is website.sung.mangossh.data.vault.VaultStatus.Ready) snapshot.profiles.map { it.id } else null
+        },
+        canForgetMissing = { ids ->
+            vault.status.value is website.sung.mangossh.data.vault.VaultStatus.Ready &&
+                vault.snapshot.value.profiles.map { it.id } == ids
+        },
+    ).stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
     private val _hostQuery = MutableStateFlow("")
 
     /** Free-text filter applied only to the host list screen, never to other pickers of it. */
@@ -192,13 +206,13 @@ class MangoSshViewModel @JvmOverloads constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Hosts shown on the host list screen after the search filter is applied. */
-    val visibleHosts = combine(hosts, _hostQuery) { list, query ->
-        list.filter { it.matchesHostQuery(query) }
+    val visibleHosts = combine(hosts, _hostQuery, _favoritesOnly) { list, query, favorites ->
+        list.visibleInHostList(query, favorites)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Drag-to-reorder and the move/move-to-top menu items only make sense in manual, unfiltered order. */
-    val hostsReorderable = combine(hostSortMode, _hostQuery) { mode, query ->
-        mode == HostSortMode.MANUAL && query.isBlank()
+    val hostsReorderable = combine(hostSortMode, _hostQuery, _favoritesOnly) { mode, query, favorites ->
+        mode.canReorder(query, favorites)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     val vaultStatus = vault.status
@@ -556,7 +570,7 @@ class MangoSshViewModel @JvmOverloads constructor(
     fun removeHost(id: String) {
         viewModelScope.launch {
             val removed = sessionController.removeProfile(id)
-            if (removed == website.sung.mangossh.data.vault.VaultMutationResult.Success) remoteEditorCoordinator.deleteProfile(id)
+            if (removed == website.sung.mangossh.data.vault.VaultMutationResult.Success) terminalShortcutStore.removeProfile(id)
             _userMessage.value = mutationError(removed)
         }
     }
@@ -573,12 +587,38 @@ class MangoSshViewModel @JvmOverloads constructor(
         _hostQuery.value = ""
     }
 
+    /** Changing the home filter does not affect the selected sort order or any profile picker. */
+    internal fun setFavoritesOnly(value: Boolean) { _favoritesOnly.value = value }
+
+    internal fun setHostFavorite(id: String, favorite: Boolean) {
+        val access = runtime.accessState
+        if (access.locked.value) return
+        val generation = access.generation
+        viewModelScope.launch {
+            val result = vault.setFavorite(id, favorite) { !access.locked.value && access.generation == generation }
+            if (access.generation == generation) mutationError(result)?.let { _userMessage.value = it }
+        }
+    }
+
+    internal fun setHostPreset(id: String, preset: HostShortcutPreset) {
+        val access = runtime.accessState
+        if (access.locked.value) return
+        val generation = access.generation
+        viewModelScope.launch {
+            terminalShortcutStore.setPreset(id, preset) {
+                !access.locked.value && access.generation == generation && vault.snapshot.value.profiles.any { it.id == id }
+            }
+        }
+    }
+
     fun setHostSortMode(mode: HostSortMode) {
         hostListPreferencesStore.setSortMode(mode)
     }
 
-    /** Persists a manual drag or menu reorder; [orderedIds] need not include every host. */
+    /** Accept only a complete manual order. Stale or filtered lists cannot reorder the vault. */
     fun reorderHosts(orderedIds: List<String>) {
+        if (!hostSortMode.value.canReorder(_hostQuery.value, _favoritesOnly.value)) return
+        if (orderedIds.size != hosts.value.size || orderedIds.toSet() != hosts.value.mapTo(hashSetOf()) { it.id }) return
         viewModelScope.launch { vault.reorderProfiles(orderedIds) }
     }
 

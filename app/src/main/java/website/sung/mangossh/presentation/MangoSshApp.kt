@@ -130,7 +130,7 @@ import website.sung.mangossh.domain.AuthenticationMethod
 import website.sung.mangossh.domain.ConnectionProfile
 import website.sung.mangossh.domain.ConnectionProtocol
 import website.sung.mangossh.domain.ConnectionRoute
-import website.sung.mangossh.domain.HostSortMode
+import website.sung.mangossh.domain.HostShortcutPreset
 import website.sung.mangossh.session.QuickConnectIdentity
 import website.sung.mangossh.session.ScpTransferState
 import website.sung.mangossh.session.SessionEndMessageKind
@@ -309,6 +309,8 @@ fun MangoSshApp(
     val visibleHosts by viewModel.visibleHosts.collectAsStateWithLifecycle()
     val hostQuery by viewModel.hostQuery.collectAsStateWithLifecycle()
     val hostSortMode by viewModel.hostSortMode.collectAsStateWithLifecycle()
+    val favoritesOnly by viewModel.favoritesOnly.collectAsStateWithLifecycle()
+    val hostPresets by viewModel.hostPresets.collectAsStateWithLifecycle()
     val hostsReorderable by viewModel.hostsReorderable.collectAsStateWithLifecycle()
     val keys by viewModel.keys.collectAsStateWithLifecycle()
     val authentications by viewModel.authentications.collectAsStateWithLifecycle()
@@ -557,7 +559,8 @@ fun MangoSshApp(
                                 }) {
                                     Icon(Icons.Outlined.Search, contentDescription = stringResource(R.string.common_search))
                                 }
-                                HostSortMenu(sortMode = hostSortMode, onSelect = viewModel::setHostSortMode)
+                                HostSortMenu(sortMode = hostSortMode, onSelect = viewModel::setHostSortMode,
+                                    favoritesOnly = favoritesOnly, onFavorites = viewModel::setFavoritesOnly)
                             }
                         },
                     )
@@ -593,28 +596,35 @@ fun MangoSshApp(
                         .fillMaxHeight(),
                 ) {
                     when (selectedSection) {
-                        AppSection.HOSTS -> HostsScreen(
-                            onBrowseHostFiles = viewModel::openRemoteBrowserForProfile,
-                            hosts = visibleHosts,
-                            hasAnyHost = hosts.isNotEmpty(),
-                            reorderable = hostsReorderable,
-                            sessions = sessions,
-                            sessionAttention = sessionAttention,
-                            endedTerminals = endedTerminals,
-                            onClearEnded = viewModel::clearEndedTerminals,
-                            vaultStatus = vaultStatus,
-                            onEditHost = { openHostEditor(it) },
-                            onRemoveHost = { pendingRemoval = PendingRemovalRequest.Host(it) },
-                            onConnectHost = { host ->
-                                val connect = { activeSessionId = viewModel.connect(host) }
-                                onRequestNotificationPermission?.invoke(connect) ?: connect()
-                            },
-                            onOpenSession = { sessionId -> activeSessionId = sessionId },
-                            onDisconnectSession = viewModel::disconnect,
-                            onReorderHosts = viewModel::reorderHosts,
-                            onMoveHost = viewModel::moveHost,
-                            onMoveHostToTop = viewModel::moveHostToTop,
-                        )
+                        AppSection.HOSTS -> Column(Modifier.fillMaxSize()) {
+                            if (favoritesOnly) ActiveFavoritesFilter { viewModel.setFavoritesOnly(false) }
+                            HostsScreen(
+                                onBrowseHostFiles = viewModel::openRemoteBrowserForProfile,
+                                hosts = visibleHosts,
+                                favoritesOnly = favoritesOnly,
+                                presets = hostPresets,
+                                onSetFavorite = viewModel::setHostFavorite,
+                                onSetPreset = viewModel::setHostPreset,
+                                hasAnyHost = hosts.isNotEmpty(),
+                                reorderable = hostsReorderable,
+                                sessions = sessions,
+                                sessionAttention = sessionAttention,
+                                endedTerminals = endedTerminals,
+                                onClearEnded = viewModel::clearEndedTerminals,
+                                vaultStatus = vaultStatus,
+                                onEditHost = { openHostEditor(it) },
+                                onRemoveHost = { pendingRemoval = PendingRemovalRequest.Host(it) },
+                                onConnectHost = { host ->
+                                    val connect = { activeSessionId = viewModel.connect(host) }
+                                    onRequestNotificationPermission?.invoke(connect) ?: connect()
+                                },
+                                onOpenSession = { sessionId -> activeSessionId = sessionId },
+                                onDisconnectSession = viewModel::disconnect,
+                                onReorderHosts = viewModel::reorderHosts,
+                                onMoveHost = viewModel::moveHost,
+                                onMoveHostToTop = viewModel::moveHostToTop,
+                            )
+                        }
 
                         AppSection.KEYS -> AuthenticationScreen(
                             vaultStatus = vaultStatus,
@@ -753,6 +763,9 @@ private fun ActiveTerminalContent(
     val terminalAppearance by viewModel.terminalAppearance.collectAsStateWithLifecycle()
     val terminalBehavior by viewModel.terminalBehavior.collectAsStateWithLifecycle()
     val terminalShortcutConfig by viewModel.terminalShortcuts.collectAsStateWithLifecycle()
+    val presets by viewModel.hostPresets.collectAsStateWithLifecycle()
+    val preset = presets[activeSession.profileId] ?: HostShortcutPreset.GLOBAL
+    val sessionShortcuts = remember(terminalShortcutConfig, preset) { preset.applyTo(terminalShortcutConfig) }
     var showDiagnostics by remember(activeSession.id) { mutableStateOf(false) }
     var showWorkspaces by remember(activeSession.id) { mutableStateOf(false) }
     if (showDiagnostics) ConnectionDiagnosticsDialog({ viewModel.diagnostics(activeSession.id) }) { showDiagnostics = false }
@@ -834,7 +847,7 @@ private fun ActiveTerminalContent(
             terminalEmulator = terminalEmulator,
             appearance = terminalAppearance,
             behavior = terminalBehavior,
-            shortcutConfig = terminalShortcutConfig,
+            shortcutConfig = sessionShortcuts,
             clipboardCopies = viewModel.terminalClipboardCopies,
             pasteGeneration = inputGeneration,
             resourceState = resourceStates[activeSession.id] ?: website.sung.mangossh.session.ServerResourceState(),

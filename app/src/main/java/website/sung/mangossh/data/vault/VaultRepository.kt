@@ -67,6 +67,16 @@ class VaultRepository(context: Context, private val storage: AndroidKeystoreVaul
         snapshot.copy(profiles = profiles)
     }
 
+    /** Updates just the star on the latest record, preserving order and concurrent editor changes. */
+    internal suspend fun setFavorite(id: String, favorite: Boolean, allowed: () -> Boolean = { true }) =
+        mutate(allowed) { snapshot ->
+            val index = snapshot.profiles.indexOfFirst { it.id == id }
+            if (index < 0) return@mutate null
+            val profiles = snapshot.profiles.toMutableList()
+            profiles[index] = profiles[index].copy(favorite = favorite)
+            snapshot.copy(profiles = profiles)
+        }
+
     /** Saves the entire reviewed import atomically and validates all new references together. */
     suspend fun importProfiles(profiles: List<ConnectionProfile>, allowed: () -> Boolean = { true }) = mutate(allowed) { snapshot ->
         if (profiles.isEmpty()) return@mutate null

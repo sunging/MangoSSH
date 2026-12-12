@@ -11,6 +11,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -84,13 +85,24 @@ internal fun HostSearchTopBar(
 
 /** Top bar overflow menu that switches the host list between manual, name, recency, and usage order. */
 @Composable
-internal fun HostSortMenu(sortMode: HostSortMode, onSelect: (HostSortMode) -> Unit) {
+internal fun HostSortMenu(
+    sortMode: HostSortMode,
+    onSelect: (HostSortMode) -> Unit,
+    favoritesOnly: Boolean,
+    onFavorites: (Boolean) -> Unit,
+) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { expanded = true }) {
             Icon(Icons.AutoMirrored.Outlined.Sort, contentDescription = stringResource(R.string.ui_sort_hosts))
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.host_favorites_only)) },
+                leadingIcon = { if (favoritesOnly) Icon(Icons.Outlined.Check, null) },
+                onClick = { expanded = false; onFavorites(!favoritesOnly) },
+            )
+            HorizontalDivider()
             val options = listOf(
                 HostSortMode.MANUAL to R.string.ui_sort_mode_manual,
                 HostSortMode.LABEL to R.string.ui_sort_mode_label,
