@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="listing_filter_sort">筛选和排序</string>
+    <string name="listing_name_contains">名称包含</string>
+    <string name="listing_any">不限</string>
+    <string name="listing_file">文件</string>
+    <string name="listing_folder">文件夹</string>
+    <string name="listing_symlink">符号链接</string>
+    <string name="listing_other">其他</string>
+    <string name="listing_unknown">未提供</string>
+    <string name="listing_size">大小</string>
+    <string name="listing_size_small">小于 1 MiB</string>
+    <string name="listing_size_medium">1 MiB 至不足 10 MiB</string>
+    <string name="listing_size_large">10 MiB 至不足 100 MiB</string>
+    <string name="listing_size_huge">100 MiB 及以上</string>
+    <string name="listing_modified">修改时间</string>
+    <string name="listing_day">最近 24 小时</string>
+    <string name="listing_week">最近 7 天</string>
+    <string name="listing_month">最近 30 天</string>
+    <string name="listing_older">30 天以前</string>
+    <string name="listing_order">排序依据</string>
+    <string name="listing_descending">降序</string>
+    <string name="listing_apply">应用</string>
+    <string name="listing_reset">清除筛选并重置排序</string>
+    <string name="listing_results">筛选和排序 · %1$d / %2$d</string>
+    <string name="listing_no_matches">已加载的条目中没有匹配项，请调整筛选条件。</string>
+</resources>

@@ -84,7 +84,7 @@
     <string name="remote_file_not_a_file">That remote path is a directory, not a file.</string>
     <string name="remote_file_too_large">The selected file exceeds the transfer size limit.</string>
     <string name="remote_file_io_failure">The remote file operation failed.</string>
-    <string name="remote_file_directory_truncated" tools:ignore="PluralsCandidate">Only the first %1$d entries of this directory are shown.</string>
+    <string name="remote_file_directory_truncated" tools:ignore="PluralsCandidate">Partial directory. Filtering, sorting and selection only cover the first %1$d entries.</string>
     <string name="remote_file_local_document_failure">The selected local file or folder could not be opened.</string>
     <string name="remote_file_local_document_write_failure">Cannot open the selected location for writing. Retry and choose Save as, then select Internal storage → Download or another writable folder.</string>
     <string name="remote_file_resume_restarted">This destination cannot be appended to, so the transfer restarted from the beginning.</string>

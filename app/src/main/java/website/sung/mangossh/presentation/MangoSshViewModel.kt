@@ -292,10 +292,14 @@ class MangoSshViewModel @JvmOverloads constructor(
     /** Responds to a one-use preview; the manager rejects stale task identities. */
     fun decideRemoteOperation(id: String, decision: website.sung.mangossh.session.RemoteOperationDecision) = sessionController.decideRemoteOperation(id, decision)
 
-    /** Selection is local to the displayed directory; the clipboard survives directory navigation. */
-    fun selectRemotePath(path: String) = remoteBrowserCoordinator.selectPath(path)
-    /** Selects only entries actually present in the current listing. */
-    fun selectAllRemotePaths() = remoteBrowserCoordinator.selectAllPaths()
+    /** Applies local sorting and filters to the listing the user inspected. */
+    internal fun changeRemoteListing(source: RemoteBrowserUiState, options: RemoteListingOptions) =
+        remoteBrowserCoordinator.changeListing(source, options)
+
+    internal fun selectRemotePath(source: RemoteBrowserUiState, path: String) =
+        remoteBrowserCoordinator.selectPath(source, path)
+
+    internal fun selectAllRemotePaths(source: RemoteBrowserUiState) = remoteBrowserCoordinator.selectAllPaths(source)
     /** Leaves selection mode without touching the connection-local clipboard. */
     fun clearRemoteSelection() = remoteBrowserCoordinator.clearSelection()
     /** Copies intent and paths, never file contents, into the current browser clipboard. */

@@ -81,7 +81,7 @@
     <string name="remote_file_not_a_file">该远端路径是目录，不是文件。</string>
     <string name="remote_file_too_large">所选文件超出传输大小上限。</string>
     <string name="remote_file_io_failure">远端文件操作失败。</string>
-    <string name="remote_file_directory_truncated">此目录仅显示前 %1$d 项。</string>
+    <string name="remote_file_directory_truncated">目录未完整加载。筛选、排序和选择仅适用于前 %1$d 项。</string>
     <string name="remote_file_local_document_failure">无法访问所选的本地文件或文件夹。</string>
     <string name="remote_file_local_document_write_failure">无法打开所选位置进行写入。请重试并选择“另存为”，然后选择“内部存储 → Download”或其他可写文件夹。</string>
     <string name="remote_file_resume_restarted">该目标不支持追加写入，传输已从头开始。</string>
