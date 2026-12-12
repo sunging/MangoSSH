@@ -25,6 +25,7 @@ keep on your own WebDAV server.
 - Jump hosts, SSH agent forwarding, and optional tmux workspaces that reattach
   on reconnect.
 - Snippets that run automatically when a shell opens.
+- Star favorite hosts and filter them without changing the manual order.
 - Live connection health, and sessions that stay up in the background.
 
 **Authentication and security**
@@ -37,17 +38,18 @@ keep on your own WebDAV server.
 - App lock with PIN or biometrics and a configurable auto-lock delay.
 
 **Files**
-- Browse hosts over SFTP; upload and download single files or whole folders.
+- Browse SFTP directories, filter and sort loaded entries, and transfer files or folders.
 - Open remote files in other apps, or stream video and audio to a player
   with seeking and no full download.
-- Pause, resume, cancel, and retry transfers. A transfer interrupted by a lost
-  connection can continue after you reconnect to the same verified host.
-- Edit small text files in place, with a diff preview before saving and
-  encrypted drafts.
+- Follow transfer speed, estimated time, verification and the final write.
+  Resume eligible transfers after reconnecting to the same verified host.
+- Review edits before saving. Local drafts lets you recover encrypted drafts,
+  including those left by a removed host, or export a plaintext copy.
 
 **Port forwarding**
 - Local, remote, and SOCKS5 rules. A rule reuses an open session for the same
   host, or opens its own connection so no terminal needs to stay open.
+- Compare saved and running endpoints, cancel retries or restart after saving.
 
 **Networking**
 - Per-profile route: direct, the system Tailscale VPN, or an embedded,
@@ -56,7 +58,8 @@ keep on your own WebDAV server.
 **Terminal**
 - Bundled Cascadia Mono PL, JetBrains Mono NL, and Fira Code fonts.
 - Mango Dark, Dracula, Nord, and Solarized themes, or custom colors.
-- Configurable shortcut bar, scrollback, pinch-to-zoom, and immersive mode.
+- Search scrollback locally and switch between recent sessions.
+- Choose per-host shortcut presets, optional automatic row sizing, pinch-to-zoom and immersive mode.
 
 **Backup and more**
 - Encrypted file and WebDAV backups with a preview before merging, local
