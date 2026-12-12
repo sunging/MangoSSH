@@ -1,6 +1,7 @@
 package website.sung.mangossh.presentation
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -103,6 +104,21 @@ class UpdateSettingsCardInstrumentedTest {
         }
 
         composeRule.onNodeWithTag("app_update_install").assertExists()
+    }
+
+    @Test
+    fun automaticChecksStartOffAndTheUserCanExplicitlyEnableThem() {
+        var choice: Boolean? = null
+        composeRule.setContent {
+            MaterialTheme {
+                UpdateSettingsCard(
+                    state = UpdateUiState(supported = true),
+                    callbacks = noopCallbacks().copy(onSetAutomaticCheck = { choice = it }),
+                )
+            }
+        }
+        composeRule.onNodeWithTag("app_update_auto_check_switch").assertIsOff().performClick()
+        composeRule.runOnIdle { assertEquals(true, choice) }
     }
 
     @Test
