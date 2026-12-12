@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.platform.app.InstrumentationRegistry
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -107,10 +108,10 @@ class TsnetSettingsPageInstrumentedTest {
 
     @Test
     fun quickConnectDefaultsToTailscaleSshForAnSshDevice() {
-        var connected: ConnectionProfile? = null
+        val connected = AtomicReference<ConnectionProfile>()
         setPage(
             TsnetSettingsState(EmbeddedTsnetStatus(EmbeddedTsnetPhase.ACTIVE), network = network),
-            callbacks(onQuickConnect = { connected = it }),
+            callbacks(onQuickConnect = connected::set),
         )
 
         composeRule.onNodeWithTag("embedded_tsnet_device_connect_n1").performClick()
@@ -118,7 +119,9 @@ class TsnetSettingsPageInstrumentedTest {
         composeRule.onNodeWithTag("embedded_tsnet_quick_connect_username").performTextInput("root")
         composeRule.onNodeWithTag("embedded_tsnet_quick_connect_confirm").performClick()
 
-        val profile = requireNotNull(connected)
+        // Temporary IDs are derived off the UI thread. A click alone is not a completed selection.
+        composeRule.waitUntil(5_000) { connected.get() != null }
+        val profile = requireNotNull(connected.get())
         assertEquals("lab.example.ts.net", profile.hostname)
         assertEquals("root", profile.username)
         assertEquals(ConnectionRoute.TSNET, profile.route)
