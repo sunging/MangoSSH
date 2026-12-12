@@ -94,6 +94,8 @@ enum class SessionEndMessageKind {
     MOSH_BOOTSTRAP_FAILED,
     MOSH_RUNTIME_MISSING,
     TSNET_ENROLLMENT_REQUIRED,
+    TSNET_APPROVAL_PENDING,
+    TSNET_START_TIMEOUT,
     /** Android 17 denied access to the local network before opening a transport. */
     LOCAL_NETWORK_PERMISSION_DENIED,
 

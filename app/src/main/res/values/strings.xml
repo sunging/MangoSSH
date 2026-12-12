@@ -1047,6 +1047,8 @@
     <string name="port_forward_dynamic_public_bind_warning">Listening outside localhost exposes an unauthenticated SOCKS5 proxy on that interface.</string>
     <string name="port_forward_auth_notification_title">Port forward waiting for approval</string>
     <string name="port_forward_auth_notification_text">Open MangoSSH to confirm reconnecting a protected port forward.</string>
+    <string name="tsnet_approval_pending">This device is still waiting for approval. Check Embedded Tailscale in Settings and retry after approval.</string>
+    <string name="tsnet_start_timeout">Embedded Tailscale did not become ready in time. Check its status in Settings and retry.</string>
     <string name="remote_upload_too_large">Each file must be 1 GiB or smaller. Choose a smaller file or remove oversized files from the folder.</string>
     <string name="remote_stream_limit">All streaming slots are in use. Close a stream in the player and try again.</string>
     <string name="editor_draft_unreadable">Could not check for a local draft. This file is read-only until the check succeeds.</string>

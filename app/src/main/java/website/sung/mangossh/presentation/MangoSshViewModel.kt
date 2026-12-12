@@ -118,6 +118,8 @@ internal fun SessionEndMessageKind.toUiText(): UiText = uiText(
         SessionEndMessageKind.KEY_ENCRYPTION_UNSUPPORTED -> R.string.ssh_key_encryption_unsupported
         SessionEndMessageKind.MOSH_BOOTSTRAP_FAILED -> R.string.mosh_bootstrap_failed
         SessionEndMessageKind.MOSH_RUNTIME_MISSING -> R.string.mosh_runtime_missing
+        SessionEndMessageKind.TSNET_APPROVAL_PENDING -> R.string.tsnet_approval_pending
+        SessionEndMessageKind.TSNET_START_TIMEOUT -> R.string.tsnet_start_timeout
         SessionEndMessageKind.TSNET_ENROLLMENT_REQUIRED -> R.string.embedded_tsnet_enrollment_required
         SessionEndMessageKind.INPUT_OVERFLOW -> R.string.session_input_overflow
         SessionEndMessageKind.FOREGROUND_SERVICE_UNAVAILABLE -> R.string.session_foreground_service_unavailable

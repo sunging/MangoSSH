@@ -51,6 +51,17 @@ class SessionEndMessageTest {
         )
     }
 
+    @Test fun readinessFailuresKeepTheTerminalOpenAndExplainHowToRetry() {
+        for ((kind, resource) in mapOf(
+            SessionEndMessageKind.TSNET_APPROVAL_PENDING to R.string.tsnet_approval_pending,
+            SessionEndMessageKind.TSNET_START_TIMEOUT to R.string.tsnet_start_timeout,
+        )) {
+            val end = SessionEndedEvent("waiting", SessionEndReason.CONNECTION_FAILED, kind)
+            assertEquals(uiText(resource), resolveSessionEndMessage(end))
+            assertFalse(end.leavesTerminal())
+        }
+    }
+
     @Test fun authenticationFailuresUseDistinctLocalizedMessages() {
         for ((kind, resource) in mapOf(
             SessionEndMessageKind.AUTHENTICATION_METHOD_UNAVAILABLE to R.string.session_ended_authentication_method_unavailable,

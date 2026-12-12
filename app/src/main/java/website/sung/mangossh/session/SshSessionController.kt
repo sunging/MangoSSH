@@ -1646,6 +1646,8 @@ class SshSessionController internal constructor(
         is MoshBootstrapException -> SessionEndMessageKind.MOSH_BOOTSTRAP_FAILED
         is MoshRuntimeException -> SessionEndMessageKind.MOSH_RUNTIME_MISSING
         is TsnetEnrollmentRequiredException -> SessionEndMessageKind.TSNET_ENROLLMENT_REQUIRED
+        is website.sung.mangossh.session.tsnet.TsnetReadinessTimeoutException ->
+            if (error.awaitingApproval) SessionEndMessageKind.TSNET_APPROVAL_PENDING else SessionEndMessageKind.TSNET_START_TIMEOUT
         else -> null
     }
 
