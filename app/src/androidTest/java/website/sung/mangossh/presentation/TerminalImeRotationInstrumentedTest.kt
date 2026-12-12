@@ -151,10 +151,19 @@ class TerminalImeRotationInstrumentedTest {
                 now - unchangedSince >= 100 && layout.fitsAboveKeyboard()
             }
         } catch (timeout: ComposeTimeoutException) {
+            val imeState = composeRule.runOnUiThread {
+                val activity = composeRule.activity
+                val root = activity.window.decorView
+                val insets = ViewCompat.getRootWindowInsets(root)
+                val ime = WindowInsetsCompat.Type.ime()
+                "windowFocused=" + root.hasWindowFocus() + ", editorFocused=" +
+                    (activity.currentFocus?.onCheckIsTextEditor() == true) + ", imeVisible=" +
+                    insets?.isVisible(ime) + ", bottomInsetPx=" + insets?.getInsets(ime)?.bottom
+            }
             throw AssertionError(
                 "Shortcut bar with $rows row(s) must settle above the visible keyboard " +
                     "with soft-input adjustment ${WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE}. " +
-                    "Last sample = $latestLayout",
+                    "Last sample = $latestLayout, $imeState",
                 timeout,
             )
         }

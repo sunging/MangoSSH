@@ -14,6 +14,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +66,8 @@ class TerminalImeRegressionActivity : ComponentActivity() {
                     onKeyboardInput = {},
                 )
             }
+            // This fixture owns its emulator. A rotation destroys the Activity and creates another.
+            DisposableEffect(emulator) { onDispose(emulator::close) }
             HideTerminalImeOnHostListReturn(
                 terminalVisible = terminalVisible,
                 hostListVisible = !terminalVisible,
