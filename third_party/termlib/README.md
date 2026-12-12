@@ -63,6 +63,14 @@ modified file carries a `Modified by MangoSSH` header line.
   terminal claims focus itself, with `onPreviewKeyEvent` placed above its
   focus target, so key events reach the terminal. The IME view is rebuilt when
   the emulator changes and its focus requester precedes `focusable()`.
+- `ImeInputView.kt` and `Terminal.kt` prepare the editor before the replacement
+  window gains focus. An unconfirmed show request may retry once. Focus loss,
+  detachment, keyboard dismissal or disabling the editor cancels the retry.
+- `TerminalScreenState.kt`, `TerminalEmulator.kt` and `TerminalSnapshot.kt`
+  track evicted rows to keep a reading position at full scrollback capacity.
+  Selection in the alternate screen excludes the primary screen's history.
+- `KeyboardHandler.kt` and `TerminalDispatcher.kt` share the configured Enter
+  and Delete encodings between hardware input and shortcut actions.
 - `Terminal.kt`: `selectionMenuExtras` appends host items below a divider in
   the selection overflow menu, with a `dismiss` callback; the
   `modifierManager` argument is applied to the keyboard handler on every
