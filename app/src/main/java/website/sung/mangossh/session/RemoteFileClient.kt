@@ -1,5 +1,7 @@
 package website.sung.mangossh.session
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import website.sung.mangossh.session.ssh.SshConnection
 import website.sung.mangossh.session.ssh.SshFileFailure
 import website.sung.mangossh.session.ssh.SshFileHandle
@@ -777,7 +779,10 @@ internal class RemoteFileClient {
 
             return block(client)
         } catch (error: kotlinx.coroutines.CancellationException) {
-            owned.shouldContinue()
+            // Closing a single SFTP channel may cancel the channel's own worker. Report the
+            // same outcome as a closed stream, without swallowing caller or prompt cancellation.
+            currentCoroutineContext().ensureActive()
+            if (!owned.shouldContinue()) throw RemoteFileException(RemoteFileFailure.IO_FAILURE, error)
             throw error
         } catch (error: RemoteFileException) { throw error
         } catch (error: SourceChangedException) {

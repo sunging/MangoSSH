@@ -234,6 +234,44 @@ class RemoteSafetyInstrumentedTest {
         assertTrue(RemoteFileClient().resolveHome(connection).startsWith("/"))
     }
 
+    @Test fun cancelledChannelWorkerDoesNotCancelTheOwnerOrTheSharedConnection() = fixture { connection, _ ->
+        val files = RemoteFileClient()
+        val workerStopped = kotlinx.coroutines.CancellationException()
+        val localFailure = BlockingOperation().use { control ->
+            runCatching {
+                files.withClient<Unit>(connection, control) {
+                    control.close()
+                    throw workerStopped
+                }
+            }.exceptionOrNull()
+        }
+        assertEquals(RemoteFileFailure.IO_FAILURE, (localFailure as? RemoteFileException)?.failure)
+        val promptCancelled = kotlinx.coroutines.CancellationException()
+        val cancellation = runCatching {
+            files.withClient<Unit>(connection) { throw promptCancelled }
+        }.exceptionOrNull()
+        assertSame(promptCancelled, cancellation)
+        assertTrue(files.resolveHome(connection).startsWith("/"))
+    }
+
+    @Test fun callerCancellationTakesPrecedenceOverClosingItsOwnSftpChannel() = fixture { connection, _ ->
+        val files = RemoteFileClient()
+        val failure = runCatching {
+            kotlinx.coroutines.coroutineScope {
+                val owner = coroutineContext[kotlinx.coroutines.Job]!!
+                BlockingOperation().use { control ->
+                    files.withClient<Unit>(connection, control) {
+                        control.close()
+                        owner.cancel()
+                        throw kotlinx.coroutines.CancellationException()
+                    }
+                }
+            }
+        }.exceptionOrNull()
+        assertTrue(failure is kotlinx.coroutines.CancellationException)
+        assertTrue(files.resolveHome(connection).startsWith("/"))
+    }
+
     @Test fun stalledSftpWriteTimesOutWithoutReplacingTheOriginal() = stalledWrite(false)
     @Test fun stalledSftpWriteCanBeCancelledWithoutClosingSharedSsh() = stalledWrite(true)
 
