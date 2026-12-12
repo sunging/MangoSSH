@@ -1022,4 +1022,5 @@
     <string name="remote_upload_too_large">单个文件的上传上限为 1 GiB。请选择较小的文件，或从所选目录中移出超限文件。</string>
     <string name="remote_stream_limit">正在打开的流式文件已达上限。请在播放器中关闭一个文件后重试。</string>
     <string name="editor_draft_unreadable">暂时无法读取本机草稿。为避免覆盖原稿，读取成功前只能查看文件。</string>
+    <string name="quick_connect_recovery">请对同一设备使用原账号快速连接。重新打开文件可恢复草稿，暂停的传输可在传输列表中手动继续。</string>
 </resources>

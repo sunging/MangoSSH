@@ -1052,4 +1052,5 @@
     <string name="remote_upload_too_large">Each file must be 1 GiB or smaller. Choose a smaller file or remove oversized files from the folder.</string>
     <string name="remote_stream_limit">All streaming slots are in use. Close a stream in the player and try again.</string>
     <string name="editor_draft_unreadable">Could not check for a local draft. This file is read-only until the check succeeds.</string>
+    <string name="quick_connect_recovery">Use Quick Connect with the same device and account. Reopen the file to recover its draft or resume the paused transfer in Transfers.</string>
 </resources>

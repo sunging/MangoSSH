@@ -1226,13 +1226,24 @@ class TransferSafetyInstrumentedTest {
         if (saveAs) assertEquals("original", original.readText())
     }
 
-    @Test fun anInterruptedUploadContinuesAfterReconnectingToTheSameServer() = fixture { first, provider, _ ->
+    @Test fun anInterruptedUploadContinuesAfterReconnectingToTheSameServer() = interruptedUpload(temporary = false)
+
+    @Test fun quickConnectRequiresTheSameVerifiedPeerThenExplicitResume() = interruptedUpload(temporary = true)
+
+    private fun interruptedUpload(temporary: Boolean) = fixture { first, provider, _ ->
         val second = SshConnection(first.hostname, first.port)
         try {
             second.connect(10_000) { _, _ -> true }
             assertTrue(second.authenticate("fixture", object : SshCredentials {}))
-            val identity = TransferHostIdentity("profile", first.hostname, first.port, "fixture",
-                website.sung.mangossh.domain.ConnectionRoute.DIRECT, emptyList(), "fixture-key")
+            val peer = UUID.randomUUID().toString()
+            val verifiedKey = UUID.randomUUID().toString()
+            fun hostIdentity(node: String = peer) = TransferHostIdentity(
+                if (temporary) QuickConnectIdentity.profile("", node, first.hostname, "fixture") else "profile",
+                first.hostname, first.port, "fixture",
+                if (temporary) website.sung.mangossh.domain.ConnectionRoute.TSNET
+                else website.sung.mangossh.domain.ConnectionRoute.DIRECT, emptyList(), verifiedKey,
+            )
+            val identity = hostIdentity()
             val manager = FileTransferManager(testContext, testScope, RemoteFileClient(),
                 connectionOf = { sessionId -> if (sessionId == "s1") first else second }, onSessionIdle = {},
                 identityOf = { sessionId -> identity.takeIf { sessionId == "s1" } })
@@ -1254,10 +1265,17 @@ class TransferSafetyInstrumentedTest {
             // A session to another server is ignored; the same server takes the transfer over.
             manager.onSessionOpened("other", identity.copy(hostKey = "different-key"), second)
             assertTrue(manager.transfers.value.single().awaitingReconnect)
-            manager.onSessionOpened("s2", identity, second)
+            if (temporary) {
+                manager.onSessionOpened("different", hostIdentity(UUID.randomUUID().toString()), second)
+                assertTrue(manager.transfers.value.single().awaitingReconnect)
+                manager.onSessionOpened("different-account", identity.copy(username = "other"), second)
+                assertTrue(manager.transfers.value.single().awaitingReconnect)
+            }
+            manager.onSessionOpened("s2", hostIdentity(), second)
             val rebound = manager.transfers.value.single()
             assertEquals("s2", rebound.sessionId)
             assertTrue(rebound.canResume)
+            assertEquals(ScpTransferPhase.PAUSED, rebound.phase)
 
             provider.blockReads = false; provider.allowRead.countDown()
             manager.resume(rebound.id)

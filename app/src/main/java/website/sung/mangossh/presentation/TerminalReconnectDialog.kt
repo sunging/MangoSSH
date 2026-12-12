@@ -59,8 +59,10 @@ internal fun TerminalReconnectDialog(
     failure: UiText? = null,
     onConfirm: (Boolean) -> Unit,
     onDismiss: () -> Unit,
+    temporary: Boolean = false,
+    onOpenTsnet: (() -> Unit)? = null,
 ) {
-    val canRunSnippet = hasStartupSnippet && !hasWorkspace
+    val canRunSnippet = hasStartupSnippet && !hasWorkspace && !temporary
     var allowStartupSnippet by remember(canRunSnippet) { mutableStateOf(false) }
     MaterialTheme(colorScheme = remember(terminalColors) { terminalChromeColorScheme(terminalColors) }) {
         AlertDialog(
@@ -76,7 +78,16 @@ internal fun TerminalReconnectDialog(
                         Text(it.asString(), modifier = Modifier.testTag("terminal_reconnect_failure"),
                             style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
                     }
-                    Text(stringResource(if (hasWorkspace) R.string.terminal_reconnect_workspace else R.string.terminal_reconnect_fresh))
+                    Text(stringResource(when {
+                        temporary -> R.string.quick_connect_recovery
+                        hasWorkspace -> R.string.terminal_reconnect_workspace
+                        else -> R.string.terminal_reconnect_fresh
+                    }))
+                    if (!temporary && onOpenTsnet != null) {
+                        TextButton(onClick = onOpenTsnet, modifier = Modifier.testTag("terminal_reconnect_tsnet")) {
+                            Text(stringResource(R.string.settings_category_tsnet_title))
+                        }
+                    }
                     if (canRunSnippet) {
                         Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
                             Row(
@@ -98,9 +109,17 @@ internal fun TerminalReconnectDialog(
                 }
             },
             confirmButton = {
-                Button(onClick = { onConfirm(canRunSnippet && allowStartupSnippet) },
-                    modifier = Modifier.testTag("terminal_reconnect_confirm")) {
-                    Text(stringResource(R.string.terminal_reconnect))
+                if (temporary) {
+                    if (onOpenTsnet != null) {
+                        Button(onClick = onOpenTsnet, modifier = Modifier.testTag("terminal_reconnect_tsnet")) {
+                            Text(stringResource(R.string.settings_category_tsnet_title))
+                        }
+                    }
+                } else {
+                    Button(onClick = { onConfirm(canRunSnippet && allowStartupSnippet) },
+                        modifier = Modifier.testTag("terminal_reconnect_confirm")) {
+                        Text(stringResource(R.string.terminal_reconnect))
+                    }
                 }
             },
             dismissButton = {

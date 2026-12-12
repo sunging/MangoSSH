@@ -369,6 +369,12 @@ class MangoSshViewModel @JvmOverloads constructor(
         _settingsDestination.value = destination
     }
 
+    /** Keeps node selection and approval explicit for unsaved or not-yet-approved peers. */
+    internal fun openTsnetRecovery() {
+        selectSection(AppSection.SETTINGS)
+        openSettingsDestination(SettingsDestination.TSNET)
+    }
+
     /** Returns child pages to their category before returning a category to the hub. */
     internal fun closeSettingsDestination() {
         _settingsDestination.value = _settingsDestination.value?.parent
