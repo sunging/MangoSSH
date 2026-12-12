@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 // Modified by MangoSSH in 2026 to keep Esc from turning into Back and to let Ctrl+Enter send a line feed.
+// Modified by MangoSSH in 2026 to share special key encoding across input sources.
 package org.connectbot.terminal
 
 import android.view.KeyCharacterMap
@@ -100,7 +101,6 @@ internal class KeyboardHandler(
         const val MODIFIER_ALT = 2
         const val MODIFIER_CTRL = 4
         const val TERMINAL_SHORTCUT_MODIFIERS = MODIFIER_CTRL or MODIFIER_ALT
-        const val LINE_FEED = 0x0A
     }
 
     var composeMode: ComposeMode? = null
@@ -186,7 +186,7 @@ internal class KeyboardHandler(
                     // Flush any IME-composed text, then dispatch a real Enter so the shell
                     // sees a newline. Compose mode stays active (sticky toggle).
                     flushComposition()
-                    dispatchEnter(modifiers)
+                    dispatchSpecialKey(modifiers, VTermKey.ENTER)
                     modifierManager?.clearTransients()
                     onInputProcessed?.invoke()
                 }
@@ -213,11 +213,7 @@ internal class KeyboardHandler(
                         compose.deleteLastChar()
                     } else {
                         flushComposition()
-                        if (delKeyMode is DelKeyMode.Backspace) {
-                            terminalEmulator.dispatchCharacter(modifiers, 0x08)
-                        } else {
-                            terminalEmulator.dispatchKey(modifiers, VTermKey.BACKSPACE)
-                        }
+                        dispatchSpecialKey(modifiers, VTermKey.BACKSPACE)
                         modifierManager?.clearTransients()
                         onInputProcessed?.invoke()
                     }
@@ -295,42 +291,12 @@ internal class KeyboardHandler(
             }
         }
 
-        // When DelKeyMode.Backspace is active, swap the byte sequences:
-        // Backspace → ^H (0x08), Delete → DEL (0x7f).
-        if (delKeyMode is DelKeyMode.Backspace) {
-            when (key) {
-                Key.Backspace -> {
-                    val modifiers = buildModifierMask(ctrl, alt, shift)
-                    pendingDeadChar = 0
-                    terminalEmulator.dispatchCharacter(modifiers, 0x08)
-                    modifierManager?.clearTransients()
-                    onInputProcessed?.invoke()
-                    return true
-                }
-
-                Key.Delete -> {
-                    val modifiers = buildModifierMask(ctrl, alt, shift)
-                    pendingDeadChar = 0
-                    terminalEmulator.dispatchKey(modifiers, VTermKey.BACKSPACE)
-                    modifierManager?.clearTransients()
-                    onInputProcessed?.invoke()
-                    return true
-                }
-
-                else -> {}
-            }
-        }
-
         // Check if this is a special key that libvterm handles
         val vtermKey = mapToVTermKey(key)
         if (vtermKey != null) {
             val modifiers = buildModifierMask(ctrl, alt, shift)
             pendingDeadChar = 0
-            if (vtermKey == VTermKey.ENTER) {
-                dispatchEnter(modifiers)
-            } else {
-                terminalEmulator.dispatchKey(modifiers, vtermKey)
-            }
+            dispatchSpecialKey(modifiers, vtermKey)
             modifierManager?.clearTransients()
             onInputProcessed?.invoke()
             return true
@@ -436,11 +402,7 @@ internal class KeyboardHandler(
      * still follows [delKeyMode] so it matches the erase character expected by the connection.
      */
     fun onImeDeleteBackward() {
-        if (delKeyMode is DelKeyMode.Backspace) {
-            terminalEmulator.dispatchCharacter(0, 0x08)
-        } else {
-            terminalEmulator.dispatchKey(0, VTermKey.BACKSPACE)
-        }
+        dispatchSpecialKey(0, VTermKey.BACKSPACE)
         onInputProcessed?.invoke()
     }
 
@@ -567,20 +529,14 @@ internal class KeyboardHandler(
 
     private fun dispatchCodepointOrEnter(modifiers: Int, codepoint: Int) {
         if (codepoint == '\n'.code) {
-            dispatchEnter(modifiers)
+            dispatchSpecialKey(modifiers, VTermKey.ENTER)
         } else {
             terminalEmulator.dispatchCharacter(modifiers, codepoint)
         }
     }
 
-    /** Sends Enter, or a line feed for a lone Ctrl+Enter when [ctrlEnterSendsLineFeed] is on. */
-    private fun dispatchEnter(modifiers: Int) {
-        if (ctrlEnterSendsLineFeed && modifiers == MODIFIER_CTRL) {
-            // libvterm writes a control character as-is, whatever protocol the app enabled.
-            terminalEmulator.dispatchCharacter(0, LINE_FEED)
-        } else {
-            terminalEmulator.dispatchKey(modifiers, VTermKey.ENTER)
-        }
+    private fun dispatchSpecialKey(modifiers: Int, key: Int) {
+        terminalEmulator.dispatchConfiguredKey(modifiers, key, delKeyMode, ctrlEnterSendsLineFeed)
     }
 
     private fun sendText(modifiers: Int, text: String, normalizeNewlines: Boolean) {

@@ -22,10 +22,13 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.compose.ui.unit.Density
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import website.sung.mangossh.R
-import kotlin.math.abs
 
 /** Exercises real IME/window geometry across activity recreation without user sessions or storage. */
 class TerminalImeRotationInstrumentedTest {
@@ -34,25 +37,25 @@ class TerminalImeRotationInstrumentedTest {
     @Test
     fun shortcutsStayAboveTheKeyboardWhenRotatingToLandscapeAndBack() {
         rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
-        assertKeyboardDoesNotCoverShortcuts(102)
+        assertKeyboardDoesNotCoverShortcuts(rows = 2)
         rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
-        assertKeyboardDoesNotCoverShortcuts(52)
+        assertKeyboardDoesNotCoverShortcuts(rows = 1)
         rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
-        assertKeyboardDoesNotCoverShortcuts(102)
+        assertKeyboardDoesNotCoverShortcuts(rows = 2)
     }
 
     @Test
     fun shortcutsStayAboveTheKeyboardAfterImmersiveModeAndRotation() {
         rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
-        assertKeyboardDoesNotCoverShortcuts(102)
+        assertKeyboardDoesNotCoverShortcuts(rows = 2)
         composeRule.onNodeWithTag("terminal_immersive_toggle").performClick()
         awaitKeyboard()
         composeRule.onNodeWithTag("terminal_immersive_exit").performClick()
-        assertKeyboardDoesNotCoverShortcuts(102)
+        assertKeyboardDoesNotCoverShortcuts(rows = 2)
         rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
-        assertKeyboardDoesNotCoverShortcuts(52)
+        assertKeyboardDoesNotCoverShortcuts(rows = 1)
         rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
-        assertKeyboardDoesNotCoverShortcuts(102)
+        assertKeyboardDoesNotCoverShortcuts(rows = 2)
     }
 
     @Test
@@ -119,7 +122,7 @@ class TerminalImeRotationInstrumentedTest {
     }
 
     @Suppress("DEPRECATION")
-    private fun assertKeyboardDoesNotCoverShortcuts(expectedHeightDp: Int) {
+    private fun assertKeyboardDoesNotCoverShortcuts(rows: Int) {
         val bars = composeRule.onAllNodesWithTag("terminal_shortcut_bar")
         var latestLayout: ShortcutLayout? = null
         var unchangedSince = 0L
@@ -133,7 +136,8 @@ class TerminalImeRotationInstrumentedTest {
                     ShortcutLayout(
                         keyboard = activity.keyboardFrame(),
                         barBottomPx = placedBar?.let { it.positionOnScreen.y + it.size.height },
-                        barHeightDp = placedBar?.let { it.size.height / it.layoutInfo.density.density },
+                        barHeightPx = placedBar?.size?.height,
+                        expectedHeightPx = placedBar?.layoutInfo?.density?.expectedShortcutHeightPx(rows),
                         adjustment = activity.window.attributes.softInputMode and
                             WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST,
                     )
@@ -144,15 +148,11 @@ class TerminalImeRotationInstrumentedTest {
                     unchangedSince = now
                 }
                 // Let the IME animation and Compose layout settle after rotation.
-                now - unchangedSince >= 100 &&
-                    layout.keyboard.isVisible &&
-                    layout.adjustment == WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE &&
-                    layout.barHeightDp != null && abs(layout.barHeightDp - expectedHeightDp) <= 0.5f &&
-                    layout.barBottomPx != null && layout.barBottomPx <= layout.keyboard.topPx + 1
+                now - unchangedSince >= 100 && layout.fitsAboveKeyboard()
             }
         } catch (timeout: ComposeTimeoutException) {
             throw AssertionError(
-                "Shortcut bar must settle above the visible keyboard at ${expectedHeightDp}dp " +
+                "Shortcut bar with $rows row(s) must settle above the visible keyboard " +
                     "with soft-input adjustment ${WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE}. " +
                     "Last sample = $latestLayout",
                 timeout,
@@ -181,7 +181,36 @@ class TerminalImeRotationInstrumentedTest {
     private data class ShortcutLayout(
         val keyboard: KeyboardFrame,
         val barBottomPx: Float?,
-        val barHeightDp: Float?,
+        val barHeightPx: Int?,
+        val expectedHeightPx: Int?,
         val adjustment: Int,
-    )
+    ) {
+        @Suppress("DEPRECATION")
+        fun fitsAboveKeyboard(): Boolean =
+            keyboard.isVisible &&
+                adjustment == WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE &&
+                barHeightPx != null && barHeightPx == expectedHeightPx &&
+                barBottomPx != null && barBottomPx <= keyboard.topPx
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun independentlyRoundedHeightStillRejectsKeyboardOverlap() {
+        assertEquals(204, Density(2f).expectedShortcutHeightPx(2))
+        assertEquals(104, Density(2f).expectedShortcutHeightPx(1))
+        assertEquals(231, Density(2.25f).expectedShortcutHeightPx(2))
+        assertEquals(118, Density(2.25f).expectedShortcutHeightPx(1))
+        val layout = ShortcutLayout(
+            keyboard = KeyboardFrame(topPx = 702, heightPx = 738, minimumHeightPx = 225),
+            barBottomPx = 702f,
+            barHeightPx = 231,
+            expectedHeightPx = 231,
+            adjustment = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+        )
+        assertTrue(layout.fitsAboveKeyboard())
+        assertFalse(layout.copy(barBottomPx = 703f).fitsAboveKeyboard())
+        assertFalse(layout.copy(barHeightPx = 230).fitsAboveKeyboard())
+        assertFalse(layout.copy(keyboard = layout.keyboard.copy(heightPx = 0)).fitsAboveKeyboard())
+        assertFalse(layout.copy(adjustment = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN).fitsAboveKeyboard())
+    }
 }

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="terminal_link_target">Link destination</string>
+    <string name="terminal_link_copy">Copy link</string>
+    <string name="terminal_link_open_failed">Unable to open this link. You can still copy it.</string>
+</resources>
