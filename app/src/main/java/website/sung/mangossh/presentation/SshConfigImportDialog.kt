@@ -1,16 +1,27 @@
 package website.sung.mangossh.presentation
 
-import website.sung.mangossh.presentation.rememberAppDocumentLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -19,7 +30,6 @@ import website.sung.mangossh.R
 import website.sung.mangossh.data.vault.AuthenticationSummary
 import website.sung.mangossh.domain.*
 import website.sung.mangossh.session.BoundedProtocolReader
-import java.util.UUID
 
 /** Import has no side effects until all identities, jumps, and incompatibilities have been reviewed. */
 @Composable
@@ -35,14 +45,9 @@ internal fun SshConfigImportDialog(
     // Retain the review as a unit across rotation, including the generated jump IDs.
     // It may contain host details and must never enter a saved-state Bundle.
     var contents by retain { mutableStateOf("") }
-    var preview by retain { mutableStateOf<SshConfigPreview?>(null) }
+    var review by retain { mutableStateOf<SshConfigReview?>(null) }
     var busy by remember { mutableStateOf(false) }
     var failed by retain { mutableStateOf(false) }
-    var acceptedIssues by retain { mutableStateOf(false) }
-    val usernames = retain(preview) { mutableStateMapOf<String, String>() }
-    val authenticationIds = retain(preview) { mutableStateMapOf<String, String>() }
-    val jumpMappings = retain(preview) { mutableStateMapOf<String, String>() }
-    val ids = retain(preview) { preview?.candidates.orEmpty().associate { it.alias to UUID.randomUUID().toString() } }
     val picker = rememberAppDocumentLauncher(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             busy = true
@@ -51,7 +56,7 @@ internal fun SshConfigImportDialog(
                     context.contentResolver.openInputStream(uri)?.use { BoundedProtocolReader.bytes(it, 256 * 1024).toString(Charsets.UTF_8) }
                         ?: error("Unreadable configuration")
                 }
-                preview = null
+                review = null
                 failed = false
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -62,81 +67,196 @@ internal fun SshConfigImportDialog(
             }
         }
     }
-    fun mappedJump(raw: String): String? = jumpMappings[raw] ?: ids[raw] ?: hosts.singleOrNull { it.label == raw || it.hostname == raw }?.id
-    val candidates = preview?.candidates.orEmpty()
-    val profiles = candidates.map { candidate ->
-        ConnectionProfile(id = ids.getValue(candidate.alias), label = candidate.alias, hostname = candidate.hostname,
-            port = candidate.port, username = usernames[candidate.alias] ?: candidate.username.orEmpty(),
-            authenticationId = authenticationIds[candidate.alias],
-            agentForwarding = candidate.forwardAgent,
-            overrides = HostConnectionOverrides(candidate.connectTimeoutSeconds, candidate.keepaliveSeconds),
-            jumpProfileIds = candidate.proxyJumps.mapNotNull(::mappedJump))
+    val current = review
+    val index = remember(current, hosts, authentications) {
+        current?.let { SshReviewIndex(it, hosts, authentications) }
     }
-    val ready = candidates.isNotEmpty() && profiles.all { it.hostname.isNotBlank() && it.username.isNotBlank() && it.overrides.isValid() && it.jumpProfileIds.size <= 4 && it.id !in it.jumpProfileIds && it.jumpProfileIds.distinct().size == it.jumpProfileIds.size } &&
-        candidates.all { candidate ->
-            (!(candidate.identitiesOnly || candidate.identityFiles.isNotEmpty()) || authenticationIds[candidate.alias] != null) &&
-                candidate.proxyJumps.all { raw -> mappedJump(raw)?.let { id -> (profiles + hosts).any { it.id == id && it.jumpProfileIds.isEmpty() && it.protocol == ConnectionProtocol.SSH } } == true }
-        } && (preview?.issues.isNullOrEmpty() || acceptedIssues)
-    AlertDialog(onDismissRequest = { if (!save.busy) onDismiss() }, title = { Text(stringResource(R.string.ssh_config_import)) }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.ssh_config_no_commands))
-            if (preview == null) {
-                TextButton(enabled = !busy, onClick = { picker.launch(arrayOf("text/*", "application/octet-stream")) }) { Text(stringResource(R.string.ssh_config_pick)) }
-                OutlinedTextField(contents, { if (it.length <= 256 * 1024) contents = it }, label = { Text(stringResource(R.string.ssh_config_contents)) }, maxLines = 8)
-                TextButton(enabled = !busy && contents.isNotBlank(), onClick = { scope.launch {
-                    busy = true
-                    try {
-                        preview = withContext(Dispatchers.Default) { SshConfigImport.parse(contents) }
-                        acceptedIssues = false
-                        failed = false
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        failed = true
-                    } finally {
-                        busy = false
+    val ready by remember(index) {
+        derivedStateOf { current != null && index != null && current.ready(index) }
+    }
+    AlertDialog(onDismissRequest = { if (!save.busy) onDismiss() },
+        properties = DialogProperties(decorFitsSystemWindows = false),
+        modifier = Modifier.safeDrawingPadding(),
+        title = { Text(stringResource(R.string.ssh_config_import)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (current == null || index == null) {
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.ssh_config_no_commands))
+                        TextButton(enabled = !busy, onClick = { picker.launch(arrayOf("text/*", "application/octet-stream")) }) {
+                            Text(stringResource(R.string.ssh_config_pick))
+                        }
+                        OutlinedTextField(contents, { if (it.length <= 256 * 1024) contents = it },
+                            label = { Text(stringResource(R.string.ssh_config_contents)) }, maxLines = 8, enabled = !busy)
+                        TextButton(enabled = !busy && contents.isNotBlank(), onClick = {
+                            val input = contents
+                            scope.launch {
+                                busy = true
+                                try {
+                                    review = withContext(Dispatchers.Default) { SshConfigReview(SshConfigImport.parse(input)) }
+                                    failed = false
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    failed = true
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        }) { Text(stringResource(R.string.ssh_config_preview)) }
+                        if (failed) Text(stringResource(R.string.ssh_config_invalid))
+                        if (busy) CircularProgressIndicator()
                     }
-                } }) { Text(stringResource(R.string.ssh_config_preview)) }
-            } else {
-                candidates.forEach { candidate ->
-                    Text(candidate.alias, style = MaterialTheme.typography.titleSmall)
-                    Text("${candidate.hostname}:${candidate.port}")
-                    OutlinedTextField(usernames[candidate.alias] ?: candidate.username.orEmpty(), { usernames[candidate.alias] = it },
-                        label = { Text(stringResource(R.string.ui_username)) }, singleLine = true, enabled = !save.busy)
-                    if (candidate.identityFiles.isNotEmpty()) Text(candidate.identityFiles.joinToString("\n"))
-                    if (candidate.identitiesOnly || candidate.identityFiles.isNotEmpty()) Text(stringResource(R.string.ssh_config_map_key))
-                    if (!save.busy) {
-                        AuthenticationChoice(authenticationIds[candidate.alias], authentications.filter {
-                            !(candidate.identitiesOnly || candidate.identityFiles.isNotEmpty()) || it.keyId != null
-                        }, { id -> if (id == null) authenticationIds.remove(candidate.alias) else authenticationIds[candidate.alias] = id },
-                            "ssh_config_authentication_${ids.getValue(candidate.alias)}")
-                    } else {
-                        Text(authentications.firstOrNull { it.id == authenticationIds[candidate.alias] }?.label
-                            ?: stringResource(R.string.authentication_ask_at_connection))
-                    }
-                    candidate.proxyJumps.forEach { raw ->
-                        Text(stringResource(R.string.ssh_config_jump, raw))
-                        val options = hosts.filter { it.protocol == ConnectionProtocol.SSH && it.jumpProfileIds.isEmpty() }.map { it.id to it.label } +
-                            candidates.filter { it.alias != candidate.alias && it.proxyJumps.isEmpty() }.map { ids.getValue(it.alias) to it.alias }
-                        options.forEach { (id, label) -> FilterChip(selected = mappedJump(raw) == id, enabled = !save.busy, onClick = { jumpMappings[raw] = id }, label = { Text(label) }) }
+                } else {
+                    save.error?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
+                    LazyColumn(Modifier.fillMaxWidth().testTag("ssh-review"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(current.rows, key = { it.id }) { row ->
+                            SshReviewItem(row, current, index, save.busy)
+                        }
+                        if (current.issues.isNotEmpty()) {
+                            item { Text(stringResource(R.string.ssh_config_unsupported)) }
+                            items(current.issues) { Text("${it.line}: ${it.directive}") }
+                            item {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(current.acceptedIssues, { current.acceptedIssues = it }, enabled = !save.busy)
+                                    Text(stringResource(R.string.ssh_config_accept_unsupported))
+                                }
+                            }
+                        }
+                        if (!ready) item { Text(stringResource(R.string.ssh_config_resolve)) }
                     }
                 }
-                if (!preview?.issues.isNullOrEmpty()) {
-                    Text(stringResource(R.string.ssh_config_unsupported))
-                    preview?.issues.orEmpty().forEach { Text("${it.line}: ${it.directive}") }
-                    Row { Checkbox(acceptedIssues, { acceptedIssues = it }, enabled = !save.busy); Text(stringResource(R.string.ssh_config_accept_unsupported)) }
-                }
-                if (!ready) Text(stringResource(R.string.ssh_config_resolve))
             }
-            if (failed) Text(stringResource(R.string.ssh_config_invalid))
-            save.error?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
-            if (busy) CircularProgressIndicator()
+        }, confirmButton = {
+            TextButton(enabled = ready && !busy && !save.busy, onClick = {
+                if (!save.busy && current != null && index != null && current.ready(index)) {
+                    onSave(current.profiles(index), save)
+                }
+            }) {
+                Text(stringResource(if (save.busy) R.string.vault_saving else R.string.ssh_config_save))
+            }
+        }, dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !save.busy) { Text(stringResource(R.string.common_cancel)) }
+        })
+    // The parent list can recycle its focused row when focus moves to the picker window.
+    if (current != null && index != null && !save.busy) {
+        current.pickingJump?.let { raw ->
+            JumpPicker(raw, index, onSelect = { current.jumps[raw] = it }, close = { current.pickingJump = null })
         }
-    }, confirmButton = {
-        TextButton(enabled = ready && !busy && !save.busy, onClick = { onSave(profiles, save) }) {
-            Text(stringResource(if (save.busy) R.string.vault_saving else R.string.ssh_config_save))
+    }
+}
+
+/** Only the expanded row owns editable controls, and every row shows unresolved mappings. */
+@Composable
+private fun SshReviewItem(row: SshReviewRow, review: SshConfigReview, index: SshReviewIndex, busy: Boolean) {
+    val candidate = row.candidate
+    val expanded = review.expanded == row.id
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !busy) {
+            review.expanded = if (expanded) null else row.id
+        }, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(candidate.alias, style = MaterialTheme.typography.titleSmall)
+                val endpoint = "${candidate.hostname}:${candidate.port}"
+                Text(if (expanded || row.username.isBlank()) endpoint else "${row.username}@$endpoint",
+                    style = MaterialTheme.typography.bodySmall)
+                if (!index.valid(row)) Text(stringResource(R.string.host_editor_needs_attention),
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+            }
+            Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                stringResource(if (expanded) R.string.ssh_review_collapse else R.string.ssh_review_expand))
         }
-    }, dismissButton = {
-        TextButton(onClick = onDismiss, enabled = !save.busy) { Text(stringResource(R.string.common_cancel)) }
-    })
+        if (expanded) {
+            OutlinedTextField(row.username, { row.username = it }, label = { Text(stringResource(R.string.ui_username)) },
+                singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
+            if (candidate.identityFiles.isNotEmpty()) Text(candidate.identityFiles.joinToString("\n"))
+            if (row.needsKey) Text(stringResource(R.string.ssh_config_map_key))
+            if (!busy) {
+                AuthenticationChoice(row.authenticationId, if (row.needsKey) index.keyAuthentications else index.authentications,
+                    { row.authenticationId = it }, "ssh_config_authentication_${row.id}")
+            } else {
+                Text(index.authenticationById[row.authenticationId]?.label ?: stringResource(R.string.authentication_ask_at_connection))
+            }
+            if (candidate.proxyJumps.size <= 4) candidate.proxyJumps.forEachIndexed { position, raw ->
+                JumpMapping(raw, index, busy, position, pick = { review.pickingJump = raw }) { review.jumps[raw] = it }
+            } else Text(stringResource(R.string.ssh_config_resolve), color = MaterialTheme.colorScheme.error)
+        }
+        HorizontalDivider()
+    }
+}
+
+/** Filter only while picking. Names, addresses and the search query stay out of saved state. */
+@Composable
+private fun JumpMapping(
+    raw: String, index: SshReviewIndex, busy: Boolean, position: Int, pick: () -> Unit, select: (String) -> Unit,
+) {
+    val selected = index.choicesById[index.jump(raw)]
+    val title = stringResource(R.string.ssh_config_jump, raw)
+    val only = index.choices.singleOrNull()
+    if (only != null) {
+        Text(title)
+        FilterChip(selected = selected == only, enabled = !busy, onClick = { select(only.id) }, label = { Text(only.label) })
+        Text(only.description, style = MaterialTheme.typography.bodySmall)
+        return
+    }
+    Text(title)
+    TextButton(enabled = !busy && index.choices.isNotEmpty(), onClick = pick,
+        modifier = Modifier.testTag("ssh-jump-$position")) {
+        Text(selected?.let { "${it.label} · ${it.description}" }
+            ?: stringResource(if (index.choices.isEmpty()) R.string.jump_no_matches else R.string.jump_pick))
+    }
+}
+
+/**
+ * Long jump aliases must not take the entire viewport above the IME. Keep the heading, search
+ * and options in a single list so a result can always scroll into the available space.
+ */
+@Composable
+private fun JumpPicker(raw: String, index: SshReviewIndex, onSelect: (String) -> Unit, close: () -> Unit) {
+    var query by retain(raw) { mutableStateOf("") }
+    val matches = remember(index, query) {
+        index.choices.filter { it.label.contains(query, true) || it.description.contains(query, true) }
+    }
+    val selected = index.jump(raw)
+    AlertDialog(
+        onDismissRequest = close,
+        properties = DialogProperties(decorFitsSystemWindows = false),
+        modifier = Modifier.safeDrawingPadding(),
+        text = {
+            LazyColumn(
+                Modifier.fillMaxWidth().heightIn(max = 480.dp).testTag("ssh-jump-options"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item { Text(stringResource(R.string.ssh_config_jump, raw), style = MaterialTheme.typography.titleMedium) }
+                item {
+                    OutlinedTextField(
+                        query, { query = it }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        label = { Text(stringResource(R.string.common_search)) },
+                        modifier = Modifier.fillMaxWidth().testTag("ssh-jump-search"),
+                    )
+                }
+                if (matches.isEmpty()) item { Text(stringResource(R.string.jump_no_matches)) }
+                items(matches, key = { it.id }) { option ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(option.id == selected) {
+                            onSelect(option.id)
+                            close()
+                        }.padding(vertical = 8.dp).testTag("ssh-jump-option"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(option.id == selected, null)
+                        Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                            Text(option.label)
+                            Text(stringResource(if (option.imported) R.string.ssh_review_imported else R.string.ssh_review_saved,
+                                option.description), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.common_cancel)) } },
+    )
 }

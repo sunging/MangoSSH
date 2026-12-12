@@ -250,8 +250,9 @@ class VaultRepository(context: Context, private val storage: AndroidKeystoreVaul
             if (_status.value !is VaultStatus.Ready) return@withLock VaultMutationResult.NotReady
             if (!allowed()) return@withLock VaultMutationResult.Invalid
             val updated = transform(_snapshot.value) ?: return@withLock VaultMutationResult.Invalid
+            val nextById = updated.profiles.associateBy { it.id }
             val removedOrIncompatible = _snapshot.value.profiles.filter { old ->
-                val next = updated.profiles.firstOrNull { it.id == old.id }
+                val next = nextById[old.id]
                 next == null || next.protocol != website.sung.mangossh.domain.ConnectionProtocol.SSH || next.jumpProfileIds.isNotEmpty()
             }.map { it.id }.toSet()
             val dependents = updated.profiles.filter { it.jumpProfileIds.any(removedOrIncompatible::contains) }.map { it.id }
