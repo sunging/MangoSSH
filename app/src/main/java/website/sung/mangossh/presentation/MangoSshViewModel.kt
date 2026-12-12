@@ -532,9 +532,8 @@ class MangoSshViewModel @JvmOverloads constructor(
     }
 
     fun removeHost(id: String) {
-        sessionController.stopPortForwardsForProfile(id)
         viewModelScope.launch {
-            val removed = vault.removeProfile(id)
+            val removed = sessionController.removeProfile(id)
             if (removed == website.sung.mangossh.data.vault.VaultMutationResult.Success) remoteEditorCoordinator.deleteProfile(id)
             _userMessage.value = mutationError(removed)
         }
@@ -788,8 +787,7 @@ class MangoSshViewModel @JvmOverloads constructor(
     }
 
     fun removePortForward(ruleId: String) {
-        sessionController.stopPortForward("", ruleId)
-        viewModelScope.launch { _userMessage.value = mutationError(vault.removePortForward(ruleId)) }
+        viewModelScope.launch { _userMessage.value = mutationError(sessionController.removePortForward(ruleId)) }
     }
 
     fun saveSnippet(id: String?, label: String, script: String, appendNewline: Boolean, operation: EditorSaveOperation = EditorSaveOperation()) {

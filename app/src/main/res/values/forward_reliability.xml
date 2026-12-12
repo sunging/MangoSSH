@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="port_forward_in_use">In use · %1$s</string>
+    <string name="port_forward_saved_next_start">Saved for next start · %1$s</string>
+    <string name="port_forward_restart_notice">Stop and start this forward to apply the saved settings. Stopping disconnects current clients. If the connection drops, the old settings will not be used to reconnect.</string>
+    <string name="port_forward_save_hint">Saving new endpoints keeps the current listener and clients connected until you stop the forward or the connection drops.</string>
+    <string name="port_forward_missing_rule">The saved rule was removed. Stop this forward to close its listener.</string>
+    <string name="port_forward_removed_unconfirmed">Rule removed. SSH servers do not acknowledge stop requests. The remote port may still be listening until the server processes the request or the SSH connection ends.</string>
+    <string name="port_forward_via_jumps">Via %1$s</string>
+</resources>

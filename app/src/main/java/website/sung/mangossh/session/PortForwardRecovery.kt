@@ -16,6 +16,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import website.sung.mangossh.data.vault.PortForwardRule
+import website.sung.mangossh.domain.ConnectionProfile
 import kotlin.random.Random
 
 /**
@@ -31,6 +32,7 @@ internal class PortForwardRecovery(
     retryable: (Throwable) -> Boolean,
     waitRetry: suspend (Long) -> Unit = { delay(it) },
     jitter: (Long) -> Long = { Random.nextLong(it / 5 + 1) },
+    private val canOpen: (Intent) -> Boolean = { true },
 ) {
     private val scope = scope
     private val network = network
@@ -40,15 +42,21 @@ internal class PortForwardRecovery(
     private val waitRetry = waitRetry
     private val jitter = jitter
     /** One user start; its identity guards all asynchronous results until stopped. */
-    class Intent(rule: PortForwardRule, preferredSession: String?) {
-        val rule = rule
-        val preferredSession = preferredSession
+    class Intent(
+        val rule: PortForwardRule,
+        val preferredSession: String?,
+        automatic: Boolean = false,
+        val profile: ConnectionProfile? = null,
+        val route: SessionRoute? = null,
+    ) {
+        /** Once a listener has been started, the automatic setting applies only to future starts. */
+        @Volatile var requiresAutoStart = automatic
         val runtimeId: String = rule.id
         @Volatile var sessionId: String = preferredSession.orEmpty()
         @Volatile var recovering = false
         @Volatile internal var opening = false
         @Volatile internal var listening = false
-        internal var lost = CompletableDeferred<Unit>()
+        @Volatile internal var lost = CompletableDeferred<Unit>()
         internal lateinit var job: Job
     }
 
@@ -62,9 +70,15 @@ internal class PortForwardRecovery(
     val opening = _opening.asStateFlow()
 
     /** Duplicate starts share the existing intent, including during a recovery wait. */
-    fun start(rule: PortForwardRule, preferredSession: String? = null): Intent = synchronized(lock) {
+    fun start(
+        rule: PortForwardRule,
+        preferredSession: String? = null,
+        automatic: Boolean = false,
+        profile: ConnectionProfile? = null,
+        route: SessionRoute? = null,
+    ): Intent = synchronized(lock) {
         intents[rule.id]?.let { return it }
-        val intent = Intent(rule, preferredSession)
+        val intent = Intent(rule, preferredSession, automatic, profile, route)
         intent.job = scope.launch(start = CoroutineStart.LAZY) { run(intent) }
         intents[rule.id] = intent
         _pending.value = true
@@ -117,6 +131,20 @@ internal class PortForwardRecovery(
         intents.values.filter { it.sessionId == sessionId && it.listening }.forEach { it.lost.complete(Unit) }
     }
 
+    /**
+     * Capture the listeners removed under the companion lock. Closing their handles may block,
+     * and a new companion can install other listeners under the same Mosh session ID meanwhile.
+     */
+    fun captureCompanionLoss(sessionId: String, removedIds: Set<String>): () -> Unit {
+        val removed = synchronized(lock) {
+            removedIds.mapNotNull { id ->
+                val intent = intents[id] ?: return@mapNotNull null
+                if (intent.sessionId == sessionId && intent.listening) intent to intent.lost else null
+            }
+        }
+        return { removed.forEach { (intent, attempt) -> listenerLost(intent, attempt) } }
+    }
+
     /** A delayed close belongs to its listening attempt, never to a replacement attempt. */
     fun listenerLost(intent: Intent, generation: CompletableDeferred<Unit>) {
         whileCurrent(intent) { if (intent.lost === generation) generation.complete(Unit) }
@@ -133,6 +161,7 @@ internal class PortForwardRecovery(
         var attempt = 0
         while (current(intent.rule.id) === intent) {
             try {
+                if (!canOpen(intent)) throw CancellationException()
                 if (network.value.health != NetworkHealth.AVAILABLE) {
                     whileCurrent(intent) { publish(intent, PortForwardRuntimePhase.WAITING_FOR_NETWORK, null) }
                     network.first { it.health == NetworkHealth.AVAILABLE }
@@ -149,20 +178,29 @@ internal class PortForwardRecovery(
                     intent.opening = false
                     synchronized(lock) { if (intents[intent.rule.id] === intent) _opening.value -= intent.rule.id }
                 }
-                whileCurrent(intent) { intent.listening = true } ?: throw CancellationException()
+                whileCurrent(intent) {
+                    intent.requiresAutoStart = false
+                    intent.listening = true
+                } ?: throw CancellationException()
                 attempt = 0
                 intent.lost.await()
             } catch (cancelled: CancellationException) {
                 // A protocol prompt may cancel its own operation while this worker
                 // remains alive. Explicit stop cancels the worker and wins here.
                 currentCoroutineContext().ensureActive()
-                fail(intent, cancelled)
+                finish(intent, PortForwardRuntimePhase.STOPPED)
                 return
             } catch (error: Exception) {
                 if (!retryable(error)) {
-                    fail(intent, error)
+                    finish(intent, PortForwardRuntimePhase.FAILED, error)
                     return
                 }
+            }
+            intent.listening = false
+            // A saved edit may coexist with a live listener, but must never revive its old target.
+            if (!canOpen(intent)) {
+                finish(intent, PortForwardRuntimePhase.STOPPED)
+                return
             }
             intent.recovering = true
             whileCurrent(intent) { publish(intent, if (network.value.health == NetworkHealth.AVAILABLE)
@@ -174,14 +212,14 @@ internal class PortForwardRecovery(
         }
     }
 
-    private fun fail(intent: Intent, error: Throwable) = synchronized(lock) {
+    private fun finish(intent: Intent, phase: PortForwardRuntimePhase, error: Throwable? = null) = synchronized(lock) {
         if (intents[intent.rule.id] === intent) {
             intents.remove(intent.rule.id)
             _opening.value -= intent.rule.id
             _pending.value = intents.isNotEmpty()
             // Terminal observers may immediately close the carrier or start another rule.
-            // Release ownership before publishing, so FAILED never exposes a live intent.
-            publish(intent, PortForwardRuntimePhase.FAILED, error)
+            // Release ownership before publishing so the terminal phase never exposes a live intent.
+            publish(intent, phase, error)
         }
     }
 

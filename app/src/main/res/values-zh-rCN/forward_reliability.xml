@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="port_forward_in_use">正在使用 · %1$s</string>
+    <string name="port_forward_saved_next_start">已保存，下次启动生效 · %1$s</string>
+    <string name="port_forward_restart_notice">停止后重新启动可应用已保存的配置。停止会断开现有客户端。若连接中断，旧配置不会自动重连。</string>
+    <string name="port_forward_save_hint">保存新地址后，当前监听和客户端仍沿用原配置，直到停止转发或连接中断。</string>
+    <string name="port_forward_missing_rule">已保存的规则已删除。停止转发可关闭监听。</string>
+    <string name="port_forward_removed_unconfirmed">规则已删除。SSH 服务器不会确认停止请求。在服务器处理该请求或 SSH 连接结束前，远端端口可能仍在监听。</string>
+    <string name="port_forward_via_jumps">经由 %1$s</string>
+</resources>

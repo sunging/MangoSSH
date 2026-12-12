@@ -31,6 +31,8 @@ import org.connectbot.sshlib.transport.TransportFactory
 class PortForwardLifecycleInstrumentedTest {
     private fun fixture(protocol: ConnectionProtocol = ConnectionProtocol.SSH, automaticTrust: Boolean = true,
         transports: MutableList<Transport>? = null,
+        username: String = "fixture",
+        beforeDial: suspend () -> Unit = {},
         block: suspend CoroutineScope.(SshSessionController, ConnectionProfile, Int, MutableList<SshConnection>, VaultRepository) -> Unit) = runBlocking<Unit> {
         val args = InstrumentationRegistry.getArguments()
         val port = args.getString("fixturePort")?.toIntOrNull()
@@ -52,7 +54,7 @@ class PortForwardLifecycleInstrumentedTest {
         val vault = VaultRepository(context, AndroidKeystoreVault(context, prefix))
         vault.open()
         val profile = ConnectionProfile(id = "synthetic", label = "Loopback fixture", hostname = args.getString("fixtureHost") ?: "127.0.0.1", port = port!!,
-            username = "fixture", authentication = AuthenticationMethod.AUTOMATIC, protocol = protocol)
+            username = username, authentication = AuthenticationMethod.AUTOMATIC, protocol = protocol)
         assertEquals(VaultMutationResult.Success, vault.upsertProfile(profile))
         val connections = java.util.Collections.synchronizedList(mutableListOf<SshConnection>())
         val controller = SshSessionController(context, vault, embeddedTsnetManager = EmbeddedTsnetManager(context),
@@ -60,6 +62,7 @@ class PortForwardLifecycleInstrumentedTest {
             connectionPreferencesStore = ConnectionPreferencesStore(context), appForegroundState = AppForegroundState.fixed(false),
             foregroundStarter = {}, connectionFactory = { target ->
                 val transportFactory = transports?.let { captured -> TransportFactory {
+                    beforeDial()
                     KtorTcpTransportFactory(target.hostname, target.port).create().also(captured::add)
                 } }
                 SshConnection(target.hostname, target.port, target.legacySshAlgorithms,
@@ -134,6 +137,161 @@ class PortForwardLifecycleInstrumentedTest {
         .executeShellCommand(command).use { descriptor ->
             android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use { it.readText().trim() }
         }
+
+    private fun localRule(profile: ConnectionProfile, echoPort: Int, automatic: Boolean = false) =
+        PortForwardRule(UUID.randomUUID().toString(), profile.id, PortForwardType.LOCAL,
+            bindPort = java.net.ServerSocket(0).use { it.localPort },
+            destinationHost = "127.0.0.1", destinationPort = echoPort, startOnConnect = automatic)
+
+    private fun assertClosed(rule: PortForwardRule) {
+        val failure = runCatching { Socket("127.0.0.1", rule.bindPort).close() }.exceptionOrNull()
+        assertTrue("Expected a closed loopback port", failure is java.net.ConnectException)
+    }
+
+    private fun autoStartAfterDial(protocol: ConnectionProtocol) {
+        val dial = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        fixture(protocol, transports = java.util.Collections.synchronizedList(mutableListOf()),
+            beforeDial = { dial.complete(Unit); resume.await() }) { controller, profile, echoPort, _, vault ->
+            val ports = mutableSetOf<Int>()
+            fun automatic() = generateSequence { localRule(profile, echoPort, automatic = true) }
+                .first { ports.add(it.bindPort) }
+            val deleted = automatic()
+            val disabled = automatic()
+            val edited = automatic().copy(destinationPort = if (echoPort == 1) 2 else 1)
+            val replacement = automatic().copy(id = edited.id)
+            val added = automatic()
+            for (rule in listOf(deleted, disabled, edited)) assertTrue(vault.upsertPortForward(rule).isSuccess)
+            val session = controller.connect(profile)
+            try {
+                dial.await()
+                assertTrue(controller.removePortForward(deleted.id).isSuccess)
+                assertTrue(vault.upsertPortForward(disabled.copy(startOnConnect = false)).isSuccess)
+                assertTrue(vault.upsertPortForward(replacement).isSuccess)
+                assertTrue(vault.upsertPortForward(added).isSuccess)
+                assertFalse(controller.hasForwardIntents)
+            } finally {
+                resume.complete(Unit)
+            }
+            for (rule in listOf(replacement, added)) {
+                val state = active(controller, rule.id)
+                assertEquals(session, state.sessionId)
+                assertEquals(rule, state.rule)
+                client(rule, echoPort).use { echo(it, 51) }
+            }
+            assertEquals(setOf(replacement, added), controller.portForwards.value.map { it.rule }.toSet())
+            for (obsolete in listOf(deleted, disabled, edited)) assertClosed(obsolete)
+            controller.stopPortForwardsForProfile(profile.id)
+            controller.portForwards.first { states -> states.none { it.phase.isRunning } }
+            assertFalse(controller.hasForwardIntents)
+            assertTrue(controller.forwardAuthorization.value.isEmpty())
+        }
+    }
+
+    @Test fun sshUsesLatestAutomaticRulesAfterDial() = autoStartAfterDial(ConnectionProtocol.SSH)
+
+    @Test fun moshUsesLatestAutomaticRulesAfterDial() = autoStartAfterDial(ConnectionProtocol.MOSH)
+
+    @Test fun savedEditPreservesClientsButCannotRecoverTheObsoleteTarget() {
+        val transports = java.util.Collections.synchronizedList(mutableListOf<Transport>())
+        fixture(transports = transports) { controller, profile, echoPort, connections, vault ->
+            val rule = localRule(profile, echoPort)
+            assertTrue(vault.upsertPortForward(rule).isSuccess)
+            controller.startPortForwardOnNewConnection(profile, rule)
+            val original = active(controller, rule.id)
+            val saved = rule.copy(destinationPort = if (echoPort == 1) 2 else 1)
+            client(rule, echoPort).use { existing ->
+                echo(existing, 42)
+                assertTrue(vault.upsertPortForward(saved).isSuccess)
+                assertEquals(saved, vault.snapshot.value.portForwards.single())
+                assertEquals(rule, controller.portForwards.value.single().rule)
+                client(rule, echoPort).use { echo(it, 43) }
+                echo(existing, 44)
+            }
+            transports.single().close()
+            withTimeout(8_000) { controller.portForwards.first { it.single().phase == PortForwardRuntimePhase.STOPPED } }
+            assertFalse(controller.hasForwardIntents)
+            assertTrue(controller.forwardAuthorization.value.isEmpty())
+            assertEquals(1, connections.size)
+            assertClosed(rule)
+            controller.startPortForward(original.sessionId, rule)
+            assertFalse(controller.hasForwardIntents)
+        }
+    }
+
+    @Test fun restartUsesNewBindingAndDeletingPreviousHostCannotStopIt() =
+        fixture { controller, profile, echoPort, _, vault ->
+            val rule = localRule(profile, echoPort)
+            assertTrue(vault.upsertPortForward(rule).isSuccess)
+            controller.startPortForwardOnNewConnection(profile, rule)
+            val original = active(controller, rule.id)
+            val other = profile.copy(id = "other", label = "Other")
+            assertTrue(vault.upsertProfile(other).isSuccess)
+            val saved = localRule(other, echoPort).copy(id = rule.id)
+            assertTrue(vault.upsertPortForward(saved).isSuccess)
+            controller.stopPortForward(original.sessionId, rule.id)
+            controller.startPortForwardOnNewConnection(other, saved)
+            val replacement = active(controller, rule.id)
+            assertEquals(saved, replacement.rule)
+            assertNotEquals(original.sessionId, replacement.sessionId)
+            val dedicated = controller.sessions.value.single { it.id == replacement.sessionId }
+            assertEquals(other.username, dedicated.username)
+            assertEquals(SessionRoute(other.route), dedicated.route)
+            assertTrue(controller.removeProfile(profile.id).isSuccess)
+            controller.stopPortForward(original.sessionId, rule.id)
+            assertEquals(saved, controller.portForwards.value.single().rule)
+            assertClosed(rule)
+            client(saved, echoPort).use { echo(it, 45) }
+            controller.stopPortForward(replacement.sessionId, rule.id)
+            controller.sessions.first { it.isEmpty() }
+        }
+
+    private fun cancelDedicatedAuthentication(account: String) =
+        fixture(username = account) { controller, profile, echoPort, connections, vault ->
+            val rule = localRule(profile, echoPort)
+            assertTrue(vault.upsertPortForward(rule).isSuccess)
+            controller.startPortForwardOnNewConnection(profile, rule)
+            val prompt = controller.prompts.first { list -> list.any { it is SessionPrompt.Authentication } }
+                .filterIsInstance<SessionPrompt.Authentication>().single()
+            controller.respondToPrompt(prompt.requestId, null)
+            withTimeout(8_000) {
+                controller.sessions.first { it.isEmpty() }
+                controller.portForwards.first { it.single().phase == PortForwardRuntimePhase.STOPPED }
+                controller.forwardingWork.first { !it.pending && !it.awake }
+            }
+            // Cover the full first retry delay, including jitter.
+            assertNull(withTimeoutOrNull(1_500) { controller.forwardAuthorization.first { it.isNotEmpty() } })
+            assertTrue(controller.prompts.value.isEmpty())
+            assertFalse(controller.hasForwardIntents)
+            assertEquals(1, connections.size)
+            assertClosed(rule)
+        }
+
+    @Test fun cancellingDedicatedPasswordDoesNotRetry() = cancelDedicatedAuthentication("fixture-password")
+
+    @Test fun cancellingDedicatedInteractivePromptDoesNotRetry() = cancelDedicatedAuthentication("fixture-otp")
+
+    @Test fun cancellingMoshCompanionReconnectRestoresLostHealth() {
+        val transports = java.util.Collections.synchronizedList(mutableListOf<Transport>())
+        val reconnecting = CompletableDeferred<Unit>()
+        fixture(ConnectionProtocol.MOSH, transports = transports, beforeDial = {
+            if (transports.isNotEmpty()) {
+                reconnecting.complete(Unit)
+                awaitCancellation()
+            }
+        }) { controller, profile, _, _, _ ->
+            val session = controller.connect(profile)
+            controller.sessionHealth.first { it[session]?.companion == CompanionHealth.CONNECTED }
+            transports.single().close()
+            controller.sessionHealth.first { it[session]?.companion == CompanionHealth.LOST }
+            val request = launch(Dispatchers.IO) { controller.resolveRemoteHome(session) }
+            reconnecting.await()
+            assertEquals(CompanionHealth.RECONNECTING, controller.sessionHealth.value[session]?.companion)
+            request.cancelAndJoin()
+            assertEquals(CompanionHealth.LOST, controller.sessionHealth.value[session]?.companion)
+            assertEquals(TerminalSessionPhase.OPEN, controller.sessions.value.single().phase)
+        }
+    }
 
     @Test fun closingSshTerminalKeepsExistingTcpClientsAndStoppingReleasesTheCarrier() = fixture { controller, profile, echoPort, connections, vault ->
         val listen = java.net.ServerSocket(0).use { it.localPort }
@@ -230,6 +388,24 @@ class PortForwardLifecycleInstrumentedTest {
             assertEquals(2, connections.size)
         }
     }
+
+    @Test fun deletingARemoteForwardOnASharedTerminalKeepsTheStopUnconfirmed() =
+        fixture { controller, profile, echoPort, _, vault ->
+            val rule = PortForwardRule("remote", profile.id, PortForwardType.REMOTE, bindPort = 22354,
+                destinationHost = "127.0.0.1", destinationPort = echoPort)
+            assertTrue(vault.upsertPortForward(rule).isSuccess)
+            val sessionId = controller.connect(profile)
+            controller.sessions.first { list -> list.any { it.id == sessionId && it.phase == TerminalSessionPhase.OPEN } }
+            controller.startPortForward(sessionId, rule)
+            assertEquals(PortForwardCarrier.SSH_SESSION, active(controller, rule.id).carrier)
+            assertTrue(controller.removePortForward(rule.id).isSuccess)
+            val stopped = controller.portForwards.first { it.single().phase == PortForwardRuntimePhase.STOPPED }.single()
+            assertTrue(vault.snapshot.value.portForwards.isEmpty())
+            assertTrue(stopped.awaitingRemoteStop(controller.sessions.value.single()))
+            controller.close(sessionId)
+            controller.sessions.first { it.isEmpty() }
+            assertFalse(stopped.awaitingRemoteStop(controller.sessions.value.firstOrNull()))
+        }
 
     @Test fun occupiedRemotePortDoesNotStopTheExistingListener() = fixture { controller, profile, echoPort, connections, vault ->
         val first = PortForwardRule("remote-first", profile.id, PortForwardType.REMOTE, bindPort = 22354,
