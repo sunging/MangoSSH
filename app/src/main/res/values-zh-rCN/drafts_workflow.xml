@@ -2,7 +2,9 @@
     <string name="draft_title">本机草稿箱</string>
     <string name="draft_intro">点按草稿可预览、另存副本或在编辑器中打开。草稿加密保存在本机，不会进入备份。</string>
     <string name="draft_capacity">已保存 %1$d/%2$d 份草稿。达到上限后，保存新草稿会移除最早的一份。</string>
-    <string name="draft_unreadable">有 %1$d 份草稿暂时无法读取。草稿仍保留在本机，请刷新重试。</string>
+    <plurals name="draft_unreadable">
+        <item quantity="other">有 %1$d 份草稿暂时无法读取。草稿仍保留在本机，请刷新重试。</item>
+    </plurals>
     <string name="draft_empty">暂无本机草稿</string>
     <string name="draft_empty_file">空文件</string>
     <string name="draft_quick">快速连接</string>

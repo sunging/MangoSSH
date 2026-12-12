@@ -1,8 +1,11 @@
 <resources>
     <string name="draft_title">Local drafts</string>
     <string name="draft_intro">Select a draft to preview it, save a copy, or open it in the editor. Drafts are encrypted on this device and excluded from backups.</string>
-    <string name="draft_capacity">%1$d of %2$d drafts stored. Once full, saving a new draft removes the oldest one.</string>
-    <string name="draft_unreadable">Could not read %1$d drafts. They are still on this device. Refresh to try again.</string>
+    <string name="draft_capacity">Saved drafts (%1$d/%2$d). At the limit, each new draft replaces the oldest one.</string>
+    <plurals name="draft_unreadable">
+        <item quantity="one">Could not read %1$d draft. It is still on this device. Refresh to try again.</item>
+        <item quantity="other">Could not read %1$d drafts. They are still on this device. Refresh to try again.</item>
+    </plurals>
     <string name="draft_empty">No local drafts</string>
     <string name="draft_empty_file">Empty file</string>
     <string name="draft_quick">Quick Connect</string>

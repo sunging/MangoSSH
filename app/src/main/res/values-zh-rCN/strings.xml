@@ -236,7 +236,6 @@
     <string name="port_forward_title">%1$s · %2$s</string>
     <string name="preview_full_size">完整大小 %1$s</string>
     <string name="message_port_forward_incomplete">端口转发配置不完整。</string>
-    <string name="port_forward_mosh_companion_disconnected">承载此 Mosh 端口转发的 SSH 连接已断开。请重新启动该转发以重连。</string>
     <string name="message_snippet_required">代码片段名称和内容不能为空。</string>
     <string name="message_key_generated">已生成 %1$s。</string>
     <string name="message_key_imported">已导入 %1$s。</string>

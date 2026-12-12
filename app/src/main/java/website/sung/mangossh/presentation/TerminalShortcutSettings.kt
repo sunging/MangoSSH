@@ -176,7 +176,11 @@ private fun TerminalShortcutEditorDialog(
                     }
                     if (autoCompact) {
                         Text(
-                            stringResource(R.string.terminal_rows_auto_hint, MIN_AUTO_TERMINAL_ROWS),
+                            pluralStringResource(
+                                R.plurals.terminal_rows_auto_hint,
+                                MIN_AUTO_TERMINAL_ROWS,
+                                MIN_AUTO_TERMINAL_ROWS,
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }

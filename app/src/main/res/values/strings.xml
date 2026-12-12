@@ -254,7 +254,6 @@
     <string name="port_forward_title">%1$s · %2$s</string>
     <string name="preview_full_size">Full size %1$s</string>
     <string name="message_port_forward_incomplete">Port-forward configuration is incomplete.</string>
-    <string name="port_forward_mosh_companion_disconnected">The SSH connection carrying this Mosh port forward disconnected. Start the forward again to reconnect.</string>
     <string name="message_snippet_required">Snippet name and contents cannot be empty.</string>
     <string name="message_key_generated">Generated %1$s.</string>
     <string name="message_key_imported">Imported %1$s.</string>

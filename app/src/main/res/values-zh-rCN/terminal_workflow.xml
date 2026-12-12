@@ -14,7 +14,9 @@
     <string name="terminal_local_unbound">关闭</string>
     <string name="terminal_local_chord">Ctrl+Shift+%1$s</string>
     <string name="terminal_rows_auto">自动</string>
-    <string name="terminal_rows_auto_hint">若显示两排后终端不足 %1$d 行，则自动合为一排。</string>
+    <plurals name="terminal_rows_auto_hint">
+        <item quantity="other">若显示两排后终端不足 %1$d 行，则自动合为一排。</item>
+    </plurals>
     <string name="terminal_show_both_rows">本次会话保持两排</string>
     <string name="terminal_resume_auto_rows">恢复自动布局</string>
 </resources>

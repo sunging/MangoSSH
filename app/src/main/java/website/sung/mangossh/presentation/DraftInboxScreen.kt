@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,8 +99,12 @@ internal fun DraftInboxScreen(state: DraftInboxState, hosts: List<ConnectionProf
                     item {
                         DraftCapacityWarning(inventory.count)
                         Text(stringResource(R.string.draft_intro), style = MaterialTheme.typography.bodySmall)
-                        if (inventory.unreadable > 0) Text(stringResource(R.string.draft_unreadable, inventory.unreadable),
-                            color = MaterialTheme.colorScheme.error)
+                        if (inventory.unreadable > 0) {
+                            Text(
+                                pluralStringResource(R.plurals.draft_unreadable, inventory.unreadable, inventory.unreadable),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                         if (inventory.count == 0) Text(stringResource(R.string.draft_empty), Modifier.padding(top = 16.dp))
                     }
                     items(inventory.entries) { entry ->

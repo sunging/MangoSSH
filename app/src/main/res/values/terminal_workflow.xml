@@ -14,7 +14,10 @@
     <string name="terminal_local_unbound">Off</string>
     <string name="terminal_local_chord">Ctrl+Shift+%1$s</string>
     <string name="terminal_rows_auto">Auto</string>
-    <string name="terminal_rows_auto_hint">Use one row when two would leave fewer than %1$d terminal lines.</string>
+    <plurals name="terminal_rows_auto_hint">
+        <item quantity="one">Use one row if two would leave less than %1$d line for the terminal.</item>
+        <item quantity="other">Use one row when two would leave fewer than %1$d terminal lines.</item>
+    </plurals>
     <string name="terminal_show_both_rows">Keep two rows for this session</string>
     <string name="terminal_resume_auto_rows">Resume automatic layout</string>
 </resources>
