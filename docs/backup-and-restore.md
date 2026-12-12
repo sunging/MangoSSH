@@ -75,6 +75,12 @@ history still needs its original passphrase. Restoring history never silently
 replaces the saved current password. Local recovery needs the device key, not an
 old backup passphrase. Forgetting a saved password leaves backups untouched.
 
+When you opt in to remembering a new backup passphrase, MangoSSH keeps the
+previous one until the destination file closes successfully or the WebDAV
+write is confirmed. Cancelling a picker, abandoning a conflict or failing to
+publish leaves the previous passphrase in place. If the backup succeeded but
+the device could not store the new passphrase, keep a copy of it for recovery.
+
 Password inputs are not saveable UI state. Mutable password buffers are cleared
 after use. Leaving the backup page or locking the application invalidates pending
 confirmations and releases pending plaintext. An in-flight blocking operation
@@ -84,9 +90,11 @@ finishes releasing its buffers before another operation may start.
 
 The configured filename remains the latest backup. Before overwriting it, its
 existing ciphertext is archived unchanged in `.<filename>.history/`, using an
-immutable `mssh-<time>-<uuid>.mssh` filename. The newest 10 historical files are
-kept in addition to the current file. Only recognized files in that exact
-directory are eligible for cleanup.
+immutable `mssh-<time>-<uuid>.mssh` filename. Cleanup normally keeps the just-archived
+version plus nine other recent versions, even after a clock change. MangoSSH
+only removes recognized entries it saw before publishing. If a server has yet
+to list the new archive, cleanup waits for a later backup. Concurrent uploads
+can temporarily leave more than ten versions.
 
 An unknown or changed remote ciphertext requires the user to download and merge,
 or explicitly choose archive-and-overwrite. A target-scoped receipt records the

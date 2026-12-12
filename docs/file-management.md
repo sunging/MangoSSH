@@ -12,6 +12,11 @@ current path appears in the breadcrumb navigation. To refresh, scroll to the top
 and pull down; this also works for short listings, empty folders and failed
 listings. A failed listing additionally offers Retry.
 
+Uploads have a 1 GiB limit per file. When the file provider reports a size,
+MangoSSH checks it before opening the file or reserving the remote target.
+The folder scan checks all known file sizes before creating any destination
+directories. Unknown or inaccurate sizes are checked again as the bytes arrive.
+
 Folder uploads and downloads first preview the whole folder, including the
 destination, file count, subfolder count and total size. The preview also lets
 you enable SHA-256 verification for the task. Existing-file replacements still
