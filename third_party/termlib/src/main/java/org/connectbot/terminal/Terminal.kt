@@ -621,8 +621,9 @@ internal fun TerminalWithAccessibility(
         }
     }
 
-    // React to IME state changes
-    LaunchedEffect(shouldShowIme, currentInputView) {
+    // New views receive their initial request synchronously in the factory. This effect
+    // handles subsequent changes on the same view, without posting a second startup request.
+    LaunchedEffect(shouldShowIme) {
         logger.debug("IME state changed: shouldShowIme=$shouldShowIme (imeInputView=$imeInputView)")
 
         currentInputView?.let { view ->
@@ -2147,7 +2148,11 @@ internal fun TerminalWithAccessibility(
             key(keyboardHandler) {
                 AndroidView(
                     factory = { context ->
-                        ImeInputView(context, keyboardHandler).apply {
+                        ImeInputView(
+                            context,
+                            keyboardHandler,
+                            initialShowIme = shouldShowIme && !isReviewMode,
+                        ).apply {
                             // Set up key event handling
                             setOnKeyListener { _, _, event ->
                                 handleRawKeyEvent(event)

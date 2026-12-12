@@ -180,7 +180,8 @@ class TerminalImeRotationInstrumentedTest {
                 val root = activity.window.decorView
                 val insets = ViewCompat.getRootWindowInsets(root)
                 val ime = WindowInsetsCompat.Type.ime()
-                "windowFocused=" + root.hasWindowFocus() + ", editorFocused=" +
+                "initialEditor=" + activity.firstWindowFocusHadEditor +
+                    ", windowFocused=" + root.hasWindowFocus() + ", editorFocused=" +
                     (activity.currentFocus?.onCheckIsTextEditor() == true) + ", imeVisible=" +
                     insets?.isVisible(ime) + ", bottomInsetPx=" + insets?.getInsets(ime)?.bottom
             }
@@ -192,6 +193,10 @@ class TerminalImeRotationInstrumentedTest {
             )
         }
         composeRule.onNodeWithTag("terminal_shortcut_bar").assertIsDisplayed()
+        composeRule.runOnUiThread {
+            assertEquals("A recreated terminal must own the editor before window focus", true,
+                composeRule.activity.firstWindowFocusHadEditor)
+        }
     }
 
     private fun TerminalImeRegressionActivity.keyboardFrame(): KeyboardFrame {

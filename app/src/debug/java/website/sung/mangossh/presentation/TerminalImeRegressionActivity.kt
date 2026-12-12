@@ -45,8 +45,25 @@ import website.sung.mangossh.session.TerminalSessionState
 class TerminalImeRegressionActivity : ComponentActivity() {
     internal var terminalVisible by mutableStateOf(true)
 
+    internal var firstWindowFocusHadEditor: Boolean? = null
+        private set
+
+    // Observe after child views receive window focus, immediately before Android resolves
+    // the focused IME target. The Activity callback itself runs before the child callbacks.
+    private val initialFocus = android.view.ViewTreeObserver.OnWindowFocusChangeListener { focused ->
+        if (focused && firstWindowFocusHadEditor == null) {
+            firstWindowFocusHadEditor = currentFocus?.onCheckIsTextEditor() == true
+        }
+    }
+
+    override fun onDestroy() {
+        window.decorView.viewTreeObserver.takeIf { it.isAlive }?.removeOnWindowFocusChangeListener(initialFocus)
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.decorView.viewTreeObserver.addOnWindowFocusChangeListener(initialFocus)
         enableEdgeToEdge()
         // Match the app's default pan mode; the terminal must override it through a wrapped context.
         @Suppress("DEPRECATION")

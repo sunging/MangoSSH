@@ -459,6 +459,9 @@ class TerminalSessionScreenChromeInstrumentedTest {
         // The mode and marker are published in the same asynchronous emulator snapshot.
         terminal.writeInput("\u001B[?1000hhttps://wheel.test/".encodeToByteArray())
         composeRule.waitUntil(5_000) { terminal.getUrls().isNotEmpty() }
+        // The emulator has published the mode. The UI consumes it inside withFrameNanos,
+        // so advance the rendering clock before delivering the single real wheel event.
+        composeRule.mainClock.advanceTimeByFrame()
         composeRule.waitForIdle()
         dispatchMouseWheel(1f)
         composeRule.waitUntil(2_000) { sent.length >= 6 }

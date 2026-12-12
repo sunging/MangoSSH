@@ -73,6 +73,7 @@ internal class ImeInputView(
         }
     },
     private val onHideKeyboard: (View) -> Unit = { SoftwareKeyboardControllerCompat(it).hide() },
+    initialShowIme: Boolean = false,
 ) : View(context) {
 
     init {
@@ -96,7 +97,7 @@ internal class ImeInputView(
             field = value
             if (!value) hideIme()
         }
-    private var pendingShow = false
+    private var pendingShow = initialShowIme
     private var restoreOnWindowFocus = false
     private var lastImeVisible = false
 
@@ -146,7 +147,12 @@ internal class ImeInputView(
 
     private fun dispatchShowRequest() {
         removeCallbacks(showRequest)
-        if (pendingShow && isAttachedToWindow && width > 0 && height > 0 && hasWindowFocus() && requestFocus()) post(showRequest)
+        if (!pendingShow || !imeAllowed || !isAttachedToWindow) return
+        // Android picks the editor as the replacement window gains focus. Waiting until the
+        // window is already focused may make it hide the IME before discovering this view.
+        // Request local focus during attachment/layout, but only show on a focused window.
+        if (!hasFocus() && !requestFocus()) return
+        if (width > 0 && height > 0 && hasWindowFocus()) post(showRequest)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
