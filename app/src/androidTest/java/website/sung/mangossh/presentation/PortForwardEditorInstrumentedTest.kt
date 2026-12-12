@@ -14,6 +14,9 @@ import website.sung.mangossh.domain.AuthenticationMethod
 import website.sung.mangossh.domain.ConnectionProfile
 import website.sung.mangossh.domain.ConnectionProtocol
 import website.sung.mangossh.domain.ConnectionRoute
+import website.sung.mangossh.session.PortForwardCarrier
+import website.sung.mangossh.session.PortForwardRestart
+import website.sung.mangossh.session.localClientAddress
 import website.sung.mangossh.session.PortForwardRuntimePhase
 import website.sung.mangossh.session.PortForwardRuntimeState
 import website.sung.mangossh.session.PortForwardStopOutcome
@@ -40,6 +43,8 @@ class PortForwardEditorInstrumentedTest {
         hosts: List<ConnectionProfile> = listOf(example, example.copy(id = "other", label = "Other")),
         runtime: PortForwardRuntimeState = PortForwardRuntimeState(actual.id, "session", actual, PortForwardRuntimePhase.ACTIVE),
         sessions: () -> List<TerminalSessionState> = { emptyList() },
+        restart: ((PortForwardRestart, EditorSaveOperation) -> Unit)? = null,
+        copy: (PortForwardRuntimeState) -> Unit = {},
         stop: (String, String) -> Unit = { _, _ -> },
     ) {
         compose.setContent { MaterialTheme {
@@ -52,6 +57,8 @@ class PortForwardEditorInstrumentedTest {
                 onRemoveRule = {},
                 onStartRule = { _, _ -> },
                 onStartOnNewConnection = { _, _ -> },
+                onSaveAndRestart = restart,
+                onCopyAddress = copy,
                 onStopRule = stop,
             )
         } }
@@ -133,6 +140,96 @@ class PortForwardEditorInstrumentedTest {
         compose.runOnIdle { org.junit.Assert.assertEquals("session" to actual.id, stopped) }
     }
 
+    @Test fun copyUsesRunningBindingEvenAfterSavingADifferentType() {
+        val live = PortForwardRuntimeState(proxy.id, session.id, proxy, PortForwardRuntimePhase.ACTIVE,
+            boundAddress = "[::1]:4567", carrier = PortForwardCarrier.SSH_SESSION, listenerGeneration = 3)
+        val saved = proxy.copy(type = PortForwardType.REMOTE, bindPort = 9000, destinationHost = "localhost", destinationPort = 80)
+        var copied: String? = null
+        showRunning(proxy, listOf(saved), runtime = live, sessions = { listOf(session) }, copy = { copied = it.localClientAddress() })
+        compose.onNodeWithText(context.getString(R.string.port_forward_bound, live.boundAddress), substring = true).assertExists()
+        compose.onNodeWithText(context.getString(R.string.port_forward_carrier_ssh), substring = true).assertExists()
+        compose.onNodeWithText(context.getString(R.string.forward_copy_address)).performScrollTo().performClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals("[::1]:4567", copied) }
+    }
+
+    @Test fun remoteListenerHasNoLocalCopyAction() {
+        val remote = proxy.copy(type = PortForwardType.REMOTE, destinationHost = "localhost", destinationPort = 80)
+        val runtime = PortForwardRuntimeState(remote.id, session.id, remote, PortForwardRuntimePhase.ACTIVE,
+            boundAddress = "127.0.0.1:1080", carrier = PortForwardCarrier.MOSH_COMPANION)
+        showRunning(remote, listOf(remote), runtime = runtime)
+        compose.onNodeWithText(context.getString(R.string.port_forward_carrier_mosh), substring = true).assertExists()
+        compose.onNodeWithText(context.getString(R.string.forward_copy_address)).assertDoesNotExist()
+    }
+
+    @Test fun backoffShowsTheScheduledTimeAndCancelsTheRightRule() {
+        val at = 1_800_000_012_000L
+        val runtime = PortForwardRuntimeState(proxy.id, session.id, proxy, PortForwardRuntimePhase.RECONNECTING,
+            carrier = PortForwardCarrier.DEDICATED, recovering = true, nextRetryEpochMillis = at)
+        var stopped: Pair<String, String>? = null
+        showRunning(proxy, listOf(proxy), runtime = runtime) { carrier, rule -> stopped = carrier to rule }
+        val displayed = java.text.DateFormat.getTimeInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(at))
+        compose.onNodeWithText(context.getString(R.string.forward_next_retry, displayed)).assertExists()
+        compose.onNodeWithText(context.getString(R.string.ui_own_connection), substring = true).assertExists()
+        compose.onNodeWithText(context.getString(R.string.forward_copy_address)).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.forward_cancel_retry)).performScrollTo().performClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals(session.id to proxy.id, stopped) }
+    }
+
+    // Typing resizes the rule editor. A nested dialog can also hand focus back to
+    // the editor before the keyboard has reached its final position.
+    private fun awaitEditorWindow() {
+        val save = compose.onNodeWithText(context.getString(R.string.common_save))
+        compose.awaitDialogWindow(save)
+        save.assertIsDisplayed()
+    }
+
+    private fun respondToRestart(approve: Boolean) {
+        val restart = compose.onNodeWithTag("forward_save_restart")
+        compose.awaitDialogWindow(restart)
+        restart.assertIsEnabled().assertIsDisplayed().performTouchInput { click() }
+        val action = compose.onNodeWithTag(if (approve) "forward_confirm_restart" else "forward_cancel_restart")
+        compose.awaitDialogWindow(action)
+        compose.onNodeWithText(context.getString(R.string.forward_restart_warning)).assertExists()
+        action.assertIsEnabled().assertIsDisplayed().performTouchInput { click() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("forward_confirm_restart").fetchSemanticsNodes().isEmpty() }
+    }
+
+    private fun searchHosts(query: String) {
+        awaitEditorWindow()
+        compose.onNodeWithTag("forward_host").performScrollTo().assertIsDisplayed().performTouchInput { click() }
+        val search = compose.onNodeWithTag("forward_host_search")
+        compose.awaitDialogWindow(search)
+        search.performTextInput(query)
+        compose.awaitDialogWindow(search)
+    }
+
+    @Test fun restartNeedsConsentAndAFailedWriteKeepsTheDraftForRetry() {
+        val runtime = PortForwardRuntimeState(proxy.id, session.id, proxy, PortForwardRuntimePhase.ACTIVE, listenerGeneration = 7)
+        val submitted = mutableListOf<PortForwardRestart>()
+        showRunning(proxy, listOf(proxy), runtime = runtime, restart = { request, operation ->
+            org.junit.Assert.assertTrue(operation.begin())
+            submitted += request
+            operation.finish(if (submitted.size == 1) uiText(R.string.vault_write_failed) else null)
+        })
+        compose.onNodeWithText(context.getString(R.string.common_edit)).performScrollTo().performClick()
+        compose.onNodeWithTag("forward_bind_address").performScrollTo().performTextReplacement("127.0.0.2")
+        respondToRestart(approve = false)
+        compose.runOnIdle { org.junit.Assert.assertTrue(submitted.isEmpty()) }
+        respondToRestart(approve = true)
+        compose.onNodeWithText(context.getString(R.string.vault_write_failed)).assertExists()
+        compose.onNodeWithTag("forward_bind_address").performScrollTo().assertTextContains("127.0.0.2")
+        compose.runOnIdle {
+            val request = submitted.single()
+            org.junit.Assert.assertEquals(proxy, request.saved)
+            org.junit.Assert.assertEquals(runtime, request.listener)
+            org.junit.Assert.assertEquals(proxy.copy(bindHost = "127.0.0.2"), request.replacement)
+            org.junit.Assert.assertEquals(example, request.target)
+        }
+        respondToRestart(approve = true)
+        compose.onNodeWithTag("forward_bind_address").assertDoesNotExist()
+        compose.runOnIdle { org.junit.Assert.assertEquals(2, submitted.size) }
+    }
+
     @Test fun newRulesPrefillLoopbackAndExplainAllThreeDirections() {
         show()
         compose.onNodeWithTag("forward_bind_address").performScrollTo().assertTextContains("127.0.0.1")
@@ -150,6 +247,7 @@ class PortForwardEditorInstrumentedTest {
         compose.onNodeWithTag("forward_bind_address").performScrollTo().assertTextContains("127.0.0.2")
         compose.onNodeWithTag("forward_destination_address").performScrollTo().assertTextContains("localhost")
             .performTextReplacement("127.0.0.3")
+        awaitEditorWindow()
         compose.onNodeWithTag("forward_type_DYNAMIC").performScrollTo().performClick()
         compose.onNodeWithTag("forward_type_REMOTE").performScrollTo().performClick()
         compose.onNodeWithTag("forward_destination_address").performScrollTo().assertTextContains("127.0.0.3")
@@ -164,11 +262,13 @@ class PortForwardEditorInstrumentedTest {
         compose.onNodeWithTag("forward_host_options").assertDoesNotExist()
         compose.onNodeWithTag("forward_host_option_0").assertDoesNotExist()
         compose.onNodeWithTag("forward_bind_address").performScrollTo().performTextReplacement("127.0.0.3")
-        compose.onNodeWithTag("forward_host").performScrollTo().performClick()
-        compose.onNodeWithTag("forward_host_search").performTextInput("HOST-42.SYNTHETIC.INVALID")
+        searchHosts("HOST-42.SYNTHETIC.INVALID")
         compose.onNodeWithTag("forward_host_option_17").assertDoesNotExist()
-        compose.onNodeWithTag("forward_host_option_42").assertTextContains("test@host-42.synthetic.invalid", substring = true)
-            .performClick()
+        val match = compose.onNodeWithTag("forward_host_option_42")
+        match.assertTextContains("test@host-42.synthetic.invalid", substring = true).performScrollTo()
+        compose.awaitDialogWindow(match)
+        match.assertIsDisplayed().performTouchInput { click() }
+        awaitEditorWindow()
         compose.onNodeWithTag("forward_host_options").assertDoesNotExist()
         compose.onNodeWithTag("forward_bind_address").performScrollTo().assertTextContains("127.0.0.3")
         compose.onNodeWithText(context.getString(R.string.common_save)).performClick()
@@ -182,11 +282,12 @@ class PortForwardEditorInstrumentedTest {
         var saved: PortForwardRule? = null
         show(PortForwardRule("rule", example.id, PortForwardType.LOCAL, "127.0.0.2", 1080, "localhost", 8080),
             listOf(example, example.copy(id = "other", label = "Other"))) { rule, _ -> saved = rule }
-        compose.onNodeWithTag("forward_host").performScrollTo().performClick()
-        compose.onNodeWithTag("forward_host_search").performTextInput("no-matching-synthetic-host")
+        searchHosts("no-matching-synthetic-host")
         compose.onNodeWithText(context.getString(R.string.jump_no_matches)).assertIsDisplayed()
-        compose.onAllNodesWithText(context.getString(R.string.common_cancel))[
-            compose.onAllNodesWithText(context.getString(R.string.common_cancel)).fetchSemanticsNodes().lastIndex].performClick()
+        val cancel = compose.onAllNodesWithText(context.getString(R.string.common_cancel)).onLast()
+        compose.awaitDialogWindow(cancel)
+        cancel.assertIsDisplayed().performTouchInput { click() }
+        awaitEditorWindow()
         compose.onNodeWithTag("forward_host_options").assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.common_save)).performClick()
         compose.runOnIdle { org.junit.Assert.assertEquals(example.id, saved?.profileId) }

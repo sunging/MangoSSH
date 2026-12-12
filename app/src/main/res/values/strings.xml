@@ -84,7 +84,7 @@
     <string name="remote_file_not_a_file">That remote path is a directory, not a file.</string>
     <string name="remote_file_too_large">The selected file exceeds the transfer size limit.</string>
     <string name="remote_file_io_failure">The remote file operation failed.</string>
-    <string name="remote_file_directory_truncated" tools:ignore="PluralsCandidate">Only the first %1$d entries of this directory are shown.</string>
+    <string name="remote_file_directory_truncated" tools:ignore="PluralsCandidate">Partial directory. Filtering, sorting and selection only cover the first %1$d entries.</string>
     <string name="remote_file_local_document_failure">The selected local file or folder could not be opened.</string>
     <string name="remote_file_local_document_write_failure">Cannot open the selected location for writing. Retry and choose Save as, then select Internal storage → Download or another writable folder.</string>
     <string name="remote_file_resume_restarted">This destination cannot be appended to, so the transfer restarted from the beginning.</string>
@@ -254,7 +254,6 @@
     <string name="port_forward_title">%1$s · %2$s</string>
     <string name="preview_full_size">Full size %1$s</string>
     <string name="message_port_forward_incomplete">Port-forward configuration is incomplete.</string>
-    <string name="port_forward_mosh_companion_disconnected">The SSH connection carrying this Mosh port forward disconnected. Start the forward again to reconnect.</string>
     <string name="message_snippet_required">Snippet name and contents cannot be empty.</string>
     <string name="message_key_generated">Generated %1$s.</string>
     <string name="message_key_imported">Imported %1$s.</string>
@@ -475,7 +474,7 @@
     <string name="ui_starting">Starting</string>
     <string name="ui_starting_opens_a_connection_dedicated_to_this_forward_so_no_terminal_is">Starting opens a connection dedicated to this forward, so no terminal is needed first.</string>
     <string name="ui_tailnet_routing_reaches_the_target_through_the_device_s_enabled_tailscal">Tailnet routing reaches the target through the device\'s enabled Tailscale VPN; authentication uses Tailscale SSH.</string>
-    <string name="ui_the_host_and_its_port_forwarding_rules_will_be_permanently_removed_this">The host and its port-forwarding rules will be permanently removed. This cannot be undone.</string>
+    <string name="ui_the_host_and_its_port_forwarding_rules_will_be_permanently_removed_this">The host and its port-forwarding rules will be permanently removed. Local drafts stay encrypted on this device until you delete them or newer drafts replace them.</string>
     <string name="ui_the_pin_is_stored_only_on_this_device_as_a_salted_verifier_and_cannot_be">The PIN is stored only on this device as a salted verifier and cannot be recovered.</string>
     <string name="ui_the_saved_server_key_differs_from_this_connection_continue_only_after_co">The saved server key differs from this connection. Continue only after confirming the server was rebuilt or its key was replaced.</string>
     <string name="ui_this_directory_is_empty">This directory is empty.</string>
@@ -484,7 +483,6 @@
     <string name="ui_this_port_forwarding_rule_will_be_permanently_removed_this_cannot_be_und">This port-forwarding rule will be permanently removed. This cannot be undone.</string>
     <string name="ui_this_private_key_also_requires_its_passphrase">This private key also requires its passphrase.</string>
     <string name="ui_this_snippet_will_be_permanently_removed_and_linked_host_profiles_will_s">This snippet will be permanently removed and linked host profiles will stop running it automatically. This cannot be undone.</string>
-    <string name="ui_transferring">Transferring</string>
     <string name="ui_trust_and_connect">Trust and connect</string>
     <string name="ui_type">Type</string>
     <string name="ui_upload_file">Upload file</string>
@@ -801,7 +799,7 @@
     <string name="editor_draft_show_changes">Show changes</string>
     <string name="editor_drafts_cleared">Editor drafts cleared</string>
     <string name="settings_editor_drafts_title">Editor drafts</string>
-    <string name="settings_editor_drafts_detail">Unsaved remote file edits are stored encrypted on this device and never included in backups.</string>
+    <string name="settings_editor_drafts_detail">Drafts stay encrypted on this device after host removal and are excluded from backups. A copy you save from Local drafts is unencrypted.</string>
     <string name="settings_editor_drafts_clear">Clear editor drafts</string>
     <string name="settings_editor_drafts_confirm">Delete all unsaved editor drafts on this device?</string>
     <string name="transfer_preview_title">Transfer preview</string>
@@ -885,7 +883,7 @@
     <string name="transfer_commit_failed">Final commit failed. The destination may be incomplete. Retry to confirm the destination again.</string>
     <string name="transfer_space_failed">Insufficient staging space. Additional bytes required: %1$d. Clear finished transfers or free storage.</string>
     <string name="transfer_verifying">Verifying…</string>
-    <string name="transfer_committing">Committing… Pause and cancel are unavailable.</string>
+    <string name="transfer_committing">Writing to the destination… Pause and cancel are unavailable.</string>
     <string name="transfer_counts">Transferred %1$d/%2$d · Skipped %3$d · Failed %4$d</string>
     <string name="vault_write_failed">Could not save. Your changes have been kept for retry.</string>
     <string name="vault_invalid">The configuration is invalid. Check the selected keys, hosts and jump chain.</string>

@@ -1,6 +1,5 @@
 package website.sung.mangossh.presentation
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,13 +16,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Search
@@ -33,6 +34,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -40,13 +42,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import website.sung.mangossh.R
 import website.sung.mangossh.data.vault.VaultStatus
+import website.sung.mangossh.domain.HostShortcutPreset
 import website.sung.mangossh.domain.ConnectionProfile
 import website.sung.mangossh.session.SessionKind
 import website.sung.mangossh.session.TerminalSessionPhase
@@ -85,6 +86,10 @@ internal fun HostsScreen(
     onMoveHostToTop: (String) -> Unit,
     endedTerminals: List<website.sung.mangossh.session.EndedTerminalRecord> = emptyList(),
     onClearEnded: () -> Unit = {},
+    favoritesOnly: Boolean = false,
+    presets: Map<String, HostShortcutPreset> = emptyMap(),
+    onSetFavorite: (String, Boolean) -> Unit = { _, _ -> },
+    onSetPreset: (String, HostShortcutPreset) -> Unit = { _, _ -> },
     sessionAttention: Map<String, website.sung.mangossh.session.SessionAttention> = emptyMap(),
 ) {
     // Transfer-only and forwarding-only connections have no shell to open,
@@ -95,43 +100,38 @@ internal fun HostsScreen(
     }
     if (hosts.isEmpty() && visibleSessions.isEmpty() && endedTerminals.isEmpty()) {
         if (hasAnyHost) {
-            NoHostsMatchSearch()
+            NoHostsMatchSearch(favoritesOnly)
         } else {
             EmptyHosts(vaultStatus = vaultStatus)
         }
         return
     }
 
-    // Dragging mutates this local copy immediately for visible feedback; onDragEnd commits the
-    // final order upstream. Resyncing only while not dragging keeps an in-flight drag from being
-    // clobbered by the vault snapshot it is about to produce.
-    val ordered = remember { mutableStateListOf<ConnectionProfile>().apply { addAll(hosts) } }
+    // Only the order is speculative. Card content and actions always use the latest records,
+    // even if a favorite or usage update arrives while the pointer is down.
+    val hostsById = remember(hosts) { hosts.associateBy { it.id } }
+    val sourceIds = remember(hosts) { hosts.map { it.id } }
+    val canReorder = reorderable && !favoritesOnly
+    var orderedIds by remember(sourceIds, canReorder) { mutableStateOf(sourceIds) }
     val listState = rememberLazyListState()
-    val hostIds = remember(hosts) { hosts.mapTo(HashSet()) { it.id } }
     val reorderState = rememberReorderableListState(
         listState = listState,
-        isReorderableKey = { key -> key is String && key in hostIds },
+        isReorderableKey = { key -> canReorder && key is String && key in hostsById },
         onMove = { from, to ->
             val fromIndex = from - headerItemCount(vaultStatus, sessions)
             val toIndex = to - headerItemCount(vaultStatus, sessions)
-            if (fromIndex in ordered.indices && toIndex in ordered.indices) {
-                ordered.add(toIndex, ordered.removeAt(fromIndex))
+            if (fromIndex in orderedIds.indices && toIndex in orderedIds.indices) {
+                orderedIds = orderedIds.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }
             }
         },
         onDragEnd = {
-            val ids = ordered.map { it.id }
-            if (ids != hosts.map { it.id }) onReorderHosts(ids)
+            if (canReorder && orderedIds != sourceIds) onReorderHosts(orderedIds)
         },
-        onDragCancel = {
-            ordered.clear()
-            ordered.addAll(hosts)
-        },
+        onDragCancel = { orderedIds = sourceIds },
     )
-    LaunchedEffect(hosts) {
-        if (reorderState.draggingKey == null) {
-            ordered.clear()
-            ordered.addAll(hosts)
-        }
+    // A changed membership, source order or filter invalidates the gesture's item indices.
+    LaunchedEffect(sourceIds, canReorder) {
+        if (reorderState.draggingKey != null) reorderState.onDragCancel()
     }
 
     LazyColumn(
@@ -174,13 +174,14 @@ internal fun HostsScreen(
                 }
             }
         }
-        itemsIndexed(items = ordered, key = { _, host -> host.id }) { index, host ->
+        itemsIndexed(items = orderedIds, key = { _, id -> id }) { index, id ->
+            val host = hostsById.getValue(id)
             HostCard(
                 host = host,
-                reorderable = reorderable,
+                reorderable = canReorder,
                 isFirst = index == 0,
-                isLast = index == ordered.lastIndex,
-                modifier = if (reorderable) {
+                isLast = index == orderedIds.lastIndex,
+                modifier = if (canReorder) {
                     Modifier
                         .zIndex(if (reorderState.draggingKey == host.id) 1f else 0f)
                         .graphicsLayer { translationY = reorderState.offsetForKey(host.id) }
@@ -188,6 +189,9 @@ internal fun HostsScreen(
                 } else {
                     Modifier
                 },
+                preset = presets[host.id] ?: HostShortcutPreset.GLOBAL,
+                onSetFavorite = { onSetFavorite(host.id, it) },
+                onSetPreset = { onSetPreset(host.id, it) },
                 onConnect = { onConnectHost(host) },
                 onEdit = { onEditHost(host) },
                 onRemove = { onRemoveHost(host.id) },
@@ -259,7 +263,7 @@ private fun EmptyHosts(vaultStatus: VaultStatus) {
 }
 
 @Composable
-private fun NoHostsMatchSearch() {
+private fun NoHostsMatchSearch(favoritesOnly: Boolean) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -274,10 +278,11 @@ private fun NoHostsMatchSearch() {
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(18.dp))
-        Text(stringResource(R.string.ui_no_hosts_match_search), style = MaterialTheme.typography.titleLarge)
+        Text(stringResource(if (favoritesOnly) R.string.host_favorites_empty else R.string.ui_no_hosts_match_search),
+            style = MaterialTheme.typography.titleLarge)
         Spacer(Modifier.height(8.dp))
         Text(
-            text = stringResource(R.string.ui_no_hosts_match_search_hint),
+            text = stringResource(if (favoritesOnly) R.string.host_favorites_help else R.string.ui_no_hosts_match_search_hint),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -300,8 +305,8 @@ internal fun SecurityBanner(vaultStatus: VaultStatus) {
 }
 
 /**
- * A host row: tapping anywhere on the card connects. Every other action — files, edit, manual
- * reordering, remove — lives behind the trailing overflow menu so the card stays compact.
+ * The leading star changes only the favorite flag. Tapping the card connects, and the menu
+ * groups per-host settings, file access and actions on the manual order.
  */
 @Composable
 private fun HostCard(
@@ -309,6 +314,9 @@ private fun HostCard(
     reorderable: Boolean,
     isFirst: Boolean,
     isLast: Boolean,
+    preset: HostShortcutPreset,
+    onSetFavorite: (Boolean) -> Unit,
+    onSetPreset: (HostShortcutPreset) -> Unit,
     onConnect: () -> Unit,
     onEdit: () -> Unit,
     onRemove: () -> Unit,
@@ -318,6 +326,10 @@ private fun HostCard(
     onMoveToTop: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var choosingPreset by remember(host.id) { mutableStateOf(false) }
+    if (choosingPreset) HostPresetDialog(host.label, preset,
+        onChoose = { choosingPreset = false; onSetPreset(it) },
+        onDismiss = { choosingPreset = false })
     var menuExpanded by remember { mutableStateOf(false) }
     Card(
         onClick = onConnect,
@@ -328,20 +340,17 @@ private fun HostCard(
             modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
+            IconToggleButton(checked = host.favorite, onCheckedChange = onSetFavorite,
+                modifier = Modifier.size(48.dp)) {
                 Icon(
-                    imageVector = Icons.Outlined.Dns,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    imageVector = if (host.favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                    contentDescription = stringResource(
+                        if (host.favorite) R.string.host_unstar else R.string.host_star, host.label,
+                    ),
+                    tint = if (host.favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                 )
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(4.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     host.label,
@@ -389,6 +398,11 @@ private fun HostCard(
                         text = { Text(stringResource(R.string.common_edit)) },
                         leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
                         onClick = { menuExpanded = false; onEdit() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.host_shortcut_preset)) },
+                        leadingIcon = { Icon(Icons.Outlined.Keyboard, contentDescription = null) },
+                        onClick = { menuExpanded = false; choosingPreset = true },
                     )
                     if (reorderable) {
                         DropdownMenuItem(

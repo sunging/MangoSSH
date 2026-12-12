@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="host_star">收藏 %1$s</string>
+    <string name="host_unstar">取消收藏 %1$s</string>
+    <string name="host_favorites_only">只看收藏</string>
+    <string name="host_show_all">显示全部主机</string>
+    <string name="host_favorites_empty">没有匹配的收藏</string>
+    <string name="host_favorites_help">清除筛选后点按星标收藏主机，或修改搜索内容。</string>
+    <string name="host_shortcut_preset">快捷栏预设</string>
+    <string name="host_presets_hint">仅用于此设备上的这台主机。行数和显示设置保持不变。</string>
+    <string name="host_preset_global">跟随全局设置</string>
+    <string name="host_preset_global_hint">使用当前自定义按键及其顺序。</string>
+    <string name="host_preset_terminal">常规终端</string>
+    <string name="host_preset_terminal_hint">默认导航键、组合键和标点。</string>
+    <string name="host_preset_editor">文本编辑器</string>
+    <string name="host_preset_editor_hint">Esc、Tab、Home、End、翻页键和 Ctrl+F。</string>
+    <string name="host_preset_shell">交互式命令行</string>
+    <string name="host_preset_shell_hint">用 Ctrl+R 搜索历史，用 Ctrl+C 中断，用 Ctrl+A 和 Ctrl+E 在行首行尾间移动。</string>
+</resources>

@@ -1,0 +1,23 @@
+<resources>
+    <string name="terminal_actions">Terminal actions</string>
+    <string name="terminal_find">Find in terminal</string>
+    <string name="terminal_find_hint">Find text</string>
+    <string name="terminal_find_pending">Searching…</string>
+    <string name="terminal_find_position">%1$d / %2$d</string>
+    <string name="terminal_find_previous">Previous match</string>
+    <string name="terminal_find_next">Next match</string>
+    <string name="terminal_find_close">Close search</string>
+    <string name="terminal_live_bottom">Scroll to bottom</string>
+    <string name="terminal_recent_sessions">Recent sessions</string>
+    <string name="terminal_switch_recent">Switch to last session</string>
+    <string name="terminal_local_shortcuts">Local keyboard shortcuts</string>
+    <string name="terminal_local_unbound">Off</string>
+    <string name="terminal_local_chord">Ctrl+Shift+%1$s</string>
+    <string name="terminal_rows_auto">Auto</string>
+    <plurals name="terminal_rows_auto_hint">
+        <item quantity="one">Use one row if two would leave less than %1$d line for the terminal.</item>
+        <item quantity="other">Use one row when two would leave fewer than %1$d terminal lines.</item>
+    </plurals>
+    <string name="terminal_show_both_rows">Keep two rows for this session</string>
+    <string name="terminal_resume_auto_rows">Resume automatic layout</string>
+</resources>

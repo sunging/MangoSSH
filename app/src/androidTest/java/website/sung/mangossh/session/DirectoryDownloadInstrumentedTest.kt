@@ -268,29 +268,47 @@ class DirectoryDownloadInstrumentedTest {
         }
     }
 
-    /** Returns after the originating sheet regains input focus and the system viewer settles. */
+    /** Keep the same sheet as the focus target, including after the final Back action. */
     private fun returnToTest(transferWindow: View) {
-        repeat(12) {
-            var focused = false
-            instrumentation.runOnMainSync { focused = transferWindow.hasWindowFocus() }
-            if (focused) {
-                instrumentation.waitForIdleSync()
-                automation.waitForIdle(500, 5_000)
-                compose.waitForIdle()
-                return
-            }
-            val root = automation.rootInActiveWindow
-            val inBrowser = root?.let {
-                try { it.packageName?.toString()?.endsWith(".documentsui") == true } finally { it.recycle() }
-            } ?: false
-            if (inBrowser) {
-                // A package snapshot can lag the focus transfer. Settle each Back
-                // before another input so it cannot dismiss the underlying sheet.
-                automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
-                automation.waitForIdle(500, 5_000)
-            } else SystemClock.sleep(150)
+        var attached = false
+        var focused = false
+        var inBrowser = false
+        var backs = 0
+        fun sheetHasFocus() = compose.runOnUiThread {
+            attached = transferWindow.isAttachedToWindow
+            focused = transferWindow.hasWindowFocus()
+            attached && focused
         }
-        fail("The system directory viewer did not return to the test")
+
+        try {
+            // Empty accessibility snapshots during the handoff must not consume the Back budget.
+            // Advance the Compose clock as well so activity-result callbacks can resume.
+            compose.waitUntil(15_000) {
+                if (sheetHasFocus()) {
+                    instrumentation.waitForIdleSync()
+                    automation.waitForIdle(500, 5_000)
+                    compose.waitForIdle()
+                    return@waitUntil sheetHasFocus()
+                }
+                val root = automation.rootInActiveWindow
+                inBrowser = root?.let {
+                    try { it.packageName?.toString()?.endsWith(".documentsui") == true } finally { it.recycle() }
+                } ?: false
+                // The active root can lag focus. Never send Back to the underlying app or an overlay.
+                if (inBrowser && backs < 12 && !sheetHasFocus()) {
+                    backs++
+                    automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+                    automation.waitForIdle(500, 5_000)
+                }
+                false
+            }
+        } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError(
+                "Directory viewer did not return to the original sheet: backs=$backs, " +
+                    "browserActive=$inBrowser, attached=$attached, focused=$focused",
+                failure,
+            )
+        }
     }
 
     /** Callers first establish that the current directory contains only this test's synthetic data. */

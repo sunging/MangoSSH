@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="forward_saved_matches">Saved settings match · %1$s</string>
+    <string name="forward_manual">Start manually</string>
+    <string name="forward_previous">Previous listener · %1$s</string>
+    <string name="forward_next_retry">Next retry around %1$s</string>
+    <string name="forward_cancel_retry">Cancel retry</string>
+    <string name="forward_copy_address">Copy local address</string>
+    <string name="forward_address_copied">Local address copied.</string>
+    <string name="forward_copy_failed">Could not copy the local address.</string>
+    <string name="forward_save_restart">Save and restart</string>
+    <string name="forward_confirm_restart_title">Restart this forward?</string>
+    <string name="forward_restart_warning">After saving, MangoSSH will disconnect current clients and start the new listener. If the new listener cannot start, the new settings will stay saved.</string>
+    <string name="forward_saved_without_restart">Settings saved. The original listener or authorization changed, so the forward was not restarted.</string>
+    <string name="forward_last_binding">Last listener address %1$s</string>
+    <string name="forward_waiting_for_close">Waiting for the previous listener to close</string>
+    <string name="forward_stopping_open">Stopping. Any late listener will be closed when the connection responds.</string>
+</resources>

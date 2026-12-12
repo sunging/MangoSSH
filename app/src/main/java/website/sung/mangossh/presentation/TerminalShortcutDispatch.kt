@@ -66,21 +66,27 @@ internal fun dispatchTerminalShortcut(
     modifierState: TerminalModifierState,
     terminalEmulator: TerminalEmulator,
     behavior: TerminalBehavior,
+    target: TerminalPasteTarget? = null,
     onPaste: () -> Unit,
-) = dispatchTerminalShortcut(
-    action = action,
-    modifierState = modifierState,
-    dispatchKey = { modifiers, key ->
-        terminalEmulator.dispatchConfiguredKey(
-            modifiers,
-            key,
-            behavior.delKeyMode.toTermlib(),
-            behavior.ctrlEnterSendsLineFeed,
-        )
-    },
-    dispatchCharacter = terminalEmulator::dispatchCharacter,
-    onPaste = onPaste,
-)
+) {
+    prepareShortcut(action, modifierState, onPaste) { modifiers ->
+        val generation = target?.currentGeneration()
+        if (target != null && generation == null) return@prepareShortcut
+        terminalEmulator.enqueueKeyBatch(
+            canSend = { target == null || (generation != null && target.isCurrent(generation)) },
+        ) { terminal ->
+            dispatchShortcutKeys(
+                action, modifiers,
+                dispatchKey = { mask, key ->
+                    terminal.dispatchConfiguredKey(
+                        mask, key, behavior.delKeyMode.toTermlib(), behavior.ctrlEnterSendsLineFeed,
+                    )
+                },
+                dispatchCharacter = terminal::dispatchCharacter,
+            )
+        }
+    }
+}
 
 /** Function-based dispatch seam used to verify terminal output without a live JNI emulator. */
 internal fun dispatchTerminalShortcut(
@@ -90,31 +96,39 @@ internal fun dispatchTerminalShortcut(
     dispatchCharacter: (modifiers: Int, codePoint: Int) -> Unit,
     onPaste: () -> Unit,
 ) {
+    prepareShortcut(action, modifierState, onPaste) { modifiers ->
+        dispatchShortcutKeys(action, modifiers, dispatchKey, dispatchCharacter)
+    }
+}
+
+/** Consume one-shot state on the caller before a following key can read or change it. */
+private inline fun prepareShortcut(
+    action: TerminalShortcutAction,
+    modifierState: TerminalModifierState,
+    onPaste: () -> Unit,
+    submit: (Int) -> Unit,
+) {
+    if (action is TerminalShortcutAction.Modifier) {
+        modifierState.toggle(action.modifier)
+        return
+    }
+    val modifiers = modifierState.activeModifiers.modifierMask() or
+        ((action as? TerminalShortcutAction.Chord)?.modifiers?.modifierMask() ?: 0)
+    modifierState.clearTransients()
+    if (action == TerminalShortcutAction.Paste) onPaste() else submit(modifiers)
+}
+
+private fun dispatchShortcutKeys(
+    action: TerminalShortcutAction,
+    modifiers: Int,
+    dispatchKey: (Int, Int) -> Unit,
+    dispatchCharacter: (Int, Int) -> Unit,
+) {
     when (action) {
-        TerminalShortcutAction.Paste -> {
-            onPaste()
-            modifierState.clearTransients()
-        }
-
-        is TerminalShortcutAction.Modifier -> modifierState.toggle(action.modifier)
-        is TerminalShortcutAction.Text -> {
-            dispatchText(dispatchKey, dispatchCharacter, action.value, modifierState.activeModifiers.modifierMask())
-            modifierState.clearTransients()
-        }
-
-        is TerminalShortcutAction.SpecialKey -> {
-            dispatchKey(
-                modifierState.activeModifiers.modifierMask(),
-                action.key.vtermKey(),
-            )
-            modifierState.clearTransients()
-        }
-
-        is TerminalShortcutAction.Chord -> {
-            val modifiers = modifierState.activeModifiers + action.modifiers
-            dispatchShortcutKey(dispatchKey, dispatchCharacter, action.key, modifiers.modifierMask())
-            modifierState.clearTransients()
-        }
+        is TerminalShortcutAction.Text -> dispatchText(dispatchKey, dispatchCharacter, action.value, modifiers)
+        is TerminalShortcutAction.SpecialKey -> dispatchKey(modifiers, action.key.vtermKey())
+        is TerminalShortcutAction.Chord -> dispatchShortcutKey(dispatchKey, dispatchCharacter, action.key, modifiers)
+        is TerminalShortcutAction.Modifier, TerminalShortcutAction.Paste -> error("Local shortcut cannot emit keys")
     }
 }
 

@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// Modified by MangoSSH in 2026 to exchange exact soft wraps with scrollback.
 #include "Terminal.h"
 
 #include <cstring>
@@ -295,7 +296,6 @@ int Terminal::writeInput(const uint8_t* data, size_t length) {
 int Terminal::resize(int rows, int cols) {
     std::scoped_lock lock(mLock);
 
-    // Scrollback callbacks during resize still inspect the old lineinfo array.
     if (mVt) {
         vterm_set_size(mVt, rows, cols);
     }
@@ -575,19 +575,8 @@ int Terminal::termBell(void* user) {
 int Terminal::termSbPushline(int cols, const VTermScreenCell* cells, void* user) {
     auto* term = static_cast<Terminal*>(user);
 
-    // Check if row 1 (the next line after the one being pushed) is a continuation.
-    // If row 1 has continuation=1, it means the line being pushed (row 0) ended with
-    // a soft wrap rather than a hard line break.
-    VTermState* state = vterm_obtain_state(term->mVt);
-    bool softWrapped = false;
-    if (state && term->mRows > 1) {
-        const VTermLineInfo* nextLineInfo = vterm_state_get_lineinfo(state, 1);
-        if (nextLineInfo) {
-            softWrapped = nextLineInfo->continuation != 0;
-        }
-    }
-
-    term->invokePushScrollbackLine(cols, cells, softWrapped);
+    // A shrink can push multiple rows, even from an inactive primary buffer.
+    term->invokePushScrollbackLine(cols, cells, vterm_screen_sb_wraps_next(term->mVts));
     return 1;
 }
 
@@ -887,9 +876,10 @@ int Terminal::invokePopScrollbackLine(int cols, VTermScreenCell* cells) {
     if (!bytes) { argumentError(env, "Invalid scrollback buffer"); return 0; }
     constexpr int capacity = BUFFER_BYTES / CELL_BYTES;
     bool continuation = false;
+    jint result = 0;
     for (int start = 0; start < cols; start += capacity) {
         const int count = std::min(capacity, cols - start);
-        const auto result = env->CallIntMethod(mCallbacks, mPopScrollbackMethod, cols, start, count, buffer.get());
+        result = env->CallIntMethod(mCallbacks, mPopScrollbackMethod, cols, start, count, buffer.get());
         if (env->ExceptionCheck() || !result) return 0;
         for (int i = 0; i < count; ++i) {
             auto& cell = cells[start + i];
@@ -910,7 +900,8 @@ int Terminal::invokePopScrollbackLine(int cols, VTermScreenCell* cells) {
             continuation = cell.width == 2;
         }
     }
-    return 1;
+    // The last chunk reports whether the restored line wraps into the next row.
+    return result;
 }
 
 void Terminal::invokeClearScrollback() {

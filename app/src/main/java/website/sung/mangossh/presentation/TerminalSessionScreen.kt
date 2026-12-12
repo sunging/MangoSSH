@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.graphics.Typeface
 import android.os.Build
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardHide
 import androidx.compose.material.icons.outlined.MonitorHeart
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.WebAsset
@@ -83,11 +85,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -96,6 +101,7 @@ import androidx.compose.ui.input.pointer.isAltPressed
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalConfiguration
@@ -117,6 +123,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import org.connectbot.terminal.Terminal
+import org.connectbot.terminal.TerminalSearchState
 import org.connectbot.terminal.TerminalEmulator
 import website.sung.mangossh.R
 import website.sung.mangossh.session.TerminalClipboardCopy
@@ -126,6 +133,7 @@ import website.sung.mangossh.session.ServerResourceState
 import website.sung.mangossh.domain.TerminalAppearance
 import website.sung.mangossh.domain.TerminalBehavior
 import website.sung.mangossh.domain.TerminalFont
+import website.sung.mangossh.domain.TerminalLocalAction
 import website.sung.mangossh.domain.TerminalShortcutAction
 import website.sung.mangossh.domain.TerminalShortcutBarVisibility
 import website.sung.mangossh.domain.TerminalShortcutConfig
@@ -160,6 +168,10 @@ fun TerminalSessionScreen(
     onWorkspaces: () -> Unit = {},
     onDiagnostics: () -> Unit = {},
     attention: website.sung.mangossh.session.SessionAttention = website.sung.mangossh.session.SessionAttention.NONE,
+    recentSessions: List<TerminalSessionState> = emptyList(),
+    onSwitchSession: (String) -> Unit = {},
+    expandedRows: Boolean = false,
+    onExpandedRowsChange: (Boolean) -> Unit = {},
     hardwareKeyboardAttached: Boolean = LocalConfiguration.current.hasHardwareKeyboardAttached(),
 ) {
     val clipboard = LocalClipboard.current
@@ -171,7 +183,7 @@ fun TerminalSessionScreen(
     val scope = rememberCoroutineScope()
     val screenFocusRequester = remember(session.id) { FocusRequester() }
     val terminalFocusRequester = remember(session.id) { FocusRequester() }
-    val terminalModifierState = remember(session.id) { TerminalModifierState() }
+    val terminalModifierState = remember(session.id, terminalEmulator) { TerminalModifierState() }
     val isOpen = session.phase == TerminalSessionPhase.OPEN
     val isImeVisible = WindowInsets.isImeVisible
     val colorScheme = appearance.colorScheme
@@ -184,12 +196,8 @@ fun TerminalSessionScreen(
     // An OSC 8 destination can differ from its label. Freeze the actual target for this terminal only.
     var linkTarget by remember(session.id, terminalEmulator) { mutableStateOf<String?>(null) }
 
-    // Chrome visibility: immersive hides both bars and the system bars at once; the two
-    // per-element toggles are independent of it so a user can, say, keep the shortcut bar
-    // while hiding just the title bar. They are reachable from two long-press menus: the
-    // title bar's own fullscreen button, and the terminal's text-selection overflow menu —
-    // the latter stays reachable even after the title bar itself is hidden, so it doubles
-    // as the way back.
+    // Immersive hides both bars. Independent toggles are also available in the text-selection
+    // menu, which remains reachable even after the title bar has been hidden.
     var immersive by rememberSaveable(session.id) { mutableStateOf(behavior.startInImmersiveMode) }
     var topBarVisible by rememberSaveable(session.id) { mutableStateOf(true) }
     var shortcutBarVisible by rememberSaveable(session.id) {
@@ -206,17 +214,46 @@ fun TerminalSessionScreen(
             }
         }
     }
+    // Never save terminal output or search text to a Bundle. A different emulator has its own frame.
+    var search by remember(session.id, terminalEmulator) { mutableStateOf<TerminalSearchState?>(null) }
+    var bottomRequest by remember(session.id, terminalEmulator) { mutableIntStateOf(0) }
+    var showRecent by remember(session.id) { mutableStateOf(false) }
+    val searching = search != null
+    val openSearch: () -> Unit = {
+        terminalModifierState.clearTransients()
+        if (isOpen) showSoftKeyboard = isImeVisible
+        search = TerminalSearchState()
+    }
+    val returnToBottom: () -> Unit = {
+        search = null
+        bottomRequest++
+    }
+    BackHandler(enabled = searching) { search = null }
+    LaunchedEffect(recentSessions.isEmpty()) {
+        if (recentSessions.isEmpty()) showRecent = false
+    }
     var chromeMenuExpanded by remember(session.id) { mutableStateOf(false) }
     // A short window above the opening keyboard hides the title bar and merges shortcut
-    // rows until the keyboard starts to close. Landscape always uses a single shortcut
-    // row to leave more height for the terminal, regardless of keyboard visibility.
+    // rows until the keyboard starts to close. Fixed layouts also fold in landscape.
+    // Auto mode uses actual remaining height in both orientations.
     val density = LocalDensity.current
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val keyboardHeight = with(density) { WindowInsets.imeAnimationTarget.getBottom(density).toDp() }
     val compactForKeyboard = keyboardHeight > 0.dp &&
         LocalWindowInfo.current.containerDpSize.height - keyboardHeight < COMPACT_KEYBOARD_MIN_HEIGHT
-    val showTopBar = topBarVisible && !immersive && !compactForKeyboard
-    val showShortcutBar = shortcutBarVisible && !immersive
+    val showTopBar = topBarVisible && !immersive && !compactForKeyboard && !searching
+    val showShortcutBar = shortcutBarVisible && !immersive && !searching
+    var contentHeightPx by remember { mutableIntStateOf(0) }
+    var titleHeightPx by remember { mutableIntStateOf(0) }
+    var cellHeightPx by remember(terminalEmulator) { mutableIntStateOf(0) }
+    val singleRow = compactTerminalRows(
+        autoCompact = shortcutConfig.autoCompact,
+        expanded = expandedRows,
+        legacyCompact = isLandscape || compactForKeyboard,
+        availablePx = contentHeightPx - if (showTopBar) titleHeightPx else 0,
+        twoRowBarPx = density.twoRowShortcutHeightPx(),
+        cellHeightPx = cellHeightPx,
+    )
 
     // The floating exit-immersive button fades to a low alpha after a few idle seconds so
     // it doesn't linger over live terminal output, but stays tappable at any alpha.
@@ -286,6 +323,20 @@ fun TerminalSessionScreen(
 
     val handleHostKey: (KeyEvent) -> Boolean = hostKey@{ event ->
         val nativeEvent = event.nativeKeyEvent
+        if (searching) return@hostKey false
+        val local = terminalLocalAction(behavior.localShortcuts, nativeEvent.keyCode, nativeEvent.metaState) {
+            nativeEvent.getUnicodeChar(0)
+        }
+        if (local != null) {
+            if (event.type == KeyEventType.KeyDown && nativeEvent.repeatCount == 0 && !nativeEvent.isCanceled) {
+                when (local) {
+                    TerminalLocalAction.SEARCH -> openSearch()
+                    TerminalLocalAction.BOTTOM -> returnToBottom()
+                    TerminalLocalAction.RECENT -> recentSessions.firstOrNull()?.let { onSwitchSession(it.id) }
+                }
+            }
+            return@hostKey true
+        }
         // Zoom inspects physical KeyEvent modifiers only (ignoring shortcut-bar sticky modifiers)
         // and works regardless of session phase. Consuming both KeyDown and KeyUp keeps volume
         // keys from triggering the system volume overlay when enabled.
@@ -334,13 +385,13 @@ fun TerminalSessionScreen(
     // While the session is not open, Terminal mounts no focus target of its own.
     // Keep focus on the screen root so keyboard and opt-in volume-key zoom still work
     // while connecting or reviewing output after disconnect.
-    LaunchedEffect(session.id, isOpen) {
-        if (!isOpen) {
+    LaunchedEffect(session.id, isOpen, searching) {
+        if (!isOpen && !searching) {
             runCatching { screenFocusRequester.requestFocus() }
         }
     }
 
-    DisposableEffect(session.id) {
+    DisposableEffect(terminalModifierState) {
         onDispose(terminalModifierState::clearTransients)
     }
 
@@ -459,18 +510,25 @@ fun TerminalSessionScreen(
                             base.windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
                         }
                     }
+                    .onSizeChanged { contentHeightPx = it.height }
+                    .onPreviewKeyEvent { event ->
+                        if (!searching || event.key != Key.Escape) return@onPreviewKeyEvent false
+                        if (event.type == KeyEventType.KeyDown) search = null
+                        true
+                    }
                     // Catch an Esc that bubbled up unconsumed because focus was on the top bar
                     // or the shortcut chips rather than the terminal, before the platform can
                     // turn it into Back/Menu/Home. Down dispatches the key; both edges are
                     // consumed so no fallback is synthesized.
                     .onKeyEvent { event ->
-                        if (consumesUnhandledEscape(event.nativeKeyEvent.keyCode, isOpen)) {
+                        if (consumesUnhandledEscape(event.nativeKeyEvent.keyCode, isOpen && !searching)) {
                             if (event.type == KeyEventType.KeyDown) {
                                 dispatchTerminalShortcut(
                                     action = TerminalShortcutAction.SpecialKey(TerminalSpecialKey.ESCAPE),
                                     modifierState = terminalModifierState,
                                     terminalEmulator = terminalEmulator,
                                     behavior = behavior,
+                                    target = pasteTarget,
                                     onPaste = pasteFromClipboard,
                                 )
                             }
@@ -480,10 +538,14 @@ fun TerminalSessionScreen(
                     .focusRequester(screenFocusRequester)
                     .focusable(),
             ) {
+                search?.let { active ->
+                    TerminalFindBar(search = active, onBottom = returnToBottom, onClose = { search = null })
+                }
                 if (showTopBar) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .onSizeChanged { titleHeightPx = it.height }
                             .testTag("terminal_title_bar")
                             // The background is drawn outside the inset padding so it extends
                             // into the status bar, making the bar read as one continuous
@@ -549,32 +611,33 @@ fun TerminalSessionScreen(
                                 modifier = Modifier.size(20.dp),
                             )
                         }
+                        // Keep long-press for users who already know it. The adjacent menu also
+                        // exposes search, session switching and layout choices with a single tap.
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("terminal_immersive_toggle")
+                                .clip(CircleShape)
+                                .combinedClickable(
+                                    onClick = { immersive = !immersive },
+                                    onLongClick = { chromeMenuExpanded = true },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (immersive) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
+                                contentDescription = stringResource(
+                                    if (immersive) R.string.terminal_exit_immersive_mode else R.string.terminal_enter_immersive_mode,
+                                ),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                         Box {
-                            // IconButton has no onLongClick, so this button is a plain clickable
-                            // Box instead: a tap toggles immersive mode, a long press opens a
-                            // menu to show/hide the title and shortcut bars independently, or
-                            // reset a pinch-to-zoom result. The same two bar toggles are also
-                            // reachable from the terminal's text-selection menu (see the
-                            // Terminal() call below), which stays reachable even once this bar
-                            // is hidden.
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .testTag("terminal_immersive_toggle")
-                                    .clip(CircleShape)
-                                    .combinedClickable(
-                                        onClick = { immersive = !immersive },
-                                        onLongClick = { chromeMenuExpanded = true },
-                                    ),
-                                contentAlignment = Alignment.Center,
+                            IconButton(
+                                onClick = { chromeMenuExpanded = true },
+                                modifier = Modifier.size(40.dp).testTag("terminal_actions"),
                             ) {
-                                Icon(
-                                    imageVector = if (immersive) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
-                                    contentDescription = stringResource(
-                                        if (immersive) R.string.terminal_exit_immersive_mode else R.string.terminal_enter_immersive_mode,
-                                    ),
-                                    modifier = Modifier.size(20.dp),
-                                )
+                                Icon(Icons.Outlined.MoreVert, stringResource(R.string.terminal_actions), Modifier.size(20.dp))
                             }
                             TerminalChromeMenu(
                                 expanded = chromeMenuExpanded,
@@ -625,6 +688,17 @@ fun TerminalSessionScreen(
                                         chromeMenuExpanded = false
                                     },
                                 )
+                                TerminalWorkflowMenuItems(
+                                    prefix = "terminal_menu",
+                                    hasOtherSessions = recentSessions.isNotEmpty(),
+                                    autoCompact = shortcutConfig.autoCompact && showShortcutBar,
+                                    expanded = expandedRows,
+                                    onSearch = openSearch,
+                                    onBottom = returnToBottom,
+                                    onRecent = { showRecent = true },
+                                    onToggleRows = { onExpandedRowsChange(!expandedRows) },
+                                    dismiss = { chromeMenuExpanded = false },
+                                )
                             }
                         }
                     }
@@ -673,18 +747,21 @@ fun TerminalSessionScreen(
                             foregroundColor = Color(colorScheme.cursorArgb),
                             selectionBackgroundColor = Color(colorScheme.selectionBackgroundArgb),
                             selectionForegroundColor = Color(colorScheme.selectionForegroundArgb),
-                            keyboardEnabled = isOpen,
+                            keyboardEnabled = isOpen && !searching,
+                            searchState = search,
+                            scrollToBottomRequest = bottomRequest,
+                            onCellHeightChanged = { cellHeightPx = it },
                             showSoftKeyboard = showSoftKeyboard,
                             focusRequester = terminalFocusRequester,
                             modifierManager = terminalModifierState,
                             onTerminalTap = {
-                                if (isOpen && !isImeVisible) {
+                                if (isOpen && !searching && !isImeVisible) {
                                     terminalFocusRequester.requestFocus()
                                     keyboardShowRequest += 1
                                 }
                             },
                             onHyperlinkClick = { linkTarget = it },
-                            onPasteRequest = pasteFromClipboard,
+                            onPasteRequest = pasteFromClipboard.takeUnless { searching },
                             onInterceptKey = handleHostKey,
                             rightAltMode = behavior.rightAltMode.toTermlib(),
                             delKeyMode = behavior.delKeyMode.toTermlib(),
@@ -709,6 +786,17 @@ fun TerminalSessionScreen(
                                         shortcutBarVisible = shown
                                         dismiss()
                                     },
+                                )
+                                TerminalWorkflowMenuItems(
+                                    prefix = "terminal_selection_menu",
+                                    hasOtherSessions = recentSessions.isNotEmpty(),
+                                    autoCompact = shortcutConfig.autoCompact && showShortcutBar,
+                                    expanded = expandedRows,
+                                    onSearch = openSearch,
+                                    onBottom = returnToBottom,
+                                    onRecent = { showRecent = true },
+                                    onToggleRows = { onExpandedRowsChange(!expandedRows) },
+                                    dismiss = dismiss,
                                 )
                             },
                         )
@@ -748,14 +836,14 @@ fun TerminalSessionScreen(
                             enabled = isOpen,
                             config = shortcutConfig,
                             activeModifiers = terminalModifierState.activeModifiers,
-                            singleRow = isLandscape || compactForKeyboard,
+                            singleRow = singleRow,
                             onAction = { item ->
-                                dispatchTerminalShortcut(item.action, terminalModifierState, terminalEmulator, behavior, pasteFromClipboard)
+                                dispatchTerminalShortcut(item.action, terminalModifierState, terminalEmulator, behavior, pasteTarget, pasteFromClipboard)
                             },
                             onStartRepeat = { item ->
                                 val repeatedAction = captureTerminalShortcutRepeat(item.action, terminalModifierState)
                                 val dispatch: () -> Unit = {
-                                    dispatchTerminalShortcut(repeatedAction, terminalModifierState, terminalEmulator, behavior, pasteFromClipboard)
+                                    dispatchTerminalShortcut(repeatedAction, terminalModifierState, terminalEmulator, behavior, pasteTarget, pasteFromClipboard)
                                 }
                                 dispatch
                             },
@@ -765,6 +853,16 @@ fun TerminalSessionScreen(
             }
         }
 
+        if (showRecent && recentSessions.isNotEmpty()) {
+            RecentTerminalsDialog(
+                sessions = recentSessions,
+                onSelect = { id ->
+                    showRecent = false
+                    onSwitchSession(id)
+                },
+                onDismiss = { showRecent = false },
+            )
+        }
         linkTarget?.let { target ->
             TerminalHyperlinkDialog(
                 target = target,

@@ -38,12 +38,18 @@ import website.sung.mangossh.data.sync.WebDavClient
 import website.sung.mangossh.data.vault.BackupFailure
 import website.sung.mangossh.data.vault.WebDavConfig
 import website.sung.mangossh.data.vault.PortForwardRule
+import website.sung.mangossh.session.PortForwardRestart
+import website.sung.mangossh.session.PortForwardRuntimeState
+import website.sung.mangossh.session.localClientAddress
+import website.sung.mangossh.session.ownsListener
 import website.sung.mangossh.data.vault.CommandSnippet
 import website.sung.mangossh.domain.AppThemeMode
 import website.sung.mangossh.domain.ConnectionProfile
 import website.sung.mangossh.domain.ConnectionProfileDraft
 import website.sung.mangossh.domain.HostSortMode
-import website.sung.mangossh.domain.matchesHostQuery
+import website.sung.mangossh.domain.HostShortcutPreset
+import website.sung.mangossh.domain.canReorder
+import website.sung.mangossh.domain.visibleInHostList
 import website.sung.mangossh.domain.TerminalAppearance
 import website.sung.mangossh.domain.TerminalCustomColors
 import website.sung.mangossh.domain.TerminalDelKeyMode
@@ -51,6 +57,7 @@ import website.sung.mangossh.domain.TerminalFont
 import website.sung.mangossh.domain.TerminalPasteConfirmationMode
 import website.sung.mangossh.domain.TerminalRightAltMode
 import website.sung.mangossh.domain.SshTerminalType
+import website.sung.mangossh.domain.TerminalLocalAction
 import website.sung.mangossh.domain.TerminalShortcutBarVisibility
 import website.sung.mangossh.domain.TerminalShortcutConfig
 import website.sung.mangossh.domain.TerminalThemeId
@@ -169,6 +176,18 @@ class MangoSshViewModel @JvmOverloads constructor(
     )
     private val hostListPreferencesStore = runtime.hostListPreferences
 
+    private val _favoritesOnly = MutableStateFlow(false)
+    internal val favoritesOnly = _favoritesOnly.asStateFlow()
+    internal val hostPresets = terminalShortcutStore.presetsFor(
+        ids = combine(vault.snapshot, vault.status) { snapshot, status ->
+            if (status is website.sung.mangossh.data.vault.VaultStatus.Ready) snapshot.profiles.map { it.id } else null
+        },
+        canForgetMissing = { ids ->
+            vault.status.value is website.sung.mangossh.data.vault.VaultStatus.Ready &&
+                vault.snapshot.value.profiles.map { it.id } == ids
+        },
+    ).stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
     private val _hostQuery = MutableStateFlow("")
 
     /** Free-text filter applied only to the host list screen, never to other pickers of it. */
@@ -187,13 +206,13 @@ class MangoSshViewModel @JvmOverloads constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Hosts shown on the host list screen after the search filter is applied. */
-    val visibleHosts = combine(hosts, _hostQuery) { list, query ->
-        list.filter { it.matchesHostQuery(query) }
+    val visibleHosts = combine(hosts, _hostQuery, _favoritesOnly) { list, query, favorites ->
+        list.visibleInHostList(query, favorites)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Drag-to-reorder and the move/move-to-top menu items only make sense in manual, unfiltered order. */
-    val hostsReorderable = combine(hostSortMode, _hostQuery) { mode, query ->
-        mode == HostSortMode.MANUAL && query.isBlank()
+    val hostsReorderable = combine(hostSortMode, _hostQuery, _favoritesOnly) { mode, query, favorites ->
+        mode.canReorder(query, favorites)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     val vaultStatus = vault.status
@@ -252,6 +271,16 @@ class MangoSshViewModel @JvmOverloads constructor(
             else -> profile.copy(startupSnippetId = null)
         })
     }
+    private val _terminalVisits = MutableStateFlow(TerminalVisits())
+    internal val terminalVisits = _terminalVisits.asStateFlow()
+
+    /** A temporary two-row override lives across screen changes until this session ends. */
+    internal fun expandTerminalRows(id: String, expanded: Boolean) {
+        if (sessions.value.any { it.id == id && it.canSwitchToTerminal() }) {
+            _terminalVisits.update { it.expand(id, expanded) }
+        }
+    }
+
     val sessions = sessionController.sessions
     val activePortForwards = sessionController.portForwards
     val scpTransfers = sessionController.scpTransfers
@@ -263,10 +292,14 @@ class MangoSshViewModel @JvmOverloads constructor(
     /** Responds to a one-use preview; the manager rejects stale task identities. */
     fun decideRemoteOperation(id: String, decision: website.sung.mangossh.session.RemoteOperationDecision) = sessionController.decideRemoteOperation(id, decision)
 
-    /** Selection is local to the displayed directory; the clipboard survives directory navigation. */
-    fun selectRemotePath(path: String) = remoteBrowserCoordinator.selectPath(path)
-    /** Selects only entries actually present in the current listing. */
-    fun selectAllRemotePaths() = remoteBrowserCoordinator.selectAllPaths()
+    /** Applies local sorting and filters to the listing the user inspected. */
+    internal fun changeRemoteListing(source: RemoteBrowserUiState, options: RemoteListingOptions) =
+        remoteBrowserCoordinator.changeListing(source, options)
+
+    internal fun selectRemotePath(source: RemoteBrowserUiState, path: String) =
+        remoteBrowserCoordinator.selectPath(source, path)
+
+    internal fun selectAllRemotePaths(source: RemoteBrowserUiState) = remoteBrowserCoordinator.selectAllPaths(source)
     /** Leaves selection mode without touching the connection-local clipboard. */
     fun clearRemoteSelection() = remoteBrowserCoordinator.clearSelection()
     /** Copies intent and paths, never file contents, into the current browser clipboard. */
@@ -385,11 +418,37 @@ class MangoSshViewModel @JvmOverloads constructor(
             viewModelScope, runtime.remoteDrafts, sessionController::readEditableText, sessionController::saveEditableText,
             canOpen = { sessionId -> !_appLocked.value && remoteBrowser.value?.sessionId == sessionId },
             onOpenFailed = { _userMessage.value = uiText(R.string.editor_failure) },
+            sessionLabel = { id -> sessions.value.firstOrNull { it.id == id }?.title },
+            accessGeneration = { runtime.accessState.generation.takeUnless { _appLocked.value } },
+            legacyProfileMatches = { host ->
+                vault.snapshot.value.profiles.any {
+                    it.id == host.profileId && it.hostname == host.hostname && it.port == host.port &&
+                        it.username == host.username && it.route == host.route && it.jumpProfileIds == host.jumpProfileIds
+                }
+            },
             verifiedIdentity = sessionController::verifiedDraftIdentity,
             onSaved = ::remoteEditorSaved,
         )
     }
     internal val remoteEditor get() = remoteEditorCoordinator.state
+
+    /** Only already-open, verified sessions may receive an explicit inbox handoff. */
+    internal val draftInbox by lazy {
+        DraftInboxCoordinator(viewModelScope, runtime.remoteDrafts, runtime.accessState,
+            sessions = {
+                sessions.value.filter {
+                    it.phase == website.sung.mangossh.session.TerminalSessionPhase.OPEN &&
+                        it.kind != website.sung.mangossh.session.SessionKind.PORT_FORWARD
+                }.mapNotNull { session ->
+                    sessionController.verifiedDraftIdentity(session.id)?.let { session.id to it }
+                }
+            },
+            openEditor = remoteEditorCoordinator::openFromInbox,
+            openOutput = { uri -> getApplication<Application>().contentResolver.openOutputStream(uri, "wt") },
+            authorizeExport = { cancelled, approved ->
+                if (authorizeSensitive(onCancelled = cancelled, action = approved)) approved()
+            })
+    }
 
     fun editRemoteText(path: String) {
         val browser = remoteBrowser.value ?: return
@@ -402,7 +461,11 @@ class MangoSshViewModel @JvmOverloads constructor(
     internal fun discardAndCloseRemoteEditor() = remoteEditorCoordinator.close(discardConfirmed = true, keepSavedDraft = false)
     internal fun keepDraftAndCloseRemoteEditor() = remoteEditorCoordinator.close(discardConfirmed = false, keepSavedDraft = true)
     fun reloadRemoteEditor() = remoteEditorCoordinator.reload()
+    internal fun confirmLegacyDraft(request: LegacyDraftConfirmation) = remoteEditorCoordinator.confirmLegacy(request)
+    internal fun dismissLegacyDraft() = remoteEditorCoordinator.dismissLegacy()
     fun restoreRemoteDraft() = remoteEditorCoordinator.restore()
+    internal fun deleteDamagedDraft(revision: website.sung.mangossh.data.drafts.DamagedDraftRevision) =
+        remoteEditorCoordinator.deleteDamaged(revision)
     fun discardRemoteDraft() = remoteEditorCoordinator.discardRecovered()
     fun reviewRemoteSave() = remoteEditorCoordinator.review()
     fun dismissRemoteReview() = remoteEditorCoordinator.dismissReview()
@@ -416,13 +479,14 @@ class MangoSshViewModel @JvmOverloads constructor(
     }
 
     private fun onAppLocked() {
+        draftInbox.close()
         remoteEditorCoordinator.onLocked()
         backupCoordinator.cancel()
     }
 
     /** Removes every stored editor draft on this device. */
     fun clearEditorDrafts() = remoteEditorCoordinator.clearDrafts {
-        _userMessage.value = uiText(R.string.editor_drafts_cleared)
+        _userMessage.value = uiText(if (it) R.string.editor_drafts_cleared else R.string.draft_action_failed)
     }
 
     private val remoteBrowserCoordinator = RemoteBrowserCoordinator(
@@ -482,6 +546,7 @@ class MangoSshViewModel @JvmOverloads constructor(
             sessionEndedEvents.collect { event ->
                 remoteBrowserCoordinator.handleSessionEnded(event)
                 remoteEditorCoordinator.onDisconnect(event.sessionId)
+                _terminalVisits.update { it.forget(event.sessionId) }
                 clearSessionTerminalFontSize(event.sessionId)
             }
         }
@@ -540,7 +605,7 @@ class MangoSshViewModel @JvmOverloads constructor(
     fun removeHost(id: String) {
         viewModelScope.launch {
             val removed = sessionController.removeProfile(id)
-            if (removed == website.sung.mangossh.data.vault.VaultMutationResult.Success) remoteEditorCoordinator.deleteProfile(id)
+            if (removed == website.sung.mangossh.data.vault.VaultMutationResult.Success) terminalShortcutStore.removeProfile(id)
             _userMessage.value = mutationError(removed)
         }
     }
@@ -557,12 +622,38 @@ class MangoSshViewModel @JvmOverloads constructor(
         _hostQuery.value = ""
     }
 
+    /** Changing the home filter does not affect the selected sort order or any profile picker. */
+    internal fun setFavoritesOnly(value: Boolean) { _favoritesOnly.value = value }
+
+    internal fun setHostFavorite(id: String, favorite: Boolean) {
+        val access = runtime.accessState
+        if (access.locked.value) return
+        val generation = access.generation
+        viewModelScope.launch {
+            val result = vault.setFavorite(id, favorite) { !access.locked.value && access.generation == generation }
+            if (access.generation == generation) mutationError(result)?.let { _userMessage.value = it }
+        }
+    }
+
+    internal fun setHostPreset(id: String, preset: HostShortcutPreset) {
+        val access = runtime.accessState
+        if (access.locked.value) return
+        val generation = access.generation
+        viewModelScope.launch {
+            terminalShortcutStore.setPreset(id, preset) {
+                !access.locked.value && access.generation == generation && vault.snapshot.value.profiles.any { it.id == id }
+            }
+        }
+    }
+
     fun setHostSortMode(mode: HostSortMode) {
         hostListPreferencesStore.setSortMode(mode)
     }
 
-    /** Persists a manual drag or menu reorder; [orderedIds] need not include every host. */
+    /** Accept only a complete manual order. Stale or filtered lists cannot reorder the vault. */
     fun reorderHosts(orderedIds: List<String>) {
+        if (!hostSortMode.value.canReorder(_hostQuery.value, _favoritesOnly.value)) return
+        if (orderedIds.size != hosts.value.size || orderedIds.toSet() != hosts.value.mapTo(hashSetOf()) { it.id }) return
         viewModelScope.launch { vault.reorderProfiles(orderedIds) }
     }
 
@@ -714,6 +805,11 @@ class MangoSshViewModel @JvmOverloads constructor(
         terminalBehaviorStore.setShortcutBarVisibility(visibility)
     }
 
+    /** Updates the optional local shortcut without touching toolbar macros or remote input. */
+    fun setTerminalLocalShortcut(action: TerminalLocalAction, letter: Char?) {
+        terminalBehaviorStore.setLocalShortcut(action, letter)
+    }
+
     /** Applies immediately to the terminal currently on screen. */
     fun setTerminalVolumeKeysAdjustFontSize(enabled: Boolean) {
         terminalBehaviorStore.setVolumeKeysAdjustFontSize(enabled)
@@ -779,16 +875,59 @@ class MangoSshViewModel @JvmOverloads constructor(
     /** Maps a lifecycle event to resource-backed wording, keeping orderly exits silent. */
     fun sessionEndMessage(event: SessionEndedEvent): UiText? = resolveSessionEndMessage(event)
 
-    fun savePortForward(rule: PortForwardRule, operation: EditorSaveOperation = EditorSaveOperation()) {
-        if (!operation.begin()) return
+    private fun beginForwardSave(rule: PortForwardRule, operation: EditorSaveOperation): Boolean {
+        if (!operation.begin()) return false
         val isDestinationValid = rule.type == website.sung.mangossh.data.vault.PortForwardType.DYNAMIC ||
             (!rule.destinationHost.isNullOrBlank() && rule.destinationPort in 1..65535)
         if (rule.bindPort !in 1..65535 || !isDestinationValid) {
             operation.finish(uiText(R.string.message_port_forward_incomplete))
-            return
+            return false
         }
+        return true
+    }
+
+    /** A normal save preserves the current listener and its clients. */
+    fun savePortForward(rule: PortForwardRule, operation: EditorSaveOperation = EditorSaveOperation()) {
+        if (!beginForwardSave(rule, operation)) return
         viewModelScope.launch {
             operation.finish(mutationError(vault.upsertPortForward(rule)))
+        }
+    }
+
+    /** Authorize the selected destination before either writing or interrupting the old listener. */
+    internal fun saveAndRestartPortForward(request: PortForwardRestart, operation: EditorSaveOperation) {
+        if (!beginForwardSave(request.replacement, operation)) return
+        val generation = runtime.accessState.generation
+        fun allowed() = operation.pending && !runtime.accessState.locked.value && generation == runtime.accessState.generation
+        fun persist() {
+            if (!allowed()) {
+                operation.finish(uiText(R.string.editor_save_cancelled))
+                return
+            }
+            viewModelScope.launch {
+                val result = sessionController.saveAndRestartPortForward(request, ::allowed)
+                if (!operation.pending) return@launch
+                operation.finish(mutationError(result.mutation))
+                if (result.mutation.isSuccess && !result.restartRequested) {
+                    _userMessage.value = uiText(R.string.forward_saved_without_restart)
+                }
+            }
+        }
+        if (authorizeSensitive(request.target.requireReauthentication, onCancelled = operation::cancel) { persist() }) persist()
+    }
+
+    /** Copy only the phone endpoint of the listener that is still active when the user taps. */
+    internal fun copyForwardAddress(listener: PortForwardRuntimeState) {
+        if (runtime.accessState.locked.value) return
+        val address = activePortForwards.value.firstOrNull { it.ownsListener(listener) }?.localClientAddress() ?: return
+        val context = getApplication<Application>()
+        val clip = ClipData.newPlainText(context.getString(R.string.forward_copy_address), address)
+        clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+        try {
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+            if (android.os.Build.VERSION.SDK_INT < 33) _userMessage.value = uiText(R.string.forward_address_copied)
+        } catch (_: RuntimeException) {
+            _userMessage.value = uiText(R.string.forward_copy_failed)
         }
     }
 
@@ -1278,7 +1417,12 @@ class MangoSshViewModel @JvmOverloads constructor(
     fun evaluateAutoLock(nowElapsedMillis: Long = SystemClock.elapsedRealtime()) = appLockCoordinator.evaluateAutoLock(nowElapsedMillis)
 
     /** Mirrors actual screen visibility without pausing protocol processing. */
-    fun setVisibleTerminal(sessionId: String?) = sessionController.setVisibleTerminal(sessionId)
+    fun setVisibleTerminal(sessionId: String?) {
+        sessionController.setVisibleTerminal(sessionId)
+        if (sessionId != null && sessions.value.any { it.id == sessionId && it.canSwitchToTerminal() }) {
+            _terminalVisits.update { it.visit(sessionId) }
+        }
+    }
     fun unlockWithPin(pin: String) = appLockCoordinator.unlockWithPin(pin)
 
     fun checkForUpdates() = updateManager.checkNow()
@@ -1307,6 +1451,7 @@ class MangoSshViewModel @JvmOverloads constructor(
     fun releasePageUrl(): String? = updateManager.releasePageUrl()
 
     override fun onCleared() {
+        draftInbox.close()
         backupCoordinator.cancel()
         updateManager.close()
     }

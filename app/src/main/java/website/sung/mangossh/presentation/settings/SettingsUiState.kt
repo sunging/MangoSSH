@@ -20,6 +20,7 @@ import website.sung.mangossh.domain.TerminalDelKeyMode
 import website.sung.mangossh.domain.TerminalFont
 import website.sung.mangossh.domain.TerminalPasteConfirmationMode
 import website.sung.mangossh.domain.TerminalRightAltMode
+import website.sung.mangossh.domain.TerminalLocalAction
 import website.sung.mangossh.domain.TerminalShortcutBarVisibility
 import website.sung.mangossh.domain.TerminalShortcutConfig
 import website.sung.mangossh.domain.TerminalThemeId
@@ -166,6 +167,7 @@ internal data class ShortcutSettingsCallbacks(
     val onSetCtrlEnterSendsLineFeed: (Boolean) -> Unit,
     val onSetShortcutBarVisibility: (TerminalShortcutBarVisibility) -> Unit = {},
     val onSetVolumeKeysAdjustFontSize: (Boolean) -> Unit = {},
+    val onSetLocalShortcut: (TerminalLocalAction, Char?) -> Unit = { _, _ -> },
 )
 
 @Immutable

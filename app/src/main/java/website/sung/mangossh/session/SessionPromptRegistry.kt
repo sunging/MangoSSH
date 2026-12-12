@@ -61,7 +61,7 @@ internal class SessionPromptRegistry {
     /** Releases every waiter, for controller-wide shutdown. */
     fun cancelAll(): Int {
         var released = 0
-        waiters.keys.toList().forEach { requestId ->
+        waiters.keys.snapshotForCleanup().forEach { requestId ->
             if (waiters.remove(requestId)?.answer?.complete(null) == true) released++
         }
         return released

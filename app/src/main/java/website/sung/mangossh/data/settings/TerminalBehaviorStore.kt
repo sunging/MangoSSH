@@ -9,6 +9,7 @@ import website.sung.mangossh.domain.TerminalBehavior
 import website.sung.mangossh.domain.TerminalDelKeyMode
 import website.sung.mangossh.domain.TerminalPasteConfirmationMode
 import website.sung.mangossh.domain.TerminalRightAltMode
+import website.sung.mangossh.domain.TerminalLocalAction
 import website.sung.mangossh.domain.TerminalShortcutBarVisibility
 
 /**
@@ -61,6 +62,12 @@ class TerminalBehaviorStore(context: Context) {
     fun setVolumeKeysAdjustFontSize(enabled: Boolean) =
         update { it.copy(volumeKeysAdjustFontSize = enabled) }
 
+    /** Binds a local action to Ctrl+Shift and [letter], or restores remote handling with null. */
+    fun setLocalShortcut(action: TerminalLocalAction, letter: Char?) = update { behavior ->
+        val remaining = behavior.localShortcuts - action
+        behavior.copy(localShortcuts = if (letter == null) remaining else remaining + (action to letter))
+    }
+
     private fun update(transform: (TerminalBehavior) -> TerminalBehavior) {
         val next = transform(_behavior.value).normalized()
         persist(next)
@@ -96,6 +103,9 @@ class TerminalBehaviorStore(context: Context) {
             pasteConfirmationMode = pasteConfirmationMode,
             startInImmersiveMode = startInImmersiveMode,
             shortcutBarVisibility = shortcutBarVisibility,
+            localShortcuts = TerminalLocalAction.entries.mapNotNull { action ->
+                readString(localShortcutKey(action))?.singleOrNull()?.let { action to it }
+            }.toMap(),
             volumeKeysAdjustFontSize = volumeKeysAdjustFontSize,
         ).normalized()
     }
@@ -133,11 +143,15 @@ class TerminalBehaviorStore(context: Context) {
             putString(KEY_PASTE_CONFIRMATION_MODE, behavior.pasteConfirmationMode.preferenceValue)
             putBoolean(KEY_START_IN_IMMERSIVE_MODE, behavior.startInImmersiveMode)
             putString(KEY_SHORTCUT_BAR_VISIBILITY, behavior.shortcutBarVisibility.preferenceValue)
+            for (action in TerminalLocalAction.entries) {
+                putString(localShortcutKey(action), behavior.localShortcuts[action]?.toString())
+            }
             putBoolean(KEY_VOLUME_KEYS_FONT_SIZE, behavior.volumeKeysAdjustFontSize)
         }
     }
 
     private companion object {
+        fun localShortcutKey(action: TerminalLocalAction) = "local_shortcut_" + action.preferenceValue
         const val PREFERENCES_NAME = "mangossh-terminal-behavior"
         const val KEY_SCROLLBACK_LINES = "scrollback_lines"
         const val KEY_BOLD_AS_BRIGHT = "bold_as_bright"

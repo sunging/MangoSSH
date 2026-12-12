@@ -51,6 +51,7 @@ class TerminalInputInstrumentedTest {
     @get:Rule val compose = createComposeRule()
     private lateinit var terminal: TerminalEmulator
     private var behavior by mutableStateOf(TerminalBehavior())
+    private val batches = java.util.concurrent.CopyOnWriteArrayList<String>()
     private val sent = StringBuffer()
     private var copied: String? = null
     private var opened: String? = null
@@ -112,6 +113,56 @@ class TerminalInputInstrumentedTest {
                 expect(enter + enter + erase + enter + "a\r")
             }
         }
+    }
+
+    @Test
+    fun longMacrosAndHardwareAndToolbarArrowsKeepFifoAndOneCallbackPerMacro() {
+        mount()
+        val state = TerminalModifierState()
+        val macro = "a".repeat(254) + "\uD83D\uDE00b"
+        val surface = compose.onNodeWithTag("terminal_surface")
+        surface.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+        surface.performKeyInput { pressKey(Key.DirectionUp) }
+        compose.runOnIdle {
+            state.toggle(TerminalModifier.SHIFT)
+            dispatchTerminalShortcut(TerminalShortcutAction.Text(macro), state, terminal, behavior) {}
+            assertEquals(emptySet<TerminalModifier>(), state.activeModifiers)
+            repeat(3) {
+                dispatchTerminalShortcut(
+                    TerminalShortcutAction.SpecialKey(TerminalSpecialKey.LEFT), state, terminal, behavior,
+                ) {}
+            }
+            dispatchTerminalShortcut(TerminalShortcutAction.Text("\r\nq\r\n"), state, terminal, behavior) {}
+        }
+        surface.performKeyInput { pressKey(Key.DirectionRight) }
+        compose.waitUntil(5_000) { batches.size >= 7 }
+        assertEquals(
+            listOf("\u001b[A", "A" + macro.drop(1), "\u001b[D", "\u001b[D", "\u001b[D", "\rq\r", "\u001b[C"),
+            batches.toList(),
+        )
+    }
+
+    @Test
+    fun switchingTargetsOrLockGenerationBeforeDeliveryDropsOldMacroOnly() {
+        mount()
+        val state = TerminalModifierState()
+        val generation = java.util.concurrent.atomic.AtomicLong()
+        val retired = TerminalPasteTarget(true, generation::get)
+        val current = TerminalPasteTarget(true, generation::get)
+        fun submit(target: TerminalPasteTarget, value: String) {
+            dispatchTerminalShortcut(TerminalShortcutAction.Text(value), state, terminal, behavior, target) {}
+        }
+        compose.runOnIdle {
+            // Handler delivery cannot overtake invalidation within this main-loop turn.
+            submit(retired, "first")
+            retired.invalidate()
+            submit(current, "second")
+            generation.incrementAndGet()
+            submit(retired, "third")
+            submit(current, "ok")
+        }
+        compose.waitUntil(5_000) { sent.endsWith("ok") }
+        assertEquals(listOf("ok"), batches.toList())
     }
 
     @Test
@@ -211,7 +262,11 @@ class TerminalInputInstrumentedTest {
         compose.setContent {
             val emulator = remember {
                 TerminalEmulatorFactory.create(
-                    onKeyboardInput = { sent.append(it.decodeToString()) },
+                    onKeyboardInput = { bytes ->
+                        val text = bytes.decodeToString()
+                        batches.add(text)
+                        sent.append(text)
+                    },
                     autoDetectUrls = behavior.autoDetectUrls,
                 ).also { terminal = it }
             }

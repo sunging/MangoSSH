@@ -668,6 +668,33 @@ class TransferSafetyInstrumentedTest {
         assertEquals(RemoteFileKind.DIRECTORY, files.statKind(connection, "$destination/${provider.root.name}"))
     }
 
+    @Test fun incompleteManifestNeedsExplicitRetryAndFreshApprovalAfterPause() = fixture { _, provider, manager ->
+        File(provider.root, "source").writeText("partial")
+        provider.unknownSizes = true
+        manager.uploadDirectory("fixture", provider.tree, "/", provider.root.name)
+        val first = manager.conflicts.first { it.isNotEmpty() }.single()
+        val waiting = manager.transfers.value.single()
+        assertEquals(ScpTransferPhase.AWAITING_CONFIRMATION, waiting.phase)
+        assertNull(waiting.totalBytes)
+        manager.pause(waiting.id)
+        val paused = manager.transfers.first { it.single().phase == ScpTransferPhase.PAUSED }.single()
+        assertFalse(paused.canResume)
+        assertTrue(paused.canRetry)
+        manager.resume(waiting.id)
+        assertEquals(paused, manager.transfers.value.single())
+        provider.unknownSizes = false
+        manager.retry(waiting.id)
+        val next = manager.conflicts.first { tasks -> tasks.any { it.id != first.id } }.single()
+        assertEquals(7L, next.totalBytes)
+        manager.resolveConflict(first.id, TransferConflictDecision(TransferConflictAction.PROCEED))
+        assertEquals(next.id, manager.conflicts.value.single().id)
+        manager.resolveConflict(next.id, TransferConflictDecision(TransferConflictAction.CANCEL))
+        val cancelled = manager.transfers.first { it.single().isFinished }.single()
+        assertEquals(ScpTransferPhase.CANCELLED, cancelled.phase)
+        assertNull(cancelled.rate)
+        assertEquals(0L, cancelled.transferredBytes)
+    }
+
     @Test fun unknownDirectorySizesAreNotReportedAsZero() = fixture { _, provider, manager ->
         File(provider.root, "source").writeText("unknown size")
         provider.unknownSizes = true

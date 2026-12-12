@@ -13,6 +13,7 @@ import website.sung.mangossh.R
 import website.sung.mangossh.domain.TerminalBehavior
 import website.sung.mangossh.domain.TerminalDelKeyMode
 import website.sung.mangossh.domain.TerminalRightAltMode
+import website.sung.mangossh.domain.TerminalLocalAction
 import website.sung.mangossh.domain.TerminalShortcutBarVisibility
 import website.sung.mangossh.presentation.TerminalShortcutSettingsCard
 import website.sung.mangossh.ui.components.MangoPreferenceGroup
@@ -69,6 +70,41 @@ internal fun ShortcutSettingsPage(
         }
         item {
             TerminalInputModesCard(behavior = state.behavior, callbacks = callbacks)
+        }
+        item {
+            MangoSectionHeader(
+                text = stringResource(R.string.terminal_local_shortcuts),
+                modifier = Modifier.padding(start = 16.dp),
+            )
+        }
+        item {
+            MangoPreferenceGroup {
+                val bindings = state.behavior.localShortcuts
+                TerminalLocalAction.entries.forEach { action ->
+                    val current = bindings[action]
+                    val tag = "settings_terminal_local_" + action.preferenceValue
+                    SettingsChoiceRow(
+                        label = stringResource(
+                            when (action) {
+                                TerminalLocalAction.SEARCH -> R.string.terminal_find
+                                TerminalLocalAction.BOTTOM -> R.string.terminal_live_bottom
+                                TerminalLocalAction.RECENT -> R.string.terminal_switch_recent
+                            },
+                        ),
+                        options = listOf<Char?>(null) + TerminalLocalAction.letters.filter {
+                            it == current || it !in bindings.values
+                        },
+                        selected = current,
+                        optionLabel = { letter ->
+                            if (letter == null) stringResource(R.string.terminal_local_unbound)
+                            else stringResource(R.string.terminal_local_chord, letter.toString())
+                        },
+                        onSelect = { letter -> callbacks.onSetLocalShortcut(action, letter) },
+                        optionTestTag = { tag + "_" + (it ?: "off") },
+                        modifier = Modifier.testTag(tag),
+                    )
+                }
+            }
         }
     }
 }

@@ -2,6 +2,20 @@
 
 Details of behavior that the [README](../README.md) only summarizes.
 
+## Organizing and importing hosts
+
+Tap the star on a host card, then open **Sort hosts › Favorites only**.
+Search narrows the current list further. Clear the filter with the chip
+above the list. Manual reordering is available when you show all hosts
+in manual order. The stars travel with your encrypted profiles. Host pickers
+for jump connections and forwarding still show all profiles.
+
+Use **Import** from the Hosts page or its overflow menu to review up to
+500 OpenSSH aliases. Expand a row to edit its username or authentication.
+Search for a jump host if there are several candidates. Collapsing a row or
+scrolling away keeps the choices in memory. Review every unresolved mapping
+before saving the batch. A cancelled or failed save leaves the review open.
+
 ## Local network access on Android 17
 
 Before connecting to a LAN server on Android 17 or later, MangoSSH requests
@@ -119,12 +133,21 @@ New address fields start at `127.0.0.1`; ports must be entered. Destination name
 resolve on the destination side described above. Editing or switching types
 preserves addresses, and existing rules and backup files are unchanged.
 
-Editing a running rule keeps its existing clients connected. The page shows
-the current endpoints and any changes waiting for a restart. Stop the rule
-and start it again to apply the changes. This interrupts its clients. A lost
-connection cannot restart a superseded target. Cancelling authentication
-ends that start attempt. After removing a remote rule, an unconfirmed stop
-can remain visible until its SSH connection closes.
+**Save** keeps existing clients connected. The page shows the actual
+listener, target and SSH connection alongside the saved settings. Use
+**Copy local address** for a running local or SOCKS5 listener.
+
+Use **Save and restart** to replace a listener immediately. Confirming
+disconnects its clients after the save succeeds. If the new listener
+cannot start, the new settings stay saved. A changed authorization or
+listener can prevent restart even after a successful save.
+
+The page shows the next scheduled attempt during backoff. **Cancel retry**
+ends recovery. A lost connection cannot restart a superseded target.
+Cancelling authentication ends the attempt. When a listener is still
+opening, a replacement waits for cleanup. A remote stop that the server
+has not confirmed can remain visible after rule deletion until the SSH
+connection closes.
 
 Unexpected disconnects automatically recreate SSH carriers and listeners, with
 bounded exponential backoff and jitter up to 60 seconds. Network loss or system
@@ -154,6 +177,13 @@ host's overflow-menu **Files** action, which opens a connection dedicated to
 transfers. Single files and whole folders can be downloaded and uploaded. Mosh
 terminals use the same SSH companion for the server-resource panel in their
 terminal toolbar.
+
+**Filter and sort** in the browser toolbar or overflow menu uses only the
+entries already loaded. Choose a name fragment, type, size band or modification
+period and a sort direction. The browser flags partial directories at its
+5,000-entry limit. **Select all** selects only the matching loaded entries.
+Changing the filter removes hidden items from the selection. Refresh keeps
+your filters for this directory. Navigating elsewhere resets them.
 
 ### Server resources
 
@@ -191,14 +221,19 @@ closing the shared SSH connection. A lost Mosh SSH companion pauses automatic
 queries; **Refresh** can invoke the normal reconnect/authentication flow. The
 Mosh terminal remains independent. Resource snapshots are not persisted.
 
-Running transfers appear behind the transfer icon in the host list top bar, with
-combined progress. That sheet can pause, resume, cancel, and retry a transfer,
-open a finished download in another app, and clear finished records. Pausing
-stops at a chunk boundary and keeps the byte offset, so resuming continues from
-there. When the connection drops, an interrupted transfer pauses and keeps its
-confirmed bytes. After you reconnect to the same host, with the same verified
-host key, you can continue it from the transfer sheet; it never restarts on its
-own. A transfer whose source changed or cannot be verified has to be restarted.
+The transfer icon on the host list opens the task sheet. It distinguishes
+scanning, confirmation, upload or download, verification and writing to the
+destination. When enough samples arrive, the sheet estimates speed and the
+remaining copy time. Verification and the final write can still be pending
+at 100%. Pause and cancel are unavailable during the final write.
+
+After a disconnect, reconnect to the same verified host and explicitly
+resume the paused task. For a single file MangoSSH checks the source and
+staging file before resuming from a confirmed offset. Folder transfers
+keep completed files and restart the interrupted file. If source size or
+modification time is missing, the sheet explains when you need a new copy.
+**Retry** starts from the beginning. Check the destination first if the
+previous attempt failed during the final write.
 
 A file's **⋮** menu, or the open button in its preview, can also hand it to
 another app. **Open with…** downloads the whole file into private app storage
@@ -212,10 +247,54 @@ until the connection closes. Recently closed files can be reopened for up
 to 30 seconds. If all 16 slots have open readers, close one in the player
 before opening another file.
 
-Small UTF-8 text files (up to 128 KiB) can be edited in place. Before saving,
-the editor shows a diff of your changes; unsaved drafts are kept encrypted on
-the device and can be restored later. If the editor cannot check for a
-previous draft, it stays read-only. Retry the check before editing the file.
+## Local drafts
+
+Small UTF-8 text files (up to 128 KiB) can be edited in place. The editor
+shows a diff before saving. Open **Local drafts** on the Hosts page or in
+its overflow menu to see drafts by host, file and time after unlocking.
+Drafts are encrypted on this device and excluded from backups. Removing a
+host keeps its drafts. A warning appears at 18 of the 20 available slots.
+Once full, adding a new file removes the oldest stored draft.
+
+Open a matching session, choose **Open in editor**, then compare the
+current file with the draft. Saving to the server is a separate action.
+A different account, verified host key, route or jump chain cannot take
+over a new draft. For an older draft without a verified host identity,
+reopen the original path from the saved host. Recovery requires matching
+base content and explicit confirmation of the current destination.
+
+**Save local copy** writes the full draft as unencrypted UTF-8 even when
+the preview is shortened. Choose a location you trust. The encrypted
+original remains until you remove it. A removed host or an old Quick
+Connect session can leave a draft that is available only for local recovery.
+
+If the editor cannot check for a previous draft it stays read-only. Retry
+before editing. When a specific damaged draft can be identified after
+retrying, you can confirm removal of that draft without clearing the others.
+
+## Finding output and switching sessions
+
+Open the **⋮** menu on the terminal title bar or long-press the fullscreen
+button. With the title bar hidden, use the text-selection overflow menu.
+Choose **Find in terminal** to search the current screen and retained history
+for literal, case-sensitive text. Matches can cross a soft wrap. A hard line
+break ends a match. A full-screen program using the alternate screen can
+only search that screen. Use **Previous match**, **Next match** or
+**Scroll to bottom**. The query stays in memory and is never sent to the host.
+
+**Recent sessions** lists other live terminals in order of recent use.
+Use **Settings › Keys & shortcuts › Local keyboard shortcuts** to assign
+Ctrl+Shift+letter combinations. They start disabled. Ctrl+Shift+V stays
+available for paste, and unassigned combinations retain their usual behavior.
+
+From a host card's menu, open **Shortcut bar preset** to follow your global
+custom keys or select **Standard terminal**, **Text editor** or **Interactive
+shell**. The override stays on this device and preserves global row and
+visibility settings. Removing a host, including by replacing the vault with a
+backup that omits the host, clears its local preset. In **Auto**, the bar folds
+to one row when two rows
+would leave fewer than 12 terminal lines. **Keep two rows for this session**
+temporarily overrides that choice. Use **Resume automatic layout** to undo it.
 
 ## Terminal links and selection
 

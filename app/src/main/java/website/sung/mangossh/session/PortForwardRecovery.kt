@@ -33,6 +33,9 @@ internal class PortForwardRecovery(
     waitRetry: suspend (Long) -> Unit = { delay(it) },
     jitter: (Long) -> Long = { Random.nextLong(it / 5 + 1) },
     private val canOpen: (Intent) -> Boolean = { true },
+    private val nowMillis: () -> Long = System::currentTimeMillis,
+    // The owner uses this same monitor when replacing the intent and its physical listener.
+    private val lock: Any = Any(),
 ) {
     private val scope = scope
     private val network = network
@@ -54,13 +57,14 @@ internal class PortForwardRecovery(
         val runtimeId: String = rule.id
         @Volatile var sessionId: String = preferredSession.orEmpty()
         @Volatile var recovering = false
+        @Volatile var carrier: PortForwardCarrier? = null
+        @Volatile var nextRetryEpochMillis: Long? = null
         @Volatile internal var opening = false
         @Volatile internal var listening = false
         @Volatile internal var lost = CompletableDeferred<Unit>()
         internal lateinit var job: Job
     }
 
-    private val lock = Any()
     private val intents = mutableMapOf<String, Intent>()
     private val _pending = MutableStateFlow(false)
     /** Includes reconnect and prompt waits, so a foreground owner survives socket loss. */
@@ -151,7 +155,7 @@ internal class PortForwardRecovery(
     }
 
     fun waitingForOperation(sessionId: String, waiting: Boolean) = synchronized(lock) {
-        intents.values.filter { it.sessionId == sessionId && it.opening }.forEach {
+        intents.values.filter { it.sessionId == sessionId && it.opening && !it.listening }.forEach {
             publish(it, if (waiting) PortForwardRuntimePhase.WAITING_FOR_OPERATION
                 else if (it.recovering) PortForwardRuntimePhase.RECONNECTING else PortForwardRuntimePhase.STARTING, null)
         }
@@ -173,7 +177,7 @@ internal class PortForwardRecovery(
                     _opening.value += intent.rule.id
                     publish(intent, if (intent.recovering) PortForwardRuntimePhase.RECONNECTING
                         else PortForwardRuntimePhase.STARTING, null)
-                }
+                } ?: return
                 try { open(intent) } finally {
                     intent.opening = false
                     synchronized(lock) { if (intents[intent.rule.id] === intent) _opening.value -= intent.rule.id }
@@ -203,11 +207,18 @@ internal class PortForwardRecovery(
                 return
             }
             intent.recovering = true
-            whileCurrent(intent) { publish(intent, if (network.value.health == NetworkHealth.AVAILABLE)
-                PortForwardRuntimePhase.RECONNECTING else PortForwardRuntimePhase.WAITING_FOR_NETWORK, null) }
-            if (network.value.health == NetworkHealth.AVAILABLE) {
-                val base = retryDelayMillis(attempt++)
-                waitRetry((base + jitter(base)).coerceAtMost(60_000))
+            // Go straight to the network gate. An offline wait consumes no retry attempt.
+            if (network.value.health != NetworkHealth.AVAILABLE) continue
+            val base = retryDelayMillis(attempt++)
+            val delayMillis = (base + jitter(base)).coerceAtMost(60_000)
+            whileCurrent(intent) {
+                intent.nextRetryEpochMillis = nowMillis() + delayMillis
+                publish(intent, PortForwardRuntimePhase.RECONNECTING, null)
+            } ?: return
+            try {
+                waitRetry(delayMillis)
+            } finally {
+                intent.nextRetryEpochMillis = null
             }
         }
     }

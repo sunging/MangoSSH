@@ -36,6 +36,56 @@ class AuthenticationVaultInstrumentedTest {
         }
     }
 
+    @Test fun starringAndEditingPreserveIndependentOrderUsageAndStoredFlags() = isolated { repository, storage ->
+        fun profile() = ConnectionProfile(label = UUID.randomUUID().toString(), hostname = UUID.randomUUID().toString() + ".invalid",
+            username = UUID.randomUUID().toString())
+        val first = profile()
+        val second = profile()
+        assertTrue(repository.importProfiles(listOf(first, second)).isSuccess)
+        assertTrue(repository.recordProfileConnection(second.id, 100).isSuccess)
+        val before = storage.read()!!.profiles.last()
+        assertTrue(repository.setFavorite(second.id, true).isSuccess)
+        assertEquals(before.copy(favorite = true), storage.read()!!.profiles.last())
+        val label = UUID.randomUUID().toString()
+        assertTrue(repository.upsertProfile(second.copy(label = label)).isSuccess)
+        assertEquals(before.copy(favorite = true, label = label), storage.read()!!.profiles.last())
+        assertEquals(VaultMutationResult.Invalid, repository.setFavorite(second.id, false) { false })
+        assertEquals(VaultMutationResult.Invalid, repository.setFavorite(UUID.randomUUID().toString(), true))
+        assertEquals(listOf(first, before.copy(favorite = true, label = label)), storage.read()!!.profiles)
+        assertTrue(repository.setFavorite(second.id, false).isSuccess)
+        assertEquals(before.copy(label = label), storage.read()!!.profiles.last())
+    }
+
+    @Test fun indexedJumpChecksAndRevokedImportLeaveTheCommittedGraphIntact() = isolated { repository, storage ->
+        fun profile() = ConnectionProfile(label = UUID.randomUUID().toString(),
+            hostname = "${UUID.randomUUID()}.invalid", username = UUID.randomUUID().toString())
+        val jump = profile()
+        val leaves = List(499) { profile().copy(jumpProfileIds = listOf(jump.id)) }
+        assertTrue(repository.importProfiles(leaves + jump).isSuccess)
+        val before = repository.backupSnapshot()
+        fun expectAffected(expected: List<ConnectionProfile>, result: VaultMutationResult) {
+            assertTrue(result is VaultMutationResult.ReferencedBy)
+            val ids = (result as VaultMutationResult.ReferencedBy).profileIds
+            assertEquals(expected.size, ids.size)
+            assertTrue("Affected profiles must retain their order", ids == expected.map { it.id })
+        }
+        expectAffected(leaves, repository.removeProfile(jump.id))
+        // In a cycle the jump itself would now depend on a non-standalone profile.
+        expectAffected(leaves + jump, repository.upsertProfile(jump.copy(jumpProfileIds = listOf(leaves.first().id))))
+        val extra = profile().copy(jumpProfileIds = listOf(leaves.first().id))
+        expectAffected(listOf(extra), repository.importProfiles(listOf(extra)))
+        assertEquals(VaultMutationResult.Invalid, repository.importProfiles(listOf(profile().copy(jumpProfileIds = listOf(profile().id)))))
+        assertEquals(VaultMutationResult.Invalid, repository.importProfiles(listOf(jump)))
+        var checks = 0
+        // Withdraw permission after the AtomicFile stream has been synced, before publication.
+        assertEquals(VaultMutationResult.Invalid, repository.importProfiles(listOf(profile())) { ++checks < 4 })
+        assertEquals(4, checks)
+        assertEquals(before, repository.backupSnapshot())
+        assertEquals(before.second, storage.read())
+        assertTrue(repository.upsertProfile(jump.copy(label = UUID.randomUUID().toString())).isSuccess)
+        assertEquals(repository.snapshot.value, storage.read())
+    }
+
     @Test fun passwordChangesAndReferenceRemovalCommitTogether() = isolated { repository, storage ->
         val password = StoredAuthentication(UUID.randomUUID().toString(), "Ephemeral", UUID.randomUUID().toString())
         assertEquals(VaultMutationResult.Success, repository.addAuthentication(password))

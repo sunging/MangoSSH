@@ -3,6 +3,7 @@
  * Copyright 2026 Kenny Root
  * SPDX-License-Identifier: Apache-2.0
  */
+// Modified by MangoSSH in 2026 to map search hits to terminal glyph columns.
 package org.connectbot.terminal
 
 import androidx.compose.ui.graphics.Color
@@ -17,6 +18,9 @@ internal class PackedCells private constructor(
     private val colors: IntArray,
     private val attributes: IntArray,
     private val placeholderIds: Map<Int, Int> = emptyMap(),
+    // Native blank cells and typed spaces both draw as U+0020. Only the former
+    // can be padding left when a wide glyph cannot fit in the final column.
+    val emptyLastCell: Boolean = false,
 ) : AbstractList<TerminalLine.Cell>() {
     override val size: Int get() = attributes.size
 
@@ -114,6 +118,25 @@ internal class PackedCells private constructor(
         }
     }
 
+    /** The leading cell of a UTF-16 unit in text(), including surrogate pairs and combining marks. */
+    fun columnForTextOffset(offset: Int): Int {
+        // Inline image placeholders are exposed as one space even if encoded as many units.
+        if (placeholderIds.isNotEmpty()) {
+            var start = 0
+            for (column in indices) {
+                start += if (placeholder(column)) 1 else offsets[column + 1] - offsets[column]
+                if (offset < start) return column
+            }
+        }
+        var low = 0
+        var high = size
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (offsets[mid + 1] <= offset) low = mid + 1 else high = mid
+        }
+        return low
+    }
+
     fun columnText(): String = String(CharArray(size) { if (placeholder(it)) ' ' else charAt(it) })
 
     fun boxCharacter(col: Int): Char? = if (col in indices && offsets[col + 1] - offsets[col] == 1) {
@@ -181,7 +204,8 @@ internal class PackedCells private constructor(
 
     fun contentEquals(other: PackedCells): Boolean = this === other ||
         (
-            text.contentEquals(other.text) && offsets.contentEquals(other.offsets) &&
+            emptyLastCell == other.emptyLastCell &&
+                text.contentEquals(other.text) && offsets.contentEquals(other.offsets) &&
                 colors.contentEquals(other.colors) && attributes.contentEquals(other.attributes)
             )
 
@@ -196,6 +220,7 @@ internal class PackedCells private constructor(
             if (width(col) != buffer.getInt(base + CellData.WIDTH) || flags(col) != buffer.getInt(base + CellData.FLAGS)) return false
             // Continuation cells carry no independently rendered content or attributes.
             if (width(col) == 0) continue
+            if (col == lastIndex && emptyLastCell != (width(col) == 1 && buffer.getInt(base) == 0)) return false
             if (placeholder(col) && placeholderIds[col] != buffer.getInt(base + 14 * 4)) return false
             if (colors[col * 2] != buffer.getInt(base + CellData.FOREGROUND) or (0xFF shl 24) ||
                 colors[col * 2 + 1] != buffer.getInt(base + CellData.BACKGROUND) or (0xFF shl 24)
@@ -230,6 +255,7 @@ internal class PackedCells private constructor(
             buffer.putInt(offset + slot++ * 4, if (CellData.isScalar(cp)) cp else 0xFFFD)
             index += Character.charCount(cp)
         }
+        if (col == lastIndex && emptyLastCell) buffer.putInt(offset, 0)
         buffer.putInt(offset + CellData.WIDTH, width(col))
         buffer.putInt(offset + CellData.FOREGROUND, colors[col * 2])
         buffer.putInt(offset + CellData.BACKGROUND, colors[col * 2 + 1])
@@ -244,6 +270,7 @@ internal class PackedCells private constructor(
         private val colors = IntArray(columns * 2)
         private val attributes = IntArray(columns)
         private var column = 0
+        private var emptyLastCell = false
         private val placeholderIds = mutableMapOf<Int, Int>()
 
         private fun append(char: Char) {
@@ -253,6 +280,7 @@ internal class PackedCells private constructor(
 
         fun copy(source: PackedCells, start: Int, end: Int) {
             for (col in start until end) {
+                if (column == columns - 1) emptyLastCell = col == source.lastIndex && source.emptyLastCell
                 source.placeholderIds[col]?.let { placeholderIds[column] = it }
                 offsets[column] = used
                 for (i in source.offsets[col] until source.offsets[col + 1]) append(source.text[i])
@@ -268,6 +296,7 @@ internal class PackedCells private constructor(
             for (i in 0 until count) {
                 val base = offset + i * CellData.BYTES
                 val width = buffer.getInt(base + CellData.WIDTH)
+                if (column == columns - 1) emptyLastCell = width == 1 && buffer.getInt(base) == 0
                 if (buffer.getInt(base) == 0x10EEEE) placeholderIds[column] = buffer.getInt(base + 14 * 4)
                 require(width in 0..2 && width <= columns - column)
                 offsets[column] = used
@@ -299,7 +328,10 @@ internal class PackedCells private constructor(
 
         fun build(): PackedCells {
             check(column == columns)
-            return PackedCells(if (used == text.size) text else text.copyOf(used), offsets, colors, attributes, placeholderIds.toMap())
+            return PackedCells(
+                if (used == text.size) text else text.copyOf(used), offsets, colors, attributes,
+                placeholderIds.toMap(), emptyLastCell,
+            )
         }
     }
 

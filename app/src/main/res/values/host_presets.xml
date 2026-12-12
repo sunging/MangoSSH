@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="host_star">Add %1$s to favorites</string>
+    <string name="host_unstar">Remove %1$s from favorites</string>
+    <string name="host_favorites_only">Favorites only</string>
+    <string name="host_show_all">Show all hosts</string>
+    <string name="host_favorites_empty">No matching favorites</string>
+    <string name="host_favorites_help">Clear the filter and tap a star to add a host, or change your search.</string>
+    <string name="host_shortcut_preset">Shortcut bar preset</string>
+    <string name="host_presets_hint">Applies to this host on this device. Row and visibility settings stay the same.</string>
+    <string name="host_preset_global">Follow global settings</string>
+    <string name="host_preset_global_hint">Use your current custom keys and their order.</string>
+    <string name="host_preset_terminal">Standard terminal</string>
+    <string name="host_preset_terminal_hint">Default navigation, modifiers and punctuation.</string>
+    <string name="host_preset_editor">Text editor</string>
+    <string name="host_preset_editor_hint">Esc, Tab, Home, End, page keys and Ctrl+F.</string>
+    <string name="host_preset_shell">Interactive shell</string>
+    <string name="host_preset_shell_hint">History search, interrupt and line editing with Ctrl+R, Ctrl+C, Ctrl+A and Ctrl+E.</string>
+</resources>

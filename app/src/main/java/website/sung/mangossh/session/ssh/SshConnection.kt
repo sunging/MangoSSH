@@ -36,6 +36,7 @@ import org.connectbot.sshlib.transport.TransportFactory
 import website.sung.mangossh.core.MangoLogDetail
 import website.sung.mangossh.core.MangoLog
 import website.sung.mangossh.core.MangoLogEvent
+import website.sung.mangossh.session.snapshotForCleanup
 
 /** Prompt fields contain remote text and must never be included in logs or diagnostics. */
 internal class SshPromptField(val text: String, val echo: Boolean)
@@ -379,13 +380,13 @@ internal class SshConnection(
         if (!closed.compareAndSet(false, true)) return
         scope.cancel()
         runCatching { pendingSocket.getAndSet(null)?.close() }
-        channels.toList().forEach { it.close() }
-        files.toList().forEach { it.close() }
+        channels.snapshotForCleanup().forEach { it.close() }
+        files.snapshotForCleanup().forEach { it.close() }
         val ownedTransport = transport.getAndSet(null)
         val ownedClient = client.getAndSet(null)
         cleanup.launch {
             // Unregister forwarders cleanly before tearing down the underlying transport.
-            forwards.toList().forEach { runCatching { it.close() } }
+            forwards.snapshotForCleanup().forEach { runCatching { it.close() } }
             withTimeoutOrNull(1_000) { runCatching { ownedTransport?.close() } }
             withTimeoutOrNull(1_000) { runCatching { ownedClient?.disconnect() } }
         }

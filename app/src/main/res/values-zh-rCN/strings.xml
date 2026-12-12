@@ -81,7 +81,7 @@
     <string name="remote_file_not_a_file">该远端路径是目录，不是文件。</string>
     <string name="remote_file_too_large">所选文件超出传输大小上限。</string>
     <string name="remote_file_io_failure">远端文件操作失败。</string>
-    <string name="remote_file_directory_truncated">此目录仅显示前 %1$d 项。</string>
+    <string name="remote_file_directory_truncated">目录未完整加载。筛选、排序和选择仅适用于前 %1$d 项。</string>
     <string name="remote_file_local_document_failure">无法访问所选的本地文件或文件夹。</string>
     <string name="remote_file_local_document_write_failure">无法打开所选位置进行写入。请重试并选择“另存为”，然后选择“内部存储 → Download”或其他可写文件夹。</string>
     <string name="remote_file_resume_restarted">该目标不支持追加写入，传输已从头开始。</string>
@@ -236,7 +236,6 @@
     <string name="port_forward_title">%1$s · %2$s</string>
     <string name="preview_full_size">完整大小 %1$s</string>
     <string name="message_port_forward_incomplete">端口转发配置不完整。</string>
-    <string name="port_forward_mosh_companion_disconnected">承载此 Mosh 端口转发的 SSH 连接已断开。请重新启动该转发以重连。</string>
     <string name="message_snippet_required">代码片段名称和内容不能为空。</string>
     <string name="message_key_generated">已生成 %1$s。</string>
     <string name="message_key_imported">已导入 %1$s。</string>
@@ -455,7 +454,7 @@
     <string name="ui_starting">正在启动</string>
     <string name="ui_starting_opens_a_connection_dedicated_to_this_forward_so_no_terminal_is">启动后会为此转发单独建立连接，无需先打开终端。</string>
     <string name="ui_tailnet_routing_reaches_the_target_through_the_device_s_enabled_tailscal">Tailnet 路由通过设备已启用的 Tailscale VPN 访问目标；认证方式会设为 Tailscale SSH。</string>
-    <string name="ui_the_host_and_its_port_forwarding_rules_will_be_permanently_removed_this">主机及其关联的端口转发规则将被永久移除。此操作无法撤销。</string>
+    <string name="ui_the_host_and_its_port_forwarding_rules_will_be_permanently_removed_this">主机及其关联的端口转发规则将被永久移除。本机草稿会继续加密保留，直至手动删除或达到上限后被替换。</string>
     <string name="ui_the_pin_is_stored_only_on_this_device_as_a_salted_verifier_and_cannot_be">PIN 只在本机保存为加盐验证值，不能恢复。</string>
     <string name="ui_the_saved_server_key_differs_from_this_connection_continue_only_after_co">保存的服务器密钥与本次连接不一致。仅在确认服务器确实重装或更换密钥后才继续。</string>
     <string name="ui_this_directory_is_empty">此目录为空。</string>
@@ -464,7 +463,6 @@
     <string name="ui_this_port_forwarding_rule_will_be_permanently_removed_this_cannot_be_und">此端口转发规则将被永久移除。此操作无法撤销。</string>
     <string name="ui_this_private_key_also_requires_its_passphrase">此私钥还需要口令</string>
     <string name="ui_this_snippet_will_be_permanently_removed_and_linked_host_profiles_will_s">此代码片段将被永久移除，引用它的主机配置会停止自动执行。此操作无法撤销。</string>
-    <string name="ui_transferring">传输中</string>
     <string name="ui_trust_and_connect">信任并连接</string>
     <string name="ui_type">类型</string>
     <string name="ui_upload_file">上传文件</string>
@@ -775,7 +773,7 @@
     <string name="editor_draft_show_changes">查看差异</string>
     <string name="editor_drafts_cleared">已清除编辑草稿</string>
     <string name="settings_editor_drafts_title">编辑草稿</string>
-    <string name="settings_editor_drafts_detail">未保存的远程文件修改会加密保存在本机，不会进入备份。</string>
+    <string name="settings_editor_drafts_detail">移除主机后，草稿仍加密保存在本机，不会进入备份。从本机草稿箱另存的副本不加密。</string>
     <string name="settings_editor_drafts_clear">清除编辑草稿</string>
     <string name="settings_editor_drafts_confirm">删除本机所有未保存的编辑草稿？</string>
     <string name="transfer_preview_title">传输预览</string>
@@ -856,7 +854,7 @@
     <string name="transfer_commit_failed">最终提交失败，目标可能不完整。请重试并重新确认目标。</string>
     <string name="transfer_space_failed">暂存空间不足，至少还需要 %1$d 字节。请清理已结束的传输或释放存储空间。</string>
     <string name="transfer_verifying">正在校验…</string>
-    <string name="transfer_committing">正在提交… 暂时无法暂停或取消。</string>
+    <string name="transfer_committing">正在写入目标位置… 暂时无法暂停或取消。</string>
     <string name="transfer_counts">已传输 %1$d/%2$d · 已跳过 %3$d · 失败 %4$d</string>
     <string name="vault_write_failed">保存失败，已保留您的修改以便重试。</string>
     <string name="vault_invalid">配置无效，请检查所选密钥、主机和跳板链。</string>

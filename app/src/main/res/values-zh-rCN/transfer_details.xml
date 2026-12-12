@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transfer_preparing">正在准备…</string>
+    <string name="transfer_scanning">正在扫描文件夹…</string>
+    <string name="transfer_awaiting_confirmation">等待你确认</string>
+    <string name="transfer_uploading">正在上传…</string>
+    <string name="transfer_downloading">正在下载…</string>
+    <string name="transfer_file_skipped">已跳过</string>
+    <string name="transfer_restart">从头开始</string>
+    <string name="transfer_missing_document">请重新选择本地文件或文件夹，发起新的传输。</string>
+    <string name="transfer_reconnect_restart">重新连接到同一台已验证的主机后，可以从头开始。</string>
+    <string name="transfer_incomplete_source">源文件缺少大小或修改时间。请从头开始，以免混用不同版本的内容。</string>
+    <string name="transfer_resume_directory">继续时会重新核对来源，保留已完成的文件，未完成的文件从头传输。</string>
+    <string name="transfer_resume_file">继续时会先核对源文件和临时文件，再从已保存的位置传输。</string>
+    <string name="transfer_resume_queued">还未复制数据。点击继续可恢复传输准备。</string>
+    <string name="transfer_check_before_retry">请先检查目标位置。重试将从头复制。</string>
+    <string name="transfer_retry_from_start">重试将从头开始。</string>
+    <string name="transfer_speed">%1$s/秒</string>
+    <string name="transfer_speed_eta">%1$s/秒 · 数据传输预计还需 %2$s</string>
+</resources>

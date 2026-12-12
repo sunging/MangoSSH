@@ -56,6 +56,7 @@ internal fun rememberSettingsCallbacks(
                 onSetDelKeyMode = viewModel::setTerminalDelKeyMode,
                 onSetCtrlEnterSendsLineFeed = viewModel::setTerminalCtrlEnterSendsLineFeed,
                 onSetShortcutBarVisibility = viewModel::setTerminalShortcutBarVisibility,
+                onSetLocalShortcut = viewModel::setTerminalLocalShortcut,
                 onSetVolumeKeysAdjustFontSize = viewModel::setTerminalVolumeKeysAdjustFontSize,
             ),
             connection = ConnectionSettingsCallbacks(

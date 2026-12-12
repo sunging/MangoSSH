@@ -120,6 +120,8 @@ enum class PortForwardRuntimePhase {
     STARTING,
     WAITING_FOR_NETWORK,
     RECONNECTING,
+    /** A previous bind on this rule still owns its wire reply and any resulting listener. */
+    WAITING_FOR_CLOSE,
     WAITING_FOR_OPERATION,
     STOPPING,
     ACTIVE,
@@ -146,8 +148,22 @@ enum class PortForwardStopOutcome {
      * so the app cannot prove the server has already closed the listener.
      */
     UNCONFIRMED,
+    /** Shutdown failed before the listener could be accounted for. */
+    FAILED,
 }
 
+/** Why an intent ended, independent of whether its listener acknowledged shutdown. */
+enum class PortForwardExitReason {
+    USER_REQUEST,
+    RESTART,
+    OWNER_REMOVED,
+    CONFIGURATION_CHANGED,
+    CANCELLED,
+    FAILURE,
+    SHUTDOWN,
+}
+
+/** The listener's own rule and binding, independent of subsequent edits to the vault. */
 @Immutable
 data class PortForwardRuntimeState(
     val runtimeId: String,
@@ -164,6 +180,14 @@ data class PortForwardRuntimeState(
     val totalConnections: Long = 0,
     val lastActivityEpochMillis: Long? = null,
     val stopOutcome: PortForwardStopOutcome? = null,
+    /** Distinguishes consecutive listeners even when the same SSH session and rule are reused. */
+    val listenerGeneration: Long = 0L,
+    val recovering: Boolean = false,
+    /** Estimated wall time for a scheduled attempt. Network and approval waits have no deadline. */
+    val nextRetryEpochMillis: Long? = null,
+    val exitReason: PortForwardExitReason? = null,
+    /** A previous listener with an outstanding stop, retained across a subsequent start. */
+    val previousListener: Boolean = false,
 )
 
 /** States in which stopping must also cancel a possible future listener. */
@@ -197,8 +221,12 @@ enum class ScpTransferDirection {
     DOWNLOAD,
 }
 
+/** Work that still owns the transfer, including preflight and the final destination write. */
 enum class ScpTransferPhase {
     QUEUED,
+    PREPARING,
+    SCANNING,
+    AWAITING_CONFIRMATION,
     RUNNING,
     VERIFYING,
     COMMITTING,
@@ -264,11 +292,15 @@ data class ScpTransferState(
      * Reconnecting rebinds it and makes it controllable again; see [TransferRebinding].
      */
     val awaitingReconnect: Boolean = false,
+    /** False if the source cannot be revalidated after a partial copy or a directory scan. */
+    val resumeMetadataComplete: Boolean = true,
+    /** A sample from this run only. Never reuse the rate after a pause or reconnect. */
+    val rate: TransferRate? = null,
 )
 
-/** True while the transfer is queued or moving bytes. */
+/** True during preparation, data movement, verification and publication, including prompts. */
 val ScpTransferState.isActive: Boolean
-    get() = phase == ScpTransferPhase.QUEUED || phase == ScpTransferPhase.RUNNING || phase == ScpTransferPhase.VERIFYING || phase == ScpTransferPhase.COMMITTING
+    get() = !isFinished && phase != ScpTransferPhase.PAUSED
 
 /** True once the transfer reached a terminal phase and holds no connection. */
 val ScpTransferState.isFinished: Boolean
@@ -279,15 +311,23 @@ val ScpTransferState.isFinished: Boolean
 val ScpTransferState.canPause: Boolean
     get() = isActive && phase != ScpTransferPhase.COMMITTING && controllable
 
+/**
+ * A single file can still start at offset zero. Directory continuation checks every source
+ * identity in the cached manifest, even when no destination has yet been committed.
+ */
+val ScpTransferState.requiresRestart: Boolean
+    get() = !resumeMetadataComplete && (kind == ScpTransferKind.DIRECTORY || transferredBytes > 0L)
+
 val ScpTransferState.canResume: Boolean
-    get() = phase == ScpTransferPhase.PAUSED && controllable
+    get() = phase == ScpTransferPhase.PAUSED && controllable && localUri != null && !requiresRestart
 
 val ScpTransferState.canCancel: Boolean
     get() = (isActive && phase != ScpTransferPhase.COMMITTING) || phase == ScpTransferPhase.PAUSED
 
 /** Retrying re-runs the original request from the start, so it needs the local document. */
 val ScpTransferState.canRetry: Boolean
-    get() = (phase == ScpTransferPhase.FAILED || phase == ScpTransferPhase.CANCELLED) &&
+    get() = (phase == ScpTransferPhase.FAILED || phase == ScpTransferPhase.CANCELLED ||
+        phase == ScpTransferPhase.PAUSED && requiresRestart) &&
         controllable &&
         localUri != null
 

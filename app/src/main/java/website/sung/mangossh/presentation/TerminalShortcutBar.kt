@@ -59,6 +59,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,6 +75,12 @@ import website.sung.mangossh.domain.TerminalShortcutAction
 import website.sung.mangossh.domain.TerminalShortcutConfig
 import website.sung.mangossh.domain.TerminalShortcutItem
 import website.sung.mangossh.domain.TerminalSpecialKey
+
+private fun Density.shortcutVisualHeight(): Dp = maxOf(40.dp, 24.sp.toDp() + 8.dp)
+
+/** Compose rounds each 48dp-or-larger button, the row gap and each outer inset separately. */
+internal fun Density.twoRowShortcutHeightPx(): Int =
+    2 * (shortcutVisualHeight() + 8.dp).roundToPx() + 3 * 2.dp.roundToPx()
 
 /**
  * Shared compact keyboard layout. Missing callbacks make a visually faithful, inert preview.
@@ -107,7 +114,7 @@ internal fun TerminalShortcutBar(
     var multiplePointers by remember { mutableStateOf(false) }
     val canInteract = enabled && resumed && !multiplePointers
     val currentCanInteract by rememberUpdatedState(canInteract)
-    val visualHeight = with(LocalDensity.current) { maxOf(40.dp, 24.sp.toDp() + 8.dp) }
+    val visualHeight = LocalDensity.current.shortcutVisualHeight()
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         // Fit the six keyboard columns on small phones; wider phones show six or seven keys.
         // Each row now meets the standard 48dp touch height without overlapping adjacent rows.
