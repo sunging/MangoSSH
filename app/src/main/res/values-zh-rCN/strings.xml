@@ -1017,4 +1017,6 @@
     <string name="port_forward_dynamic_public_bind_warning">监听非本机回环地址将在对应网络接口上暴露未认证的 SOCKS5 代理。</string>
     <string name="port_forward_auth_notification_title">端口转发等待确认</string>
     <string name="port_forward_auth_notification_text">请打开 MangoSSH 以确认重新连接受保护的端口转发。</string>
+    <string name="remote_upload_too_large">单个文件的上传上限为 1 GiB。请选择较小的文件，或从所选目录中移出超限文件。</string>
+    <string name="remote_stream_limit">正在打开的流式文件已达上限。请在播放器中关闭一个文件后重试。</string>
 </resources>

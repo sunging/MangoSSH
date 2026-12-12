@@ -11,6 +11,14 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 
+/** Per-file limit. The streaming check remains mandatory even when metadata is available. */
+internal const val MAX_UPLOAD_BYTES = 1024L * 1024L * 1024L
+
+/** Preflight a known length before asking for overwrite approval or reserving a target. */
+internal fun requireUploadSize(bytes: Long?, limit: Long = MAX_UPLOAD_BYTES) {
+    if (bytes != null && bytes > limit) throw RemoteFileException(RemoteFileFailure.TOO_LARGE)
+}
+
 /** Sanitized reason why a remote file operation could not be completed. */
 enum class RemoteFileFailure {
     /** The server refused or does not offer the SFTP subsystem. */
@@ -19,6 +27,7 @@ enum class RemoteFileFailure {
     ACCESS_DENIED,
     NOT_A_FILE,
     TOO_LARGE,
+    STREAM_LIMIT,
     IO_FAILURE,
 }
 
@@ -296,6 +305,9 @@ internal class RemoteFileClient {
         control: TransferControl,
         onProgress: (Long, Long?) -> Unit,
     ): RemoteUploadResult = withClient(connection, control) { client ->
+        // Callers can bypass the transfer sheet. Never open or truncate a known oversize target.
+        requireUploadSize(totalBytes, maxBytes)
+        requireUploadSize(startOffset, maxBytes)
         val remotePlatform = platform(connection, remoteDirectory)
         val remotePath = RemoteFilePaths.join(remoteDirectory, RemoteWriteNames.requireName(fileName, remotePlatform))
         val staging = isStagingName(fileName)
@@ -332,7 +344,7 @@ internal class RemoteFileClient {
                     var read: Int
                     do { read = control.localIo { input.read(buffer) } } while (read == 0 && control.shouldContinue())
                     if (read < 0) null else {
-                        if (issued + read > maxBytes) throw RemoteFileException(RemoteFileFailure.TOO_LARGE)
+                        if (read > maxBytes - issued) throw RemoteFileException(RemoteFileFailure.TOO_LARGE)
                         issued += read
                         buffer.copyOf(read)
                     }

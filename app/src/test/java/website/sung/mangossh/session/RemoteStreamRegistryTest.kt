@@ -120,6 +120,34 @@ class RemoteStreamRegistryTest {
         registry.release(open)
     }
 
+    @Test fun fullGraceWindowEvictsOnlyTheOldestClosedStreamAndReleasesItsLease() = runBlocking {
+        val registry = registry()
+        val targets = List(16) { n ->
+            val target = registry.register("session-$n", identity("/$n"), "video", "video/mp4")
+            registry.release(requireNotNull(registry.acquire(target.token)))
+            target
+        }
+        val newest = registry.register("new", identity("/next"), "next", "video/mp4")
+        assertEquals(listOf(targets.first().token), revoked.toList())
+        assertEquals(listOf("session-0"), idle.toList())
+        assertFalse(registry.isBusy("session-0"))
+        assertTrue(registry.isBusy("session-1"))
+        val handle = requireNotNull(registry.acquire(newest.token))
+        assertEquals(8, handle.read(0, ByteArray(8), 8))
+        registry.release(handle)
+    }
+
+    @Test fun fullActiveRegistryReturnsAClearFailureAndKeepsExistingDescriptors() {
+        val registry = registry(maxTokens = 1)
+        val target = registry.register(SESSION, identity(), "video", "video/mp4")
+        val handle = requireNotNull(registry.acquire(target.token))
+        val failure = runCatching { registry.register(SESSION, identity("/new"), "new", "video/mp4") }.exceptionOrNull()
+        assertEquals(RemoteFileFailure.STREAM_LIMIT, (failure as? RemoteFileException)?.failure)
+        assertTrue(revoked.isEmpty())
+        assertEquals(target, registry.register(SESSION, identity(), "video", "video/mp4"))
+        registry.release(handle)
+    }
+
     @Test fun overlappingReleaseAcquireReleaseDoesNotCloseActiveGraceCache() = runBlocking {
         val registry = registry(graceMillis = 40)
         val target = registry.register(SESSION, identity(), "a", "video/mp4")
