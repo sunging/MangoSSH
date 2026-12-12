@@ -137,6 +137,48 @@ class TerminalChromeSettingsInstrumentedTest {
                 TerminalShortcutBarVisibility.SHOW,
                 TerminalBehaviorStore(context).current().shortcutBarVisibility,
             )
+
+            assertFalse(initial.volumeKeysAdjustFontSize)
+            preferences.edit().putString("volume_keys_font_size", "not_a_boolean").apply()
+            assertFalse(TerminalBehaviorStore(context).current().volumeKeysAdjustFontSize)
+        }
+    }
+
+    @Test fun volumeKeysZoomSwitchDefaultsOffAndPersistsToggle() {
+        withTestPreferences { context, _ ->
+            val store = TerminalBehaviorStore(context)
+            compose.setContent {
+                val behavior by store.behavior.collectAsState()
+                MaterialTheme {
+                    ShortcutSettingsPage(
+                        state = ShortcutSettingsState(
+                            config = TerminalShortcutConfig.defaults(),
+                            behavior = behavior,
+                        ),
+                        callbacks = ShortcutSettingsCallbacks(
+                            onSaveShortcuts = {},
+                            onSetRightAltMode = {},
+                            onSetDelKeyMode = {},
+                            onSetCtrlEnterSendsLineFeed = {},
+                            onSetVolumeKeysAdjustFontSize = store::setVolumeKeysAdjustFontSize,
+                        ),
+                        modifier = Modifier.testTag("shortcut_settings_page"),
+                    )
+                }
+            }
+
+            val switchRowTag = "settings_volume_keys_font_size_switch"
+            compose.onNodeWithTag("shortcut_settings_page").performScrollToNode(hasTestTag(switchRowTag))
+            val toggle = compose.onNode(isToggleable() and hasAnyAncestor(hasTestTag(switchRowTag)))
+
+            toggle.assertIsOff()
+            toggle.performClick()
+            compose.runOnIdle { assertTrue(TerminalBehaviorStore(context).current().volumeKeysAdjustFontSize) }
+            toggle.assertIsOn()
+
+            toggle.performClick()
+            compose.runOnIdle { assertFalse(TerminalBehaviorStore(context).current().volumeKeysAdjustFontSize) }
+            toggle.assertIsOff()
         }
     }
 

@@ -84,7 +84,9 @@ enum class TerminalShortcutBarVisibility(val preferenceValue: String) {
  *
  * [startInImmersiveMode] defaults to false and [shortcutBarVisibility] defaults
  * to [TerminalShortcutBarVisibility.SHOW] so existing installs keep seeing the
- * standard terminal chrome until opted in.
+ * standard terminal chrome until opted in. [volumeKeysAdjustFontSize] defaults
+ * to false so hardware volume keys keep controlling system media/ring volume
+ * unless the user explicitly opts in.
  */
 data class TerminalBehavior(
     val scrollbackLines: Int = DEFAULT_SCROLLBACK_LINES,
@@ -98,6 +100,7 @@ data class TerminalBehavior(
     val pasteConfirmationMode: TerminalPasteConfirmationMode = TerminalPasteConfirmationMode.DEFAULT,
     val startInImmersiveMode: Boolean = false,
     val shortcutBarVisibility: TerminalShortcutBarVisibility = TerminalShortcutBarVisibility.DEFAULT,
+    val volumeKeysAdjustFontSize: Boolean = false,
 ) {
     /**
      * Produces a safe persisted value when preferences are damaged or from a

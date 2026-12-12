@@ -13,6 +13,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -80,6 +81,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -88,6 +90,12 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isAltPressed
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalConfiguration
@@ -161,6 +169,7 @@ fun TerminalSessionScreen(
     val activity = LocalActivity.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
+    val screenFocusRequester = remember(session.id) { FocusRequester() }
     val terminalFocusRequester = remember(session.id) { FocusRequester() }
     val terminalModifierState = remember(session.id) { TerminalModifierState() }
     val isOpen = session.phase == TerminalSessionPhase.OPEN
@@ -255,8 +264,43 @@ fun TerminalSessionScreen(
             }
         }
     }
-    val handlePasteKey: (KeyEvent) -> Boolean = { event ->
+    // The ViewModel clears the override on disconnect. Send the resolved size to termlib
+    // explicitly, since a null override leaves its last committed pinch size in place.
+    val effectiveFontSizeSp = sessionFontSizeSp ?: appearance.fontSizeSp
+    // Repeated key and wheel events can arrive before the host echoes the new size.
+    var latestFontSizeSp by remember(session.id, effectiveFontSizeSp) {
+        mutableIntStateOf(effectiveFontSizeSp)
+    }
+    fun commitZoom(next: Int) {
+        if (next != latestFontSizeSp) {
+            latestFontSizeSp = next
+            onSessionFontSizeChange(next)
+        }
+    }
+    val applyZoomSteps by rememberUpdatedState<(Int) -> Unit> { steps ->
+        commitZoom(stepSessionFontSize(latestFontSizeSp, steps))
+    }
+    val wheelZoomAccumulator = remember(session.id) { TerminalWheelZoomAccumulator() }
+
+    val handleHostKey: (KeyEvent) -> Boolean = hostKey@{ event ->
         val nativeEvent = event.nativeKeyEvent
+        // Zoom inspects physical KeyEvent modifiers only (ignoring shortcut-bar sticky modifiers)
+        // and works regardless of session phase. Consuming both KeyDown and KeyUp keeps volume
+        // keys from triggering the system volume overlay when enabled.
+        val zoomAction = terminalZoomActionForKey(
+            event = nativeEvent,
+            volumeKeysZoom = behavior.volumeKeysAdjustFontSize,
+            rightAltMode = behavior.rightAltMode,
+        )
+        if (zoomAction != null) {
+            if (
+                event.type == KeyEventType.KeyDown &&
+                (nativeEvent.flags and android.view.KeyEvent.FLAG_CANCELED) == 0
+            ) {
+                commitZoom(nextSessionFontSize(latestFontSizeSp, appearance.fontSizeSp, zoomAction))
+            }
+            return@hostKey true
+        }
         val handled = isOpen && isTerminalPasteShortcut(
             nativeKeyCode = nativeEvent.keyCode,
             ctrl = event.isCtrlPressed,
@@ -283,6 +327,15 @@ fun TerminalSessionScreen(
     LaunchedEffect(isOpen) {
         showSoftKeyboard = isOpen
         if (!isOpen) terminalModifierState.clearTransients()
+    }
+
+    // While the session is not open, Terminal mounts no focus target of its own.
+    // Keep focus on the screen root so keyboard and opt-in volume-key zoom still work
+    // while connecting or reviewing output after disconnect.
+    LaunchedEffect(session.id, isOpen) {
+        if (!isOpen) {
+            runCatching { screenFocusRequester.requestFocus() }
+        }
     }
 
     DisposableEffect(session.id) {
@@ -381,6 +434,7 @@ fun TerminalSessionScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .testTag("terminal_session_screen")
                     // ime and navigationBars overlap at the bottom of the window; padding
                     // for both separately would double-count that overlap whenever the
                     // keyboard is open. union() takes the larger of the two instead.
@@ -413,8 +467,10 @@ fun TerminalSessionScreen(
                                 )
                             }
                             true
-                        } else handlePasteKey(event)
-                    },
+                        } else handleHostKey(event)
+                    }
+                    .focusRequester(screenFocusRequester)
+                    .focusable(),
             ) {
                 if (showTopBar) {
                     Row(
@@ -572,7 +628,28 @@ fun TerminalSessionScreen(
                         .fillMaxWidth()
                         // In landscape a side notch/cutout sits inside the terminal area
                         // itself (there is no title bar there to absorb it); keep text off it.
-                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                        // Keyed on session.id alone so zoom commits never restart pointer tracking mid-scroll.
+                        .pointerInput(session.id) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    if (event.type == PointerEventType.Scroll) {
+                                        val ctrlOnly = event.keyboardModifiers.isCtrlPressed &&
+                                            !event.keyboardModifiers.isAltPressed &&
+                                            !event.keyboardModifiers.isMetaPressed
+                                        if (ctrlOnly) {
+                                            val deltaY = event.changes.fold(0f) { acc, change -> acc + change.scrollDelta.y }
+                                            val steps = wheelZoomAccumulator.consume(deltaY)
+                                            if (steps != 0) applyZoomSteps(steps)
+                                            event.changes.forEach { it.consume() }
+                                        } else {
+                                            wheelZoomAccumulator.reset()
+                                        }
+                                    }
+                                }
+                            }
+                        },
                 ) {
                     key(appearance.font, appearance.fontSizeSp) {
                         Terminal(
@@ -580,6 +657,8 @@ fun TerminalSessionScreen(
                             modifier = Modifier.fillMaxSize().testTag("terminal_surface"),
                             typeface = terminalTypeface,
                             initialFontSize = appearance.fontSizeSp.sp,
+                            minFontSize = TERMINAL_SESSION_MIN_FONT_SIZE_SP.sp,
+                            maxFontSize = TERMINAL_SESSION_MAX_FONT_SIZE_SP.sp,
                             backgroundColor = Color(colorScheme.defaultBackgroundArgb),
                             // termlib uses this rendering argument for its cursor; text colors
                             // continue to come from the emulator's configured default palette.
@@ -597,12 +676,12 @@ fun TerminalSessionScreen(
                                 }
                             },
                             onPasteRequest = pasteFromClipboard,
-                            onInterceptKey = handlePasteKey,
+                            onInterceptKey = handleHostKey,
                             rightAltMode = behavior.rightAltMode.toTermlib(),
                             delKeyMode = behavior.delKeyMode.toTermlib(),
                             ctrlEnterSendsLineFeed = behavior.ctrlEnterSendsLineFeed,
                             maxZoomScale = behavior.maxPinchZoomScale,
-                            fontSizeOverride = sessionFontSizeSp?.sp,
+                            fontSizeOverride = effectiveFontSizeSp.sp,
                             onFontSizeCommit = { onSessionFontSizeChange(it.value.roundToInt()) },
                             // A reachable way back once the title bar is hidden: this menu
                             // does not depend on any chrome being visible.

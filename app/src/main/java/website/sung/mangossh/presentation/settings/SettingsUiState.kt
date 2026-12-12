@@ -165,6 +165,7 @@ internal data class ShortcutSettingsCallbacks(
     val onSetDelKeyMode: (TerminalDelKeyMode) -> Unit,
     val onSetCtrlEnterSendsLineFeed: (Boolean) -> Unit,
     val onSetShortcutBarVisibility: (TerminalShortcutBarVisibility) -> Unit = {},
+    val onSetVolumeKeysAdjustFontSize: (Boolean) -> Unit = {},
 )
 
 @Immutable

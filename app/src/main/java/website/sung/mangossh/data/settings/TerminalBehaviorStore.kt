@@ -57,6 +57,10 @@ class TerminalBehaviorStore(context: Context) {
     fun setShortcutBarVisibility(visibility: TerminalShortcutBarVisibility) =
         update { it.copy(shortcutBarVisibility = visibility) }
 
+    /** Persists whether hardware volume keys adjust the active terminal session's font size. */
+    fun setVolumeKeysAdjustFontSize(enabled: Boolean) =
+        update { it.copy(volumeKeysAdjustFontSize = enabled) }
+
     private fun update(transform: (TerminalBehavior) -> TerminalBehavior) {
         val next = transform(_behavior.value).normalized()
         persist(next)
@@ -79,6 +83,7 @@ class TerminalBehaviorStore(context: Context) {
         val startInImmersiveMode = readBoolean(KEY_START_IN_IMMERSIVE_MODE, false)
         val shortcutBarVisibility = TerminalShortcutBarVisibility.fromPreference(readString(KEY_SHORTCUT_BAR_VISIBILITY))
             ?: TerminalShortcutBarVisibility.DEFAULT
+        val volumeKeysAdjustFontSize = readBoolean(KEY_VOLUME_KEYS_FONT_SIZE, false)
         return TerminalBehavior(
             scrollbackLines = scrollbackLines,
             boldAsBright = boldAsBright,
@@ -91,6 +96,7 @@ class TerminalBehaviorStore(context: Context) {
             pasteConfirmationMode = pasteConfirmationMode,
             startInImmersiveMode = startInImmersiveMode,
             shortcutBarVisibility = shortcutBarVisibility,
+            volumeKeysAdjustFontSize = volumeKeysAdjustFontSize,
         ).normalized()
     }
 
@@ -127,6 +133,7 @@ class TerminalBehaviorStore(context: Context) {
             putString(KEY_PASTE_CONFIRMATION_MODE, behavior.pasteConfirmationMode.preferenceValue)
             putBoolean(KEY_START_IN_IMMERSIVE_MODE, behavior.startInImmersiveMode)
             putString(KEY_SHORTCUT_BAR_VISIBILITY, behavior.shortcutBarVisibility.preferenceValue)
+            putBoolean(KEY_VOLUME_KEYS_FONT_SIZE, behavior.volumeKeysAdjustFontSize)
         }
     }
 
@@ -143,5 +150,6 @@ class TerminalBehaviorStore(context: Context) {
         const val KEY_PASTE_CONFIRMATION_MODE = "paste_confirmation_mode"
         const val KEY_START_IN_IMMERSIVE_MODE = "start_in_immersive_mode"
         const val KEY_SHORTCUT_BAR_VISIBILITY = "shortcut_bar_visibility"
+        const val KEY_VOLUME_KEYS_FONT_SIZE = "volume_keys_font_size"
     }
 }

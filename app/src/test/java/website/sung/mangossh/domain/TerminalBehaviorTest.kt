@@ -19,6 +19,7 @@ class TerminalBehaviorTest {
         assertEquals(TerminalDelKeyMode.DELETE, behavior.delKeyMode)
         assertFalse(behavior.startInImmersiveMode)
         assertEquals(TerminalShortcutBarVisibility.SHOW, behavior.shortcutBarVisibility)
+        assertFalse(behavior.volumeKeysAdjustFontSize)
     }
 
     /** Deliberately not the prior behavior: Ctrl+Enter should insert a newline in Claude Code and Codex. */

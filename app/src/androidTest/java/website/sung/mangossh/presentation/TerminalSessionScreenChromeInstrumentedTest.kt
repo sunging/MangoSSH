@@ -1,5 +1,10 @@
 package website.sung.mangossh.presentation
 
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.KeyEvent as AndroidKeyEvent
+import android.view.MotionEvent
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -7,16 +12,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.flow.MutableSharedFlow
 import org.connectbot.terminal.TerminalEmulatorFactory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import website.sung.mangossh.domain.ConnectionProtocol
@@ -39,6 +52,10 @@ import org.connectbot.terminal.R as TerminalR
 class TerminalSessionScreenChromeInstrumentedTest {
     @get:Rule val composeRule = createComposeRule()
     private var sessionFontSizeSp by mutableStateOf<Int?>(null)
+    private var baseFontSizeSp by mutableIntStateOf(TerminalAppearance.DEFAULT_FONT_SIZE_SP)
+    private var phaseState by mutableStateOf(TerminalSessionPhase.CONNECTING)
+    @Volatile private var columns = 0
+    private val sent = StringBuffer()
     private var mounted by mutableStateOf(true)
     private var instanceKey by mutableIntStateOf(0)
     private var behaviorState by mutableStateOf(TerminalBehavior())
@@ -212,6 +229,223 @@ class TerminalSessionScreenChromeInstrumentedTest {
         composeRule.onNodeWithTag("terminal_shortcut_bar").assertDoesNotExist()
     }
 
+    @Test
+    fun ctrlAltZoomShortcutsAdjustAndResetSessionFontSize() {
+        mount()
+        val target = composeRule.onNodeWithTag("terminal_session_screen")
+        target.assertIsFocused()
+
+        target.performKeyInput {
+            keyDown(Key.CtrlLeft)
+            keyDown(Key.AltLeft)
+            pressKey(Key.Equals)
+            keyUp(Key.AltLeft)
+            keyUp(Key.CtrlLeft)
+        }
+        composeRule.runOnIdle {
+            assertEquals(TerminalAppearance.DEFAULT_FONT_SIZE_SP + 1, sessionFontSizeSp)
+        }
+
+        target.performKeyInput {
+            keyDown(Key.CtrlLeft)
+            keyDown(Key.AltLeft)
+            pressKey(Key.Minus)
+            keyUp(Key.AltLeft)
+            keyUp(Key.CtrlLeft)
+        }
+        composeRule.runOnIdle {
+            assertEquals(TerminalAppearance.DEFAULT_FONT_SIZE_SP, sessionFontSizeSp)
+        }
+
+        composeRule.runOnIdle { sessionFontSizeSp = 20 }
+        composeRule.waitForIdle()
+        target.performKeyInput {
+            keyDown(Key.CtrlLeft)
+            keyDown(Key.AltLeft)
+            pressKey(Key.Zero)
+            keyUp(Key.AltLeft)
+            keyUp(Key.CtrlLeft)
+        }
+        composeRule.runOnIdle {
+            assertEquals(TerminalAppearance.DEFAULT_FONT_SIZE_SP, sessionFontSizeSp)
+        }
+    }
+
+    @Test
+    fun openTerminalConsumesZoomChordsAndForwardsOrdinaryInput() {
+        mount(TerminalSessionPhase.OPEN, TerminalBehavior(volumeKeysAdjustFontSize = true))
+        val target = composeRule.onNodeWithTag("terminal_surface")
+        target.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+        target.performKeyInput {
+            keyDown(Key.CtrlLeft)
+            keyDown(Key.AltLeft)
+            keyDown(Key.ShiftLeft)
+            pressKey(Key.Equals)
+            keyUp(Key.ShiftLeft)
+            keyUp(Key.AltLeft)
+            keyUp(Key.CtrlLeft)
+            pressKey(Key.VolumeUp)
+            pressKey(Key.A)
+        }
+        composeRule.waitUntil(5_000) { sent.isNotEmpty() }
+        composeRule.runOnIdle {
+            assertEquals("a", sent.toString())
+            assertEquals(TerminalAppearance.DEFAULT_FONT_SIZE_SP + 2, sessionFontSizeSp)
+        }
+    }
+
+    @Test
+    fun clearingOverrideAfterDisconnectRestoresTheRenderedGridBeforeZooming() {
+        mount(TerminalSessionPhase.OPEN, TerminalBehavior(volumeKeysAdjustFontSize = true))
+        composeRule.waitUntil(5_000) { columns > 0 }
+        val baseColumns = columns
+        composeRule.runOnIdle { sessionFontSizeSp = 20 }
+        composeRule.waitUntil(5_000) { columns < baseColumns }
+        val zoomedColumns = columns
+
+        // Keep the same emulator and screen, as when a failed connection retains output.
+        composeRule.runOnIdle { phaseState = TerminalSessionPhase.CLOSED }
+        composeRule.runOnIdle { sessionFontSizeSp = null }
+        composeRule.waitUntil(5_000) { columns == baseColumns }
+        val target = composeRule.onNodeWithTag("terminal_session_screen")
+        target.assertIsFocused()
+        target.performKeyInput { pressKey(Key.VolumeUp) }
+        composeRule.waitUntil(5_000) { columns in (zoomedColumns + 1) until baseColumns }
+        composeRule.runOnIdle {
+            assertEquals(TerminalAppearance.DEFAULT_FONT_SIZE_SP + 1, sessionFontSizeSp)
+        }
+    }
+
+    @Test
+    fun volumeKeysZoomOnlyWhenEnabled() {
+        mount(behavior = TerminalBehavior(volumeKeysAdjustFontSize = false))
+        val target = composeRule.onNodeWithTag("terminal_session_screen")
+        target.assertIsFocused()
+
+        target.performKeyInput { pressKey(Key.VolumeUp) }
+        composeRule.runOnIdle {
+            assertNull(sessionFontSizeSp)
+            behaviorState = TerminalBehavior(volumeKeysAdjustFontSize = true)
+        }
+        composeRule.waitForIdle()
+
+        target.performKeyInput { pressKey(Key.VolumeUp) }
+        composeRule.runOnIdle {
+            assertEquals(TerminalAppearance.DEFAULT_FONT_SIZE_SP + 1, sessionFontSizeSp)
+        }
+
+        target.performKeyInput { pressKey(Key.VolumeDown) }
+        composeRule.runOnIdle {
+            assertEquals(TerminalAppearance.DEFAULT_FONT_SIZE_SP, sessionFontSizeSp)
+        }
+    }
+
+    private val ctrlMeta = AndroidKeyEvent.META_CTRL_ON or AndroidKeyEvent.META_CTRL_LEFT_ON
+
+    private fun dispatchMouseWheel(vScroll: Float, metaState: Int = 0) {
+        val terminalNode = composeRule.onNodeWithTag("terminal_surface").fetchSemanticsNode()
+        val rootView = (terminalNode.root as ViewRootForTest).view
+        val center = terminalNode.boundsInRoot.center
+        composeRule.runOnIdle {
+            val now = SystemClock.uptimeMillis()
+            val props = arrayOf(
+                MotionEvent.PointerProperties().apply {
+                    id = 0
+                    toolType = MotionEvent.TOOL_TYPE_MOUSE
+                },
+            )
+            val coords = arrayOf(
+                MotionEvent.PointerCoords().apply {
+                    x = center.x
+                    y = center.y
+                    setAxisValue(MotionEvent.AXIS_VSCROLL, vScroll)
+                },
+            )
+            val event = MotionEvent.obtain(
+                now,
+                now,
+                MotionEvent.ACTION_SCROLL,
+                1,
+                props,
+                coords,
+                metaState,
+                0,
+                1f,
+                1f,
+                0,
+                0,
+                InputDevice.SOURCE_MOUSE,
+                0,
+            )
+            try {
+                rootView.dispatchGenericMotionEvent(event)
+            } finally {
+                event.recycle()
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun wheelFollowsLiveBaseSizeAndKeyboardZoomOnTheSameScreen() {
+        mount(behavior = TerminalBehavior(volumeKeysAdjustFontSize = true))
+        dispatchMouseWheel(1f, ctrlMeta)
+        composeRule.runOnIdle {
+            assertEquals(TerminalAppearance.DEFAULT_FONT_SIZE_SP + 1, sessionFontSizeSp)
+            baseFontSizeSp = 18
+            sessionFontSizeSp = null
+        }
+        dispatchMouseWheel(1f, ctrlMeta)
+        composeRule.runOnIdle { assertEquals(19, sessionFontSizeSp) }
+        composeRule.onNodeWithTag("terminal_session_screen").performKeyInput { pressKey(Key.VolumeUp) }
+        composeRule.runOnIdle { assertEquals(20, sessionFontSizeSp) }
+        dispatchMouseWheel(1f, ctrlMeta)
+        composeRule.runOnIdle { assertEquals(21, sessionFontSizeSp) }
+    }
+
+    @Test
+    fun ctrlMouseWheelAdjustsSessionFontSizeAndIgnoresUnmodifiedScroll() {
+        mount()
+        val ctrlAltMeta = ctrlMeta or AndroidKeyEvent.META_ALT_ON or AndroidKeyEvent.META_ALT_LEFT_ON
+
+        // Plain wheel and Ctrl+Alt+wheel must not zoom.
+        dispatchMouseWheel(vScroll = 1f, metaState = 0)
+        composeRule.runOnIdle { assertNull(sessionFontSizeSp) }
+
+        dispatchMouseWheel(vScroll = 1f, metaState = ctrlAltMeta)
+        composeRule.runOnIdle { assertNull(sessionFontSizeSp) }
+
+        // Positive Android AXIS_VSCROLL = wheel up = zoom in.
+        dispatchMouseWheel(vScroll = 1f, metaState = ctrlMeta)
+        composeRule.runOnIdle {
+            assertEquals(TerminalAppearance.DEFAULT_FONT_SIZE_SP + 1, sessionFontSizeSp)
+        }
+
+        // Fractional wheel ticks accumulate across events.
+        dispatchMouseWheel(vScroll = 0.5f, metaState = ctrlMeta)
+        composeRule.runOnIdle {
+            assertEquals(TerminalAppearance.DEFAULT_FONT_SIZE_SP + 1, sessionFontSizeSp)
+        }
+        dispatchMouseWheel(vScroll = 0.5f, metaState = ctrlMeta)
+        composeRule.runOnIdle {
+            assertEquals(TerminalAppearance.DEFAULT_FONT_SIZE_SP + 2, sessionFontSizeSp)
+        }
+
+        // Negative Android AXIS_VSCROLL = wheel down = zoom out.
+        dispatchMouseWheel(vScroll = -1f, metaState = ctrlMeta)
+        composeRule.runOnIdle {
+            assertEquals(TerminalAppearance.DEFAULT_FONT_SIZE_SP + 1, sessionFontSizeSp)
+        }
+
+        // Unmodified scroll clears any pending fractional remainder.
+        dispatchMouseWheel(vScroll = 0.6f, metaState = ctrlMeta)
+        dispatchMouseWheel(vScroll = 1f, metaState = 0)
+        dispatchMouseWheel(vScroll = 0.5f, metaState = ctrlMeta)
+        composeRule.runOnIdle {
+            assertEquals(TerminalAppearance.DEFAULT_FONT_SIZE_SP + 1, sessionFontSizeSp)
+        }
+    }
+
     private fun openChromeMenu() {
         composeRule.onNodeWithTag("terminal_immersive_toggle").performTouchInput { longClick() }
     }
@@ -230,6 +464,7 @@ class TerminalSessionScreenChromeInstrumentedTest {
         behavior: TerminalBehavior = TerminalBehavior(),
         hardwareKeyboardAttached: Boolean = false,
     ) {
+        phaseState = phase
         behaviorState = behavior
         hardwareKeyboardAttachedState = hardwareKeyboardAttached
         composeRule.setContent {
@@ -241,9 +476,11 @@ class TerminalSessionScreenChromeInstrumentedTest {
                             initialCols = 80,
                             defaultForeground = Color.White,
                             defaultBackground = Color.Black,
-                            onKeyboardInput = {},
+                            onKeyboardInput = { sent.append(it.decodeToString()) },
+                            onResize = { columns = it.columns },
                         )
                     }
+                    DisposableEffect(emulator) { onDispose(emulator::close) }
                     TerminalSessionScreen(
                         session = TerminalSessionState(
                             id = "session-$instanceKey",
@@ -251,11 +488,10 @@ class TerminalSessionScreenChromeInstrumentedTest {
                             title = "test-host",
                             endpoint = "test-host:22",
                             protocol = ConnectionProtocol.SSH,
-                            // Kept off OPEN so the terminal never requests the real soft keyboard.
-                            phase = phase,
+                            phase = phaseState,
                         ),
                         terminalEmulator = emulator,
-                        appearance = TerminalAppearance(),
+                        appearance = TerminalAppearance(fontSizeSp = baseFontSizeSp),
                         behavior = behaviorState,
                         shortcutConfig = TerminalShortcutConfig.defaults(),
                         clipboardCopies = remember(instanceKey) { MutableSharedFlow<TerminalClipboardCopy>() },

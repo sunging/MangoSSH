@@ -691,6 +691,11 @@ class MangoSshViewModel @JvmOverloads constructor(
         terminalBehaviorStore.setShortcutBarVisibility(visibility)
     }
 
+    /** Applies immediately to the terminal currently on screen. */
+    fun setTerminalVolumeKeysAdjustFontSize(enabled: Boolean) {
+        terminalBehaviorStore.setVolumeKeysAdjustFontSize(enabled)
+    }
+
     /** Applied to connections opened after this call; zero disables SSH transport keepalives. */
     fun setConnectionKeepaliveSeconds(seconds: Int) {
         connectionPreferencesStore.setKeepaliveSeconds(seconds)

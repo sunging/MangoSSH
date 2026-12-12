@@ -20,7 +20,10 @@ import website.sung.mangossh.ui.components.MangoSectionHeader
 import website.sung.mangossh.ui.components.SettingsChoiceRow
 import website.sung.mangossh.ui.components.SettingsSwitchRow
 
-/** Keys & shortcuts detail page: the shortcut bar editor, plus right-Alt, backspace-key and Ctrl+Enter input modes. */
+/**
+ * Keys & shortcuts detail page: the shortcut bar editor and visibility policy, plus right-Alt,
+ * backspace-key, Ctrl+Enter, and volume-key text zoom input modes.
+ */
 @Composable
 internal fun ShortcutSettingsPage(
     state: ShortcutSettingsState,
@@ -102,6 +105,13 @@ private fun TerminalInputModesCard(
             checked = behavior.ctrlEnterSendsLineFeed,
             onCheckedChange = callbacks.onSetCtrlEnterSendsLineFeed,
             modifier = Modifier.testTag("settings_ctrl_enter_line_feed_switch"),
+        )
+        SettingsSwitchRow(
+            title = stringResource(R.string.settings_shortcuts_volume_zoom_title),
+            summary = stringResource(R.string.settings_shortcuts_volume_zoom_summary),
+            checked = behavior.volumeKeysAdjustFontSize,
+            onCheckedChange = callbacks.onSetVolumeKeysAdjustFontSize,
+            modifier = Modifier.testTag("settings_volume_keys_font_size_switch"),
         )
     }
 }
