@@ -974,7 +974,7 @@ class SshSessionController internal constructor(
         }
         resourceMonitor.stop(sessionId, remove = true)
         managed.resizeQueue?.close()
-        managed.readerJobs.toList().forEach(Job::cancel)
+        managed.readerJobs.snapshotForCleanup().forEach(Job::cancel)
         cleanupScope.launch {
             step { detached.first?.close() }
             if (detached.second != null) {
@@ -995,7 +995,7 @@ class SshSessionController internal constructor(
      */
     internal fun onForegroundServiceUnavailable(error: RuntimeException) {
         forwarding.stopAll(error)
-        sessionsById.entries.toList().forEach { (sessionId, managed) ->
+        sessionsById.entries.snapshotForCleanup().forEach { (sessionId, managed) ->
             finishSession(
                 sessionId = sessionId,
                 managed = managed,
@@ -1014,7 +1014,7 @@ class SshSessionController internal constructor(
      */
     fun clear() {
         forwarding.stopAll()
-        sessionsById.toMap().forEach { (sessionId, managed) ->
+        sessionsById.entries.snapshotForCleanup().forEach { (sessionId, managed) ->
             finishSession(
                 sessionId = sessionId,
                 managed = managed,
@@ -1097,7 +1097,7 @@ class SshSessionController internal constructor(
         step { managed.connectionJob?.cancel() }
         step { managed.keepaliveJob?.cancel() }
         step { managed.sshFeatureKeepaliveJob?.cancel() }
-        step { managed.readerJobs.toList().forEach(Job::cancel) }
+        step { managed.readerJobs.snapshotForCleanup().forEach(Job::cancel) }
         step { managed.connection.close() }
         val jumps = synchronized(managed.lifecycle.lock) { managed.jumpConnections.toList().asReversed().also { managed.jumpConnections.clear() } }
         jumps.forEach { connection -> step { connection.close() } }
