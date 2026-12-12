@@ -1769,6 +1769,10 @@ class SshSessionController internal constructor(
         }
     }
 
+    /** Only an authenticated session can identify the owner of a local quick-connect draft. */
+    internal fun verifiedDraftIdentity(sessionId: String): TransferHostIdentity? =
+        sessionsById[sessionId]?.transferIdentity()
+
     /** Uses the authenticated target only. Mosh replacements prove the same key and account. */
     private fun ManagedSession.transferIdentity(): TransferHostIdentity? = connection.authenticatedIdentity?.let { identity ->
         val key = identity.hostKey

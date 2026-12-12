@@ -71,7 +71,8 @@ internal class RemoteDraftStore(
     /** Null when there is no draft or its data fails authentication or parsing. */
     fun load(profileId: String, path: String): RemoteDraft? {
         val file = fileFor(profileId, path)
-        if (!file.isFile) return null
+        // Unknown/inaccessible is different from absent. Propagate transient failures to the editor.
+        if (Files.notExists(file.toPath())) return null
         return read(file)?.takeIf { it.profileId == profileId && it.path == path }
     }
 

@@ -377,6 +377,7 @@ class MangoSshViewModel @JvmOverloads constructor(
             viewModelScope, runtime.remoteDrafts, sessionController::readEditableText, sessionController::saveEditableText,
             canOpen = { sessionId -> !_appLocked.value && remoteBrowser.value?.sessionId == sessionId },
             onOpenFailed = { _userMessage.value = uiText(R.string.editor_failure) },
+            verifiedIdentity = sessionController::verifiedDraftIdentity,
             onSaved = ::remoteEditorSaved,
         )
     }

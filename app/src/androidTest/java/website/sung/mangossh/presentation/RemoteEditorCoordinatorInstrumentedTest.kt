@@ -6,9 +6,12 @@ import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.KeyGenerator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -17,6 +20,9 @@ import org.junit.Assert.*
 import org.junit.Test
 import website.sung.mangossh.data.drafts.RemoteDraft
 import website.sung.mangossh.data.drafts.RemoteDraftStore
+import website.sung.mangossh.domain.ConnectionRoute
+import website.sung.mangossh.session.QuickConnectIdentity
+import website.sung.mangossh.session.TransferHostIdentity
 import website.sung.mangossh.session.EditableRemoteText
 import website.sung.mangossh.session.MAX_REMOTE_PREVIEW_BYTES
 import website.sung.mangossh.session.RemoteTarget
@@ -44,6 +50,150 @@ class RemoteEditorCoordinatorInstrumentedTest {
     private fun CoroutineScope.editor(store: RemoteDraftStore, read: suspend (String, String) -> EditableRemoteText) =
         RemoteEditorCoordinator(this, store, read, { _, _, _, _, _ -> error("Unexpected save") },
             canOpen = { true }, onOpenFailed = { error("Unexpected open failure") }, onSaved = {})
+
+    @Test fun transientReadFailureNeverReplacesOrDeletesTheExistingSlot() = fixture { directory, store, failKey ->
+        val path = "/sample"
+        store.save(RemoteDraft("profile", path, "preserve", ByteArray(32), 1234))
+        val encrypted = directory.listFiles()!!.single()
+        val bytes = encrypted.readBytes()
+        failKey.set(true)
+        val editor = editor(store) { _, file -> source(file) }
+        editor.open("session", path, "profile")
+        val failed = editor.state.first { it?.draftReadFailed == true }!!
+        assertFalse(failed.canSave)
+        editor.change("do not write")
+        editor.save(null, false)
+        editor.flushDraft()
+        editor.onLocked()
+        assertEquals(failed, editor.state.value)
+        assertArrayEquals(bytes, encrypted.readBytes())
+        editor.reload()
+        editor.state.first { it?.busy == false }
+        assertTrue(editor.state.value!!.draftReadFailed)
+        failKey.set(false)
+        editor.reload()
+        val checked = editor.state.first { it?.recovered != null }!!
+        assertFalse(checked.draftReadFailed)
+        assertEquals("preserve", checked.recovered!!.text)
+        assertArrayEquals(bytes, encrypted.readBytes())
+        editor.restore()
+        assertTrue(editor.state.value!!.canSave)
+    }
+
+    @Test fun cancelledWritePreservesTheTextAndAllowsARetry() = fixture { _, store, _ ->
+        var attempts = 0
+        var saved = false
+        val editor = RemoteEditorCoordinator(this, store, { _, file -> source(file) },
+            { _, _, _, _, _ -> if (++attempts == 1) throw CancellationException() },
+            { true }, { error("Unexpected open failure") }, { saved = true })
+        editor.open("session", "/sample", "profile")
+        editor.state.first { it != null }
+        editor.change("pending")
+        editor.save(null, false)
+        val retry = editor.state.first { it?.busy == false && it.draftPersistence == DraftPersistence.STORED }!!
+        assertEquals("pending", retry.draft)
+        assertTrue(retry.canSave)
+        assertFalse(saved)
+        assertEquals("pending", store.load("profile", "/sample")!!.text)
+        editor.change("newer")
+        editor.save(null, false)
+        editor.state.first { it == null }
+        assertTrue(saved)
+        assertEquals(2, attempts)
+        assertEquals(0, store.count())
+    }
+
+    @Test fun cancelledReloadLeavesTheOriginalRevisionEditable() = fixture { _, store, _ ->
+        var opened = false
+        val editor = editor(store) { _, file ->
+            if (opened) throw CancellationException()
+            opened = true
+            source(file)
+        }
+        editor.open("session", "/sample", "profile")
+        editor.state.first { it != null }
+        editor.change("pending")
+        editor.flushDraft()
+        val saved = editor.state.first { it?.draftPersistence == DraftPersistence.STORED }!!
+        editor.reload()
+        val retry = editor.state.first { it?.busy == false }!!
+        assertEquals(saved, retry)
+        assertEquals("pending", store.load("profile", "/sample")!!.text)
+        editor.close(false, true)
+        assertNull(editor.state.value)
+    }
+
+    @Test fun lateFailureOfACancelledReloadCannotUnlockTheNextSave() = fixture { _, store, _ ->
+        val oldRead = CompletableDeferred<Job>()
+        val failRead = CompletableDeferred<Unit>()
+        val writing = CompletableDeferred<Unit>()
+        val finishWrite = CompletableDeferred<Unit>()
+        var reads = 0
+        val editor = RemoteEditorCoordinator(this, store, { _, path ->
+            if (++reads == 1) source(path) else {
+                oldRead.complete(checkNotNull(currentCoroutineContext()[Job]))
+                withContext(NonCancellable) {
+                    failRead.await()
+                    throw IOException()
+                }
+            }
+        }, { _, _, _, _, _ ->
+            writing.complete(Unit)
+            finishWrite.await()
+            throw CancellationException()
+        }, { true }, { error("Unexpected open failure") }, { error("Unexpected save") })
+        editor.open("session", "/file", "profile")
+        editor.state.first { it != null }
+        editor.change("pending")
+        editor.flushDraft()
+        editor.state.first { it?.draftPersistence == DraftPersistence.STORED }
+        try {
+            editor.reload()
+            val cancelled = oldRead.await()
+            editor.onLocked()
+            assertFalse(editor.state.value!!.busy)
+            editor.save(null, false)
+            writing.await()
+            failRead.complete(Unit)
+            cancelled.join()
+            val saving = editor.state.value!!
+            assertTrue(saving.busy)
+            assertFalse(saving.failed)
+            assertFalse(saving.canSave)
+            editor.change("blocked")
+            assertEquals("pending", editor.state.value!!.draft)
+            finishWrite.complete(Unit)
+            editor.state.first { it?.canSave == true }
+            assertEquals("pending", store.load("profile", "/file")!!.text)
+        } finally {
+            failRead.complete(Unit)
+            finishWrite.complete(Unit)
+        }
+    }
+
+    @Test fun onlyTheSameVerifiedQuickConnectionOffersTheDraftAgain() = fixture { _, store, _ ->
+        val profile = QuickConnectIdentity.profile("", "node", "example.invalid", "test")
+        val first = TransferHostIdentity(profile, "example.invalid", 22, "test", ConnectionRoute.TSNET,
+            emptyList(), UUID.randomUUID().toString())
+        var verified = first
+        val editor = RemoteEditorCoordinator(this, store, { _, file -> source(file) },
+            { _, _, _, _, _ -> error("Unexpected save") }, { true }, { error("Unexpected open failure") }, {},
+            verifiedIdentity = { verified })
+        editor.open("one", "/sample", profile)
+        editor.state.first { it != null }
+        editor.change("saved")
+        editor.flushDraft()
+        editor.state.first { it?.draftPersistence == DraftPersistence.STORED }
+        editor.close(false, true)
+        verified = first.copy(hostKey = UUID.randomUUID().toString())
+        editor.open("different", "/sample", profile)
+        assertNull(editor.state.first { it != null }!!.recovered)
+        editor.close(false, false)
+        verified = first.copy()
+        editor.open("same", "/sample", QuickConnectIdentity.profile("", "node", "example.invalid", "test"))
+        assertEquals("saved", editor.state.first { it != null }!!.recovered?.text)
+        assertEquals(1, store.count())
+    }
 
     @Test fun lateReadCannotReplaceTheNewSessionAndPath() = fixture { _, store, _ ->
         val started = CompletableDeferred<Unit>()

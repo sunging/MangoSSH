@@ -22,9 +22,11 @@ import website.sung.mangossh.session.AtomicReplaceUnavailableException
 import website.sung.mangossh.session.EditableRemoteText
 import website.sung.mangossh.session.MAX_REMOTE_PREVIEW_BYTES
 import website.sung.mangossh.session.MetadataPreservationException
+import website.sung.mangossh.session.QuickConnectIdentity
 import website.sung.mangossh.session.RemoteOperationException
 import website.sung.mangossh.session.RemoteOperationFailure
 import website.sung.mangossh.session.SourceChangedException
+import website.sung.mangossh.session.TransferHostIdentity
 import website.sung.mangossh.session.TextDiff
 
 /** Identifies one editing instance even across successive opens of the same path and session. */
@@ -43,6 +45,7 @@ internal class RemoteEditorCoordinator(
     private val canOpen: (String) -> Boolean,
     private val onOpenFailed: () -> Unit,
     private val onSaved: () -> Unit,
+    private val verifiedIdentity: (String) -> TransferHostIdentity? = { null },
 ) {
     private val mutableState = MutableStateFlow<RemoteEditorUiState?>(null)
     val state = mutableState.asStateFlow()
@@ -54,6 +57,7 @@ internal class RemoteEditorCoordinator(
     private var actionJob: Job? = null
     private var reviewJob: Job? = null
     private var debounce: Job? = null
+    private var busyOperation = 0L
     private var deletingSlot = false
 
     fun open(sessionId: String, path: String, profileId: String?) {
@@ -64,19 +68,14 @@ internal class RemoteEditorCoordinator(
         openJob = scope.launch {
             try {
                 val source = readRemote(sessionId, path)
-                val stored = profileId?.let { id -> store { load(id, source.path) }.getOrNull() }
-                val recovered = stored?.takeIf { it.text != source.text }?.let {
-                    RecoveredDraft(it.text, it.savedAtEpochMillis, !it.baseDigest.contentEquals(source.digest),
-                        changes(source.text, it.text))
-                }
+                val owner = if (QuickConnectIdentity.isTemporary(profileId)) {
+                    val verified = verifiedIdentity(sessionId)
+                    withContext(Dispatchers.Default) { QuickConnectIdentity.draftOwner(profileId, verified) }
+                } else profileId
+                val opened = checkDraft(RemoteEditorUiState(sessionId, source, profileId = owner, instance = request.instance))
                 ensureActive()
                 if (opening != request || !canOpen(sessionId)) return@launch
-                val opened = RemoteEditorUiState(sessionId, source, profileId = profileId, recovered = recovered,
-                    instance = request.instance)
-                mutableState.value = opened
-                if (stored != null && recovered == null) {
-                    persist(opened)
-                }
+                publish(opened)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -85,6 +84,26 @@ internal class RemoteEditorCoordinator(
                 if (opening == request) opening = null
             }
         }
+    }
+
+    /** The editor remains read-only if checking the previous draft failed, including on retry. */
+    private suspend fun checkDraft(editor: RemoteEditorUiState): RemoteEditorUiState {
+        val id = editor.profileId ?: return editor
+        val result = store { load(id, editor.source.path) }
+        if (result.isFailure) return editor.copy(busy = false, draftReadFailed = true)
+        val stored = result.getOrNull()
+        val recovered = stored?.takeIf { it.text != editor.source.text }?.let {
+            RecoveredDraft(it.text, it.savedAtEpochMillis, !it.baseDigest.contentEquals(editor.source.digest),
+                changes(editor.source.text, it.text))
+        }
+        val redundant = stored != null && recovered == null
+        return editor.copy(busy = false, draftReadFailed = false, recovered = recovered,
+            draftPersistence = if (redundant) DraftPersistence.PENDING else DraftPersistence.NONE)
+    }
+
+    private fun publish(editor: RemoteEditorUiState) {
+        mutableState.value = editor
+        if (editor.draftPersistence == DraftPersistence.PENDING) persist(editor)
     }
 
     fun cancelOpen() {
@@ -96,6 +115,7 @@ internal class RemoteEditorCoordinator(
     fun cancelReads() {
         cancelOpen()
         if (!deletingSlot && reloadJob?.isActive == true) {
+            busyOperation++
             reloadJob?.cancel()
             mutableState.value = state.value?.copy(busy = false)
         }
@@ -103,7 +123,7 @@ internal class RemoteEditorCoordinator(
 
     fun change(text: String) {
         val current = state.value ?: return
-        if (current.busy || current.recovered != null || text == current.draft) return
+        if (current.busy || current.draftReadFailed || current.recovered != null || text == current.draft) return
         val size = if (text.length <= RemoteDraftCodec.MAX_TEXT_BYTES) current.source.encodedSize(text) else Int.MAX_VALUE
         val reducingLegacyDraft = current.encodedBytes > MAX_REMOTE_PREVIEW_BYTES && size < current.encodedBytes &&
             text.encodeToByteArray().size <= RemoteDraftCodec.MAX_TEXT_BYTES
@@ -144,6 +164,7 @@ internal class RemoteEditorCoordinator(
         if (opening?.sessionId == sessionId) cancelOpen()
         val current = state.value?.takeIf { it.sessionId == sessionId } ?: return
         if (!deletingSlot) {
+            busyOperation++
             actionJob?.cancel()
             reloadJob?.cancel()
         }
@@ -183,25 +204,51 @@ internal class RemoteEditorCoordinator(
         }
     }
 
+    /**
+     * Authentication can be cancelled while the parent session stays alive. Release only the
+     * busy flag this operation owns, retaining any text and newer local persistence result.
+     */
+    private fun runBusy(current: RemoteEditorUiState, action: suspend CoroutineScope.() -> Unit): Job {
+        val owner = ++busyOperation
+        return scope.launch {
+            try {
+                action()
+            } finally {
+                if (busyOperation == owner && isCurrent(current) && state.value?.busy == true) {
+                    mutableState.value = state.value?.copy(busy = false)
+                }
+            }
+        }
+    }
+
     fun reload() {
         val current = state.value ?: return
         if (current.busy || current.disconnected) return
         mutableState.value = current.copy(busy = true, review = null, failed = false)
-        reloadJob = scope.launch {
+        reloadJob = runBusy(current) {
             try {
+                if (current.draftReadFailed) {
+                    // Only check the local slot. A normal reload would delete it.
+                    val checked = checkDraft(current)
+                    ensureActive()
+                    if (isCurrent(current)) publish(checked)
+                    return@runBusy
+                }
                 val source = readRemote(current.sessionId, current.source.path)
                 ensureActive()
-                if (!isCurrent(current)) return@launch
+                if (!isCurrent(current)) return@runBusy
                 debounce?.cancel()
                 val removed = deleteSlot(current)
                 ensureActive()
-                if (!isCurrent(current)) return@launch
+                if (!isCurrent(current)) return@runBusy
                 mutableState.value = if (removed) RemoteEditorUiState(current.sessionId, source, profileId = current.profileId,
                     instance = ++nextInstance, disconnected = state.value?.disconnected == true)
                 else state.value?.copy(busy = false, draftPersistence = DraftPersistence.FAILED)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
+                // A cancelled read may finish with an I/O error after another operation took over.
+                ensureActive()
                 if (isCurrent(current)) mutableState.value = state.value?.copy(busy = false, failed = true)
             }
         }
@@ -231,7 +278,7 @@ internal class RemoteEditorCoordinator(
         mutableState.value = current.copy(busy = true, review = null, conflict = false, needsDirectApproval = false,
             failed = false, metadataFailure = false, invalidName = false)
         flushDraft()
-        actionJob = scope.launch {
+        actionJob = runBusy(current) {
             val error = try {
                 writeRemote(current.sessionId, current.source, current.draft, alternateName, allowDirect)
                 null
@@ -239,11 +286,11 @@ internal class RemoteEditorCoordinator(
                 throw cancelled
             } catch (error: Exception) { error }
             ensureActive()
-            if (!isCurrent(current)) return@launch
+            if (!isCurrent(current)) return@runBusy
             if (error == null) {
                 val removed = deleteSlot(current)
                 ensureActive()
-                if (!isCurrent(current)) return@launch
+                if (!isCurrent(current)) return@runBusy
                 if (removed) hide() else mutableState.value = state.value?.copy(busy = false, draftPersistence = DraftPersistence.FAILED)
                 onSaved()
             } else {
@@ -270,6 +317,7 @@ internal class RemoteEditorCoordinator(
     private fun discard(current: RemoteEditorUiState, after: (RemoteEditorUiState) -> RemoteEditorUiState?) {
         debounce?.cancel()
         mutableState.value = current.copy(busy = true)
+        busyOperation++
         actionJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val removed = deleteSlot(current)
             if (!isCurrent(current)) return@launch
@@ -288,7 +336,7 @@ internal class RemoteEditorCoordinator(
     }
 
     private fun persist(current: RemoteEditorUiState) {
-        if (!isCurrent(current) || current.recovered != null) return
+        if (!isCurrent(current) || current.draftReadFailed || current.recovered != null) return
         mutableState.value = state.value?.copy(draftPersistence = DraftPersistence.WRITING)
         val dirty = current.draft != current.source.text
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
