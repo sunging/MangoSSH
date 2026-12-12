@@ -181,7 +181,8 @@ class VaultRepository(context: Context, private val storage: AndroidKeystoreVaul
         )
     }
 
-    suspend fun upsertPortForward(rule: PortForwardRule) = mutate { snapshot ->
+    /** A restart may write only while its original listener and approval are still current. */
+    suspend fun upsertPortForward(rule: PortForwardRule, allowed: () -> Boolean = { true }) = mutate(allowed) { snapshot ->
         snapshot.copy(portForwards = snapshot.portForwards.filterNot { it.id == rule.id }.plus(rule))
     }
 

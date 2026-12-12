@@ -38,6 +38,10 @@ import website.sung.mangossh.data.sync.WebDavClient
 import website.sung.mangossh.data.vault.BackupFailure
 import website.sung.mangossh.data.vault.WebDavConfig
 import website.sung.mangossh.data.vault.PortForwardRule
+import website.sung.mangossh.session.PortForwardRestart
+import website.sung.mangossh.session.PortForwardRuntimeState
+import website.sung.mangossh.session.localClientAddress
+import website.sung.mangossh.session.ownsListener
 import website.sung.mangossh.data.vault.CommandSnippet
 import website.sung.mangossh.domain.AppThemeMode
 import website.sung.mangossh.domain.ConnectionProfile
@@ -779,16 +783,59 @@ class MangoSshViewModel @JvmOverloads constructor(
     /** Maps a lifecycle event to resource-backed wording, keeping orderly exits silent. */
     fun sessionEndMessage(event: SessionEndedEvent): UiText? = resolveSessionEndMessage(event)
 
-    fun savePortForward(rule: PortForwardRule, operation: EditorSaveOperation = EditorSaveOperation()) {
-        if (!operation.begin()) return
+    private fun beginForwardSave(rule: PortForwardRule, operation: EditorSaveOperation): Boolean {
+        if (!operation.begin()) return false
         val isDestinationValid = rule.type == website.sung.mangossh.data.vault.PortForwardType.DYNAMIC ||
             (!rule.destinationHost.isNullOrBlank() && rule.destinationPort in 1..65535)
         if (rule.bindPort !in 1..65535 || !isDestinationValid) {
             operation.finish(uiText(R.string.message_port_forward_incomplete))
-            return
+            return false
         }
+        return true
+    }
+
+    /** A normal save preserves the current listener and its clients. */
+    fun savePortForward(rule: PortForwardRule, operation: EditorSaveOperation = EditorSaveOperation()) {
+        if (!beginForwardSave(rule, operation)) return
         viewModelScope.launch {
             operation.finish(mutationError(vault.upsertPortForward(rule)))
+        }
+    }
+
+    /** Authorize the selected destination before either writing or interrupting the old listener. */
+    internal fun saveAndRestartPortForward(request: PortForwardRestart, operation: EditorSaveOperation) {
+        if (!beginForwardSave(request.replacement, operation)) return
+        val generation = runtime.accessState.generation
+        fun allowed() = operation.pending && !runtime.accessState.locked.value && generation == runtime.accessState.generation
+        fun persist() {
+            if (!allowed()) {
+                operation.finish(uiText(R.string.editor_save_cancelled))
+                return
+            }
+            viewModelScope.launch {
+                val result = sessionController.saveAndRestartPortForward(request, ::allowed)
+                if (!operation.pending) return@launch
+                operation.finish(mutationError(result.mutation))
+                if (result.mutation.isSuccess && !result.restartRequested) {
+                    _userMessage.value = uiText(R.string.forward_saved_without_restart)
+                }
+            }
+        }
+        if (authorizeSensitive(request.target.requireReauthentication, onCancelled = operation::cancel) { persist() }) persist()
+    }
+
+    /** Copy only the phone endpoint of the listener that is still active when the user taps. */
+    internal fun copyForwardAddress(listener: PortForwardRuntimeState) {
+        if (runtime.accessState.locked.value) return
+        val address = activePortForwards.value.firstOrNull { it.ownsListener(listener) }?.localClientAddress() ?: return
+        val context = getApplication<Application>()
+        val clip = ClipData.newPlainText(context.getString(R.string.forward_copy_address), address)
+        clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+        try {
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+            if (android.os.Build.VERSION.SDK_INT < 33) _userMessage.value = uiText(R.string.forward_address_copied)
+        } catch (_: RuntimeException) {
+            _userMessage.value = uiText(R.string.forward_copy_failed)
         }
     }
 

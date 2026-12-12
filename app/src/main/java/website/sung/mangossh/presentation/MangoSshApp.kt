@@ -887,6 +887,8 @@ private fun PortForwardsRoute(
         activeForwards = activePortForwards,
         sessions = sessions,
         onSaveRule = viewModel::savePortForward,
+        onSaveAndRestart = viewModel::saveAndRestartPortForward,
+        onCopyAddress = viewModel::copyForwardAddress,
         onRemoveRule = onRemoveRule,
         onStartRule = viewModel::startPortForward,
         onStartOnNewConnection = viewModel::startPortForwardOnNewConnection,

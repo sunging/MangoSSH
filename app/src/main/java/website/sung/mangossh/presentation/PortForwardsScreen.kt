@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -33,7 +34,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.dp
 import java.util.UUID
 import kotlinx.coroutines.delay
@@ -61,13 +62,18 @@ import website.sung.mangossh.session.SessionRoute
 import website.sung.mangossh.session.TerminalSessionPhase
 import website.sung.mangossh.session.TerminalSessionState
 import website.sung.mangossh.session.awaitingRemoteStop
-import website.sung.mangossh.session.isRunning
 import website.sung.mangossh.session.matchesForwardHost
-import website.sung.mangossh.session.sameListenerAs
+import website.sung.mangossh.session.forwardConfigurations
+import website.sung.mangossh.session.needsCleanup
+import website.sung.mangossh.session.localClientAddress
+import website.sung.mangossh.session.PortForwardRestart
+import website.sung.mangossh.session.PortForwardStopOutcome
 import website.sung.mangossh.session.sessionRoute
 
 private val LOOPBACK_BIND_HOSTS = setOf("127.0.0.1", "localhost", "::1")
 
+/** Show saved rules alongside the listeners and retries they actually own. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PortForwardsScreen(
     hosts: List<ConnectionProfile>,
@@ -80,6 +86,8 @@ internal fun PortForwardsScreen(
     onStartOnNewConnection: (ConnectionProfile, PortForwardRule) -> Unit,
     onStopRule: (String, String) -> Unit,
     onRefreshActivity: () -> Unit = {},
+    onSaveAndRestart: ((PortForwardRestart, EditorSaveOperation) -> Unit)? = null,
+    onCopyAddress: (PortForwardRuntimeState) -> Unit = {},
 ) {
     var editingRuleId by rememberSaveable { mutableStateOf<String?>(null) }
     var showRuleEditor by rememberSaveable { mutableStateOf(false) }
@@ -97,14 +105,8 @@ internal fun PortForwardsScreen(
             it.kind == SessionKind.TERMINAL
     }
 
-    val savedById = rules.associateBy { it.id }
     val hostsById = hosts.associateBy { it.id }
-    val runtimeById = activeForwards.associateBy { it.rule.id }
-    val sessionsById = sessions.associateBy { it.id }
-    // Deletion must not hide a live listener or imply that the server acknowledged a remote stop.
-    val visibleRules = rules + activeForwards
-        .filter { it.rule.id !in savedById && (it.phase.isRunning || it.awaitingRemoteStop(sessionsById[it.sessionId])) }
-        .map { it.rule }
+    val visibleRules = forwardConfigurations(rules, activeForwards, sessions)
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -151,21 +153,19 @@ internal fun PortForwardsScreen(
                 )
             }
         }
-        items(visibleRules, key = { it.id }) { rule ->
-            val saved = savedById[rule.id]
+        items(visibleRules, key = { it.key }) { configuration ->
+            val saved = configuration.saved
+            val rule = saved ?: configuration.displayed
             val profile = hostsById[rule.profileId]
-            val runtime = runtimeById[rule.id]
-            val running = runtime?.takeIf { it.phase.isRunning }
-            val displayed = running?.rule ?: rule
-            val session = runtime?.let { sessionsById[it.sessionId] }
-            val unconfirmedStop = runtime?.takeIf { it.awaitingRemoteStop(session) }
-            val currentHost = session?.takeIf { running != null || (saved == null && unconfirmedStop != null) }
+            val visibleRuntime = configuration.runtime
+            val running = configuration.running
+            val displayed = configuration.displayed
+            val session = configuration.session
+            val unconfirmedStop = visibleRuntime?.takeIf { it.awaitingRemoteStop(session) }
+            val currentHost = session?.takeIf { configuration.listener != null }
             val savedRoute = profile?.sessionRoute(hosts)
-            val pendingEdit = saved != null && running != null &&
-                (!displayed.sameListenerAs(saved) || (currentHost != null && profile != null && savedRoute != null &&
-                    !currentHost.matchesForwardHost(profile, savedRoute)))
-            val failed = runtime?.takeIf { it.phase == PortForwardRuntimePhase.FAILED }
-            val visibleRuntime = running ?: failed ?: unconfirmedStop
+            val pendingEdit = configuration.differsFromSaved(profile, savedRoute)
+            val previousListener = visibleRuntime?.previousListener == true
             val eligibleSession = openFeatureSessions.firstOrNull {
                 profile != null && savedRoute != null && it.matchesForwardHost(profile, savedRoute)
             }
@@ -177,8 +177,13 @@ internal fun PortForwardsScreen(
                         currentHost?.title ?: hostsById[displayed.profileId]?.label ?: stringResource(R.string.port_forward_deleted_host),
                     )
                     Text(
-                        if (pendingEdit) stringResource(R.string.port_forward_in_use, title) else title,
+                        when {
+                            previousListener || (pendingEdit && running == null) -> stringResource(R.string.forward_previous, title)
+                            pendingEdit -> stringResource(R.string.port_forward_in_use, title)
+                            else -> title
+                        },
                         fontWeight = FontWeight.SemiBold,
+                        color = if (pendingEdit) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     )
                     Spacer(Modifier.height(4.dp))
                     if (currentHost != null) ForwardHostLine(currentHost.endpoint, currentHost.username, currentHost.route)
@@ -187,6 +192,12 @@ internal fun PortForwardsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (visibleRuntime?.needsCleanup == true) {
+                        visibleRuntime.boundAddress?.let { address ->
+                            Text(stringResource(R.string.forward_last_binding, address),
+                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                     if (pendingEdit) {
                         val savedTitle = stringResource(
                             R.string.port_forward_title,
@@ -198,16 +209,23 @@ internal fun PortForwardsScreen(
                             fontWeight = FontWeight.SemiBold)
                         if (profile != null) ForwardHostLine(profile.endpoint, profile.username, savedRoute)
                         Text(rule.displayDescription(), style = MaterialTheme.typography.bodySmall)
-                        Text(stringResource(R.string.port_forward_restart_notice),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                    } else if (saved == null && unconfirmedStop == null) {
+                        if (running?.phase == PortForwardRuntimePhase.ACTIVE) Text(
+                            stringResource(R.string.port_forward_restart_notice),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
+                        )
+                    } else if (saved == null && running != null) {
                         Text(stringResource(R.string.port_forward_missing_rule),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                    if (saved != null && running != null) {
+                        val startup = stringResource(if (saved.startOnConnect) R.string.ui_start_on_connection else R.string.forward_manual)
+                        val savedSummary = if (pendingEdit) startup else stringResource(R.string.forward_saved_matches, startup)
+                        Text(savedSummary, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     // A forward without a terminal session runs on a connection
                     // opened only for it, which is worth showing: it explains why
                     // the host is connected while no terminal is open.
-                    val carrierText = when (running?.carrier) {
+                    val carrierText = when (visibleRuntime?.carrier) {
                         PortForwardCarrier.DEDICATED -> stringResource(R.string.ui_own_connection)
                         PortForwardCarrier.MOSH_COMPANION -> stringResource(R.string.port_forward_carrier_mosh)
                         PortForwardCarrier.SSH_SESSION -> stringResource(R.string.port_forward_carrier_ssh)
@@ -220,8 +238,11 @@ internal fun PortForwardsScreen(
                             PortForwardRuntimePhase.STARTING -> stringResource(R.string.ui_starting)
                             PortForwardRuntimePhase.WAITING_FOR_NETWORK -> stringResource(R.string.port_forward_waiting_network)
                             PortForwardRuntimePhase.RECONNECTING -> stringResource(R.string.port_forward_reconnecting)
+                            PortForwardRuntimePhase.WAITING_FOR_CLOSE -> stringResource(R.string.forward_waiting_for_close)
                             PortForwardRuntimePhase.WAITING_FOR_OPERATION -> stringResource(R.string.port_forward_waiting_operation)
-                            PortForwardRuntimePhase.STOPPING -> stringResource(R.string.port_forward_stopping)
+                            PortForwardRuntimePhase.STOPPING -> stringResource(
+                                if (runtime.boundAddress == null) R.string.forward_stopping_open else R.string.port_forward_stopping,
+                            )
                             PortForwardRuntimePhase.FAILED -> stringResource(R.string.ui_failed)
                             PortForwardRuntimePhase.STOPPED -> stringResource(R.string.port_forward_status_stop_sent)
                         }
@@ -245,8 +266,14 @@ internal fun PortForwardsScreen(
                             },
                         ).joinToString("\n")
                         unconfirmedStop != null -> stringResource(
-                            if (saved == null) R.string.port_forward_removed_unconfirmed else R.string.port_forward_stop_unconfirmed,
+                            if (saved == null && !previousListener) R.string.port_forward_removed_unconfirmed else R.string.port_forward_stop_unconfirmed,
                         )
+                        visibleRuntime?.nextRetryEpochMillis != null -> {
+                            val locale = androidx.compose.ui.platform.LocalResources.current.configuration.locales[0]
+                            val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.MEDIUM, locale)
+                                .format(java.util.Date(visibleRuntime.nextRetryEpochMillis))
+                            stringResource(R.string.forward_next_retry, time)
+                        }
                         else -> ""
                     }
                     Text(
@@ -271,10 +298,11 @@ internal fun PortForwardsScreen(
                         color = MaterialTheme.colorScheme.error,
                     )
                     Spacer(Modifier.height(12.dp))
-                    val canStart = saved != null && profile != null
-                    if (saved != null || running != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val canStart = saved != null && profile != null && visibleRuntime?.stopOutcome != PortForwardStopOutcome.FAILED
+                    if (saved != null || running != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val startText = stringResource(R.string.common_start)
-                        val stopText = stringResource(R.string.common_stop)
+                        val cancelRetry = running?.recovering == true || running?.phase == PortForwardRuntimePhase.RECONNECTING
+                        val stopText = stringResource(if (cancelRetry) R.string.forward_cancel_retry else R.string.common_stop)
                         Button(
                             onClick = {
                                 if (running != null) {
@@ -289,6 +317,11 @@ internal fun PortForwardsScreen(
                             },
                             enabled = running?.phase != PortForwardRuntimePhase.STOPPING && (running != null || canStart),
                         ) { Text(if (running == null) startText else stopText) }
+                        if (active != null && active.localClientAddress() != null) {
+                            OutlinedButton(onClick = { onCopyAddress(active) }) {
+                                Text(stringResource(R.string.forward_copy_address))
+                            }
+                        }
                         if (saved != null) {
                             OutlinedButton(
                                 onClick = {
@@ -330,7 +363,10 @@ internal fun PortForwardsScreen(
                     editingRuleId = null
                 },
                 onSave = onSaveRule,
-                active = editingRule?.let { runtimeById[it.id]?.phase == PortForwardRuntimePhase.ACTIVE } == true,
+                listener = activeForwards.firstOrNull {
+                    it.runtimeId == editingRule?.id && it.phase == PortForwardRuntimePhase.ACTIVE
+                },
+                onSaveAndRestart = onSaveAndRestart,
             )
         }
     }
@@ -357,10 +393,11 @@ internal fun PortForwardRuleDialog(
     hosts: List<ConnectionProfile>,
     onDismiss: () -> Unit,
     onSave: (PortForwardRule, EditorSaveOperation) -> Unit,
-    active: Boolean = false,
+    listener: PortForwardRuntimeState? = null,
+    onSaveAndRestart: ((PortForwardRestart, EditorSaveOperation) -> Unit)? = null,
 ) {
-    val save = remember { EditorSaveOperation(onDismiss) }
-    DisposableEffect(save) { onDispose { save.dispose() } }
+    val save = retainedEditorSave(onDismiss)
+    var approval by remember(initial, listener?.listenerGeneration, hosts) { mutableStateOf<PortForwardRestart?>(null) }
     var profileId by rememberSaveable(initial?.id) { mutableStateOf(initial?.profileId ?: hosts.firstOrNull()?.id.orEmpty()) }
     var type by rememberSaveable(initial?.id) { mutableStateOf(initial?.type ?: PortForwardType.LOCAL) }
     var bindHost by rememberSaveable(initial?.id) { mutableStateOf(initial?.bindHost ?: "127.0.0.1") }
@@ -376,15 +413,28 @@ internal fun PortForwardRuleDialog(
         (destinationHost.isNotBlank() && destinationPortValue in 1..65535)
     val canSave = selectedHost != null && bindPortValue in 1..65535 && validDestination
 
+    fun editedRule() = PortForwardRule(
+        id = initial?.id ?: UUID.randomUUID().toString(),
+        profileId = profileId,
+        type = type,
+        bindHost = bindHost.trim().ifEmpty { "127.0.0.1" },
+        bindPort = requireNotNull(bindPortValue),
+        destinationHost = destinationHost.trim().takeIf { type != PortForwardType.DYNAMIC && it.isNotEmpty() },
+        destinationPort = destinationPortValue.takeIf { type != PortForwardType.DYNAMIC },
+        startOnConnect = startOnConnect,
+    )
+
     AlertDialog(
-        onDismissRequest = onDismiss,
+        properties = DialogProperties(decorFitsSystemWindows = false),
+        modifier = Modifier.safeDrawingPadding(),
+        onDismissRequest = { if (!save.busy) onDismiss() },
         title = { Text(if (initial == null) stringResource(R.string.ui_new_port_forward) else stringResource(R.string.ui_edit_port_forward)) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (active) {
+                if (listener != null) {
                     Text(stringResource(R.string.port_forward_save_hint),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }
@@ -464,28 +514,53 @@ internal fun PortForwardRuleDialog(
         confirmButton = {
             Column {
                 save.error?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
+                if (listener != null && initial != null && onSaveAndRestart != null) {
+                    TextButton(
+                        onClick = {
+                            if (selectedHost != null) approval = PortForwardRestart(
+                                listener, initial, editedRule(), selectedHost, selectedHost.sessionRoute(hosts),
+                            )
+                        },
+                        enabled = canSave && !save.busy,
+                        modifier = Modifier.testTag("forward_save_restart"),
+                    ) { Text(stringResource(R.string.forward_save_restart)) }
+                }
                 TextButton(
-                    onClick = {
-                        onSave(
-                            PortForwardRule(
-                                id = initial?.id ?: UUID.randomUUID().toString(),
-                                profileId = profileId,
-                                type = type,
-                                bindHost = bindHost.trim().ifEmpty { "127.0.0.1" },
-                                bindPort = requireNotNull(bindPortValue),
-                                destinationHost = destinationHost.trim().takeIf { type != PortForwardType.DYNAMIC && it.isNotEmpty() },
-                                destinationPort = destinationPortValue.takeIf { type != PortForwardType.DYNAMIC },
-                                startOnConnect = startOnConnect,
-                            ),
-                            save,
-                        )
-                    },
+                    onClick = { onSave(editedRule(), save) },
                     enabled = canSave && !save.busy,
                 ) { Text(stringResource(if (save.busy) R.string.vault_saving else R.string.common_save)) }
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !save.busy) { Text(stringResource(R.string.common_cancel)) } },
     )
+
+    approval?.let { request ->
+        AlertDialog(
+            onDismissRequest = { approval = null },
+            title = { Text(stringResource(R.string.forward_confirm_restart_title)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.forward_restart_warning), color = MaterialTheme.colorScheme.error)
+                    Text(request.target.label, fontWeight = FontWeight.SemiBold)
+                    ForwardHostLine(request.target.endpoint, request.target.username, request.route)
+                    Text(request.replacement.displayDescription())
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    approval = null
+                    onSaveAndRestart?.invoke(request, save)
+                }, modifier = Modifier.testTag("forward_confirm_restart")) {
+                    Text(stringResource(R.string.forward_save_restart))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { approval = null }, modifier = Modifier.testTag("forward_cancel_restart")) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
 }
 
 @Composable

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="forward_saved_matches">与已保存配置一致 · %1$s</string>
+    <string name="forward_manual">手动启动</string>
+    <string name="forward_previous">上一次监听 · %1$s</string>
+    <string name="forward_next_retry">预计下次重试时间 %1$s</string>
+    <string name="forward_cancel_retry">取消重试</string>
+    <string name="forward_copy_address">复制本机地址</string>
+    <string name="forward_address_copied">已复制本机地址。</string>
+    <string name="forward_copy_failed">无法复制本机地址。</string>
+    <string name="forward_save_restart">保存并重启</string>
+    <string name="forward_confirm_restart_title">重启此转发？</string>
+    <string name="forward_restart_warning">保存成功后，MangoSSH 会断开当前客户端并启动新监听。如果新监听启动失败，仍会保留新配置。</string>
+    <string name="forward_saved_without_restart">已保存配置。原监听或授权状态已变化，未重启转发。</string>
+    <string name="forward_last_binding">上次监听地址 %1$s</string>
+    <string name="forward_waiting_for_close">正在等待上一个监听关闭</string>
+    <string name="forward_stopping_open">正在停止。如果连接稍后返回新监听，将立即关闭。</string>
+</resources>

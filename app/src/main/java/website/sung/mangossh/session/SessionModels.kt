@@ -120,6 +120,8 @@ enum class PortForwardRuntimePhase {
     STARTING,
     WAITING_FOR_NETWORK,
     RECONNECTING,
+    /** A previous bind on this rule still owns its wire reply and any resulting listener. */
+    WAITING_FOR_CLOSE,
     WAITING_FOR_OPERATION,
     STOPPING,
     ACTIVE,
@@ -146,8 +148,22 @@ enum class PortForwardStopOutcome {
      * so the app cannot prove the server has already closed the listener.
      */
     UNCONFIRMED,
+    /** Shutdown failed before the listener could be accounted for. */
+    FAILED,
 }
 
+/** Why an intent ended, independent of whether its listener acknowledged shutdown. */
+enum class PortForwardExitReason {
+    USER_REQUEST,
+    RESTART,
+    OWNER_REMOVED,
+    CONFIGURATION_CHANGED,
+    CANCELLED,
+    FAILURE,
+    SHUTDOWN,
+}
+
+/** The listener's own rule and binding, independent of subsequent edits to the vault. */
 @Immutable
 data class PortForwardRuntimeState(
     val runtimeId: String,
@@ -164,6 +180,14 @@ data class PortForwardRuntimeState(
     val totalConnections: Long = 0,
     val lastActivityEpochMillis: Long? = null,
     val stopOutcome: PortForwardStopOutcome? = null,
+    /** Distinguishes consecutive listeners even when the same SSH session and rule are reused. */
+    val listenerGeneration: Long = 0L,
+    val recovering: Boolean = false,
+    /** Estimated wall time for a scheduled attempt. Network and approval waits have no deadline. */
+    val nextRetryEpochMillis: Long? = null,
+    val exitReason: PortForwardExitReason? = null,
+    /** A previous listener with an outstanding stop, retained across a subsequent start. */
+    val previousListener: Boolean = false,
 )
 
 /** States in which stopping must also cancel a possible future listener. */

@@ -10,12 +10,10 @@ import website.sung.mangossh.session.ssh.SshAuthenticationFailure
 import website.sung.mangossh.session.ssh.SshConnection
 import website.sung.mangossh.session.ssh.SshAgent
 import website.sung.mangossh.session.ssh.SshAgentIdentity
-import website.sung.mangossh.session.ssh.SshForward
 import website.sung.mangossh.session.ssh.SshHostKey
 import website.sung.mangossh.session.ssh.SshKeyCodec
 import website.sung.mangossh.session.ssh.SshChannel
 import java.io.InputStream
-import java.net.InetSocketAddress
 import java.security.KeyPair
 import java.util.Base64
 import java.util.UUID
@@ -55,7 +53,6 @@ import website.sung.mangossh.data.vault.VaultMutationResult
 import website.sung.mangossh.data.vault.VaultRepository
 import website.sung.mangossh.data.vault.VaultSnapshot
 import website.sung.mangossh.data.vault.PortForwardRule
-import website.sung.mangossh.data.vault.PortForwardType
 import website.sung.mangossh.domain.AuthenticationMethod
 import website.sung.mangossh.domain.ConnectionProfile
 import website.sung.mangossh.domain.ConnectionProtocol
@@ -174,36 +171,31 @@ class SshSessionController internal constructor(
     private val _sessions = MutableStateFlow<List<TerminalSessionState>>(emptyList())
     val sessions = _sessions.asStateFlow()
 
-    private val _portForwards = MutableStateFlow<List<PortForwardRuntimeState>>(emptyList())
-    val portForwards = _portForwards.asStateFlow()
-    // Serializes start, stop and deletion requests. Socket work always runs outside this lock.
-    private val forwardCommands = Any()
-    private val removingRules = mutableMapOf<String, Int>()
-    private val removingProfiles = mutableMapOf<String, Int>()
-    private val forwardCarrierLocks = ConcurrentHashMap<String, Mutex>()
-    private class StopAttempt {
-        val done = CompletableDeferred<Throwable?>()
+    private val forwarding: PortForwardLifecycle by lazy {
+        PortForwardLifecycle(
+            context, vault, scope, cleanupScope, network,
+            requireForeground = { if (!isForegroundActive()) foregroundStarter(context) },
+            acquire = ::acquireForwardCarrier,
+            releaseIfIdle = ::closePortForwardSessionIfIdle,
+            waitRetry = ::waitForwardRetry,
+        )
     }
-    private val forwardStopping = ConcurrentHashMap<String, StopAttempt>()
+    /** One current intent per rule, plus previous listeners whose shutdown is still unconfirmed. */
+    val portForwards: StateFlow<List<PortForwardRuntimeState>> get() = forwarding.states
     private val _forwardAuthorization = MutableStateFlow<List<ForwardAuthorizationRequest>>(emptyList())
     internal val forwardAuthorization = _forwardAuthorization.asStateFlow()
     private val forwardAuthorizationWaiters = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
-    private val forwardRecovery by lazy { PortForwardRecovery(scope, network = _network,
-        open = ::openForwardIntent, publish = ::publishForwardIntent, retryable = ::canRetryForward,
-        waitRetry = ::waitForwardRetry, canOpen = { intent ->
-            intent.currentProfile(vault.snapshot.value) != null
-        }) }
-    internal val hasForwardIntents: Boolean get() = forwardRecovery.pending.value
+    internal val hasForwardIntents: Boolean get() = forwarding.pending.value
 
     /** Foreground ownership includes disconnected intents; CPU work excludes network/prompt waits. */
     internal val forwardingWork: StateFlow<ForwardingWork> by lazy {
-        combine(portForwards, forwardRecovery.pending, forwardRecovery.opening, prompts, network) { states, pending, opening, prompts, network ->
+        combine(portForwards, forwarding.pending, forwarding.opening, prompts, network) { states, pending, opening, prompts, network ->
             ForwardingWork(pending, network.health == NetworkHealth.AVAILABLE && states.any { state ->
                 prompts.none { it.sessionId == state.sessionId } &&
                     ((state.phase == PortForwardRuntimePhase.STARTING || state.phase == PortForwardRuntimePhase.RECONNECTING) && state.rule.id in opening ||
                         state.phase == PortForwardRuntimePhase.ACTIVE && state.activeConnections + state.pendingConnections > 0)
             })
-        }.stateIn(scope, SharingStarted.Eagerly, ForwardingWork(pending = forwardRecovery.pending.value))
+        }.stateIn(scope, SharingStarted.Eagerly, ForwardingWork(pending = forwarding.pending.value))
     }
 
     /**
@@ -389,18 +381,6 @@ class SshSessionController internal constructor(
                     managed.forwardBusy.value = prompts.none { it.sessionId == id } && states.any {
                         it.sessionId == id && it.phase == PortForwardRuntimePhase.ACTIVE &&
                             it.activeConnections + it.pendingConnections > 0
-                    }
-                }
-            }
-        }
-        scope.launch {
-            vault.snapshot.collect {
-                synchronized(forwardCommands) {
-                    // Earlier emissions can arrive after a replacement has already started.
-                    val snapshot = vault.snapshot.value
-                    _portForwards.value.forEach { state ->
-                        val intent = forwardRecovery.current(state.rule.id)
-                        if (intent != null && !intent.canKeep(snapshot)) stopPortForward("", state.rule.id)
                     }
                 }
             }
@@ -645,96 +625,39 @@ class SshSessionController internal constructor(
     private fun startAutomaticForwards(sessionId: String, managed: ManagedSession) {
         val snapshot = vault.snapshot.value
         snapshot.portForwards.filter { it.profileId == managed.profile.id && it.startOnConnect }
-            .forEach { rule -> requestForward(rule, sessionId, automatic = true) }
+            .forEach { rule ->
+                managed.lifecycle.whileOpen {
+                    if (sessionsById[sessionId] === managed && managed.kind == SessionKind.TERMINAL) {
+                        forwarding.start(rule, sessionId, managed.profile, managed.sessionRoute)
+                    }
+                }
+            }
     }
 
     /** Starts one process-local intent; duplicate requests never create a second listener. */
     fun startPortForward(sessionId: String, rule: PortForwardRule) {
-        requestForward(rule, sessionId)
+        forwarding.start(rule, sessionId)
     }
 
     /** Reuses a compatible carrier before creating a shell-less SSH connection. */
     fun startPortForwardOnNewConnection(profile: ConnectionProfile, rule: PortForwardRule) {
         require(profile.id == rule.profileId)
-        requestForward(rule, requestedProfile = profile)
+        forwarding.start(rule, requestedProfile = profile)
     }
 
-    private fun requestForward(
-        rule: PortForwardRule,
-        sessionId: String? = null,
-        requestedProfile: ConnectionProfile? = null,
-        automatic: Boolean = false,
-    ) {
-        synchronized(forwardCommands) {
-            if (rule.id in removingRules || rule.profileId in removingProfiles || forwardRecovery.current(rule.id) != null) return
-            val snapshot = vault.snapshot.value
-            val profile = snapshot.forwardProfile(rule, automatic) ?: return
-            val route = profile.sessionRoute(snapshot.profiles)
-            if (requestedProfile != null && !requestedProfile.sameForwardTargetAs(profile)) return
-            if (automatic) {
-                val owner = sessionsById[sessionId ?: return] ?: return
-                if (owner.kind != SessionKind.TERMINAL || !owner.lifecycle.isOpen ||
-                    !owner.profile.sameForwardTargetAs(profile) || owner.sessionRoute != route) return
-            }
-            if (ensureForwardOwnership(rule, sessionId.orEmpty())) forwardRecovery.start(rule, sessionId, automatic, profile, route)
-        }
-    }
+    /** Applies an approved restart only if its encrypted write and ownership checks succeed. */
+    internal suspend fun saveAndRestartPortForward(request: PortForwardRestart, allowed: () -> Boolean) =
+        forwarding.saveAndRestart(request, allowed)
 
-    /** Prevents an in-flight handshake from starting the rule while the vault is committing its removal. */
-    internal suspend fun removePortForward(ruleId: String): VaultMutationResult =
-        removeForwardOwner(removingRules, ruleId, { stopPortForward("", ruleId) }) { vault.removePortForward(ruleId) }
+    /** Deletion invalidates both attached listeners and disconnected intents. */
+    internal suspend fun removePortForward(ruleId: String): VaultMutationResult = forwarding.removePortForward(ruleId)
 
-    /** Cancels the host's own listeners and blocks new starts until its saved rules disappear. */
-    internal suspend fun removeProfile(profileId: String): VaultMutationResult =
-        removeForwardOwner(removingProfiles, profileId, { stopPortForwardsForProfile(profileId) }) { vault.removeProfile(profileId) }
-
-    private suspend fun removeForwardOwner(
-        removals: MutableMap<String, Int>,
-        id: String,
-        stop: () -> Unit,
-        remove: suspend () -> VaultMutationResult,
-    ): VaultMutationResult {
-        synchronized(forwardCommands) { removals[id] = (removals[id] ?: 0) + 1 }
-        return try {
-            stop()
-            remove()
-        } finally {
-            synchronized(forwardCommands) {
-                val remaining = removals.getValue(id) - 1
-                if (remaining == 0) removals.remove(id) else removals[id] = remaining
-            }
-        }
-    }
-
-    private fun publishForwardIntent(intent: PortForwardRecovery.Intent, phase: PortForwardRuntimePhase, error: Throwable?) {
-        val detail = if (error != null) error.toSafeSessionMessage(context) else context.appString(when (phase) {
-            PortForwardRuntimePhase.WAITING_FOR_NETWORK -> R.string.port_forward_waiting_network
-            PortForwardRuntimePhase.RECONNECTING -> R.string.port_forward_reconnecting
-            PortForwardRuntimePhase.WAITING_FOR_OPERATION -> R.string.port_forward_waiting_operation
-            PortForwardRuntimePhase.STOPPED -> R.string.port_forward_stopped
-            else -> R.string.port_forward_starting
-        })
-        updatePortForward(PortForwardRuntimeState(intent.runtimeId, intent.sessionId, intent.rule, phase, detail))
-        if (!phase.isRunning) cleanupScope.launch { closePortForwardSessionIfIdle(intent.sessionId) }
-    }
-
-    private fun ensureForwardOwnership(rule: PortForwardRule, sessionId: String): Boolean {
-        if (isForegroundActive()) return true
-        return try {
-            foregroundStarter(context)
-            true
-        } catch (error: RuntimeException) {
-            MangoLog.warn(MangoLogEvent.FOREGROUND_SERVICE_START_DENIED, error)
-            updatePortForward(PortForwardRuntimeState(
-                rule.id, sessionId, rule, PortForwardRuntimePhase.FAILED, error.toSafeSessionMessage(context),
-            ))
-            false
-        }
-    }
+    /** Prevent new automatic starts while the saved host is being removed. */
+    internal suspend fun removeProfile(profileId: String): VaultMutationResult = forwarding.removeProfile(profileId)
 
     /** Automatic reconnects pass through the same UI reauthentication policy as manual starts. */
     private suspend fun authorizeForwardRecovery(intent: PortForwardRecovery.Intent) {
-        forwardRecovery.whileCurrent(intent) { publishForwardIntent(intent, PortForwardRuntimePhase.WAITING_FOR_OPERATION, null) }
+        forwarding.waitingForApproval(intent)
         accessState.locked.first { !it }
         val request = ForwardAuthorizationRequest(UUID.randomUUID().toString(), intent.rule.profileId)
         val answer = CompletableDeferred<Boolean>()
@@ -750,16 +673,6 @@ class SshSessionController internal constructor(
 
     internal fun respondToForwardAuthorization(id: String, approved: Boolean) {
         forwardAuthorizationWaiters[id]?.complete(approved)
-    }
-
-    private fun canRetryForward(error: Throwable): Boolean = when (error) {
-        is website.sung.mangossh.session.ssh.SshFailure -> error.category in setOf(
-            website.sung.mangossh.session.ssh.SshFailure.Category.CONNECT,
-            website.sung.mangossh.session.ssh.SshFailure.Category.CLOSED,
-            website.sung.mangossh.session.ssh.SshFailure.Category.KEEPALIVE)
-        is java.net.BindException -> false
-        is java.io.IOException -> true
-        else -> false
     }
 
     /** Background retry timers share the same wake alarm; network loss or foreground return wakes waits cleanly. */
@@ -803,129 +716,50 @@ class SshSessionController internal constructor(
         }
     }
 
-    /** Serializes carrier acquisition per profile, including authentication and companion recovery. */
-    private suspend fun acquireForwardCarrier(intent: PortForwardRecovery.Intent): Triple<String, ManagedSession, SshConnection> =
-        forwardRecovery.withCarrierLock(intent, forwardCarrierLocks.getOrPut(intent.rule.profileId) { Mutex() }) {
-            if (forwardRecovery.current(intent.rule.id) !== intent) throw CancellationException()
-            if (accessState.locked.value) {
-                forwardRecovery.whileCurrent(intent) {
-                    publishForwardIntent(intent, PortForwardRuntimePhase.WAITING_FOR_OPERATION, null)
-                }
-                accessState.locked.first { !it }
-            }
-            val profile = intent.currentProfile(vault.snapshot.value) ?: throw CancellationException()
-            val eligible = _sessions.value.filter { state ->
-                val candidate = sessionsById[state.id]
-                candidate != null && candidate.lifecycle.isOpen && candidate.kind != SessionKind.FILE_TRANSFER &&
-                    candidate.profile.sameForwardTargetAs(profile) && candidate.sessionRoute == intent.route &&
-                    (state.phase == TerminalSessionPhase.OPEN || candidate.kind == SessionKind.PORT_FORWARD)
-            }
-            val carrier = eligible.firstOrNull { it.id == intent.preferredSession }
-                ?: eligible.firstOrNull { it.kind == SessionKind.TERMINAL }
-                ?: eligible.firstOrNull()
-            val existingManaged = carrier?.let { sessionsById[it.id] }
-            val existingCompanion = if (existingManaged?.protocol == ConnectionProtocol.MOSH)
-                currentHealthyMoshSshFeatureConnection(carrier.id, existingManaged) else null
-            if (intent.recovering && (carrier == null || existingManaged?.protocol == ConnectionProtocol.MOSH && existingCompanion == null)) {
-                authorizeForwardRecovery(intent)
-            }
-            if (intent.currentProfile(vault.snapshot.value) == null) throw CancellationException()
-            val (sessionId, managed) = if (carrier == null) {
-                connectWithoutShell(profile, SessionKind.PORT_FORWARD)
-            } else {
-                carrier.id to (existingManaged ?: throw website.sung.mangossh.session.ssh.SshFailure(
-                    website.sung.mangossh.session.ssh.SshFailure.Category.CONNECT))
-            }
-            forwardRecovery.whileCurrent(intent) {
-                intent.sessionId = sessionId
-                publishForwardIntent(intent, if (intent.recovering) PortForwardRuntimePhase.RECONNECTING
-                    else PortForwardRuntimePhase.STARTING, null)
-            } ?: run { closePortForwardSessionIfIdle(sessionId); throw CancellationException() }
-            if (!awaitSessionOpen(sessionId)) throw managed.connectionFailure
-                ?: website.sung.mangossh.session.ssh.SshFailure(website.sung.mangossh.session.ssh.SshFailure.Category.CONNECT)
-            // Only one caller may recreate a Mosh companion, using the existing reconnect mutex.
-            val connection = existingCompanion ?: requireSshFeatureConnection(sessionId)
-            Triple(sessionId, managed, connection)
+    /** Called under the profile acquisition mutex. Only the transport owner can authenticate or replace a companion. */
+    private suspend fun acquireForwardCarrier(intent: PortForwardRecovery.Intent): PortForwardLifecycle.Carrier {
+        if (accessState.locked.value) {
+            forwarding.waitingForApproval(intent)
+            accessState.locked.first { !it }
         }
-
-    /** Publishes the listener under both the carrier lifetime and the intent generation guard. */
-    private suspend fun openForwardIntent(intent: PortForwardRecovery.Intent) {
-        val listenerGeneration = intent.lost
-        forwardStopping[intent.rule.id]?.done?.await()
-        val (sessionId, managed, connection) = acquireForwardCarrier(intent)
-        val runtimeId = intent.runtimeId
-        val opening = CompletableDeferred<Throwable?>()
-        synchronized(managed.sshFeatureLock) {
-            forwardRecovery.whileCurrent(intent) {
-                if (intent.currentProfile(vault.snapshot.value) == null || managed.sessionRoute != intent.route) {
-                    throw CancellationException()
-                }
-                managed.openingForwards[runtimeId] = opening
-            } ?: throw CancellationException()
+        val profile = intent.currentProfile(vault.snapshot.value) ?: throw CancellationException()
+        val eligible = _sessions.value.filter { state ->
+            val candidate = sessionsById[state.id]
+            candidate != null && candidate.lifecycle.isOpen && candidate.kind != SessionKind.FILE_TRANSFER &&
+                candidate.profile.sameForwardTargetAs(profile) && candidate.sessionRoute == intent.route &&
+                (state.phase == TerminalSessionPhase.OPEN || candidate.kind == SessionKind.PORT_FORWARD)
         }
-        var openingFailure: Throwable? = null
-        try {
-            val forward = createPortForward(connection, intent, managed)
-            val installed = synchronized(managed.sshFeatureLock) {
-                forwardRecovery.whileCurrent(intent) {
-                    if (sessionsById[sessionId] !== managed || !managed.lifecycle.isOpen ||
-                        intent.currentProfile(vault.snapshot.value) == null ||
-                        (managed.protocol == ConnectionProtocol.MOSH && managed.sshFeatureConnection !== connection)) false
-                    else {
-                        managed.forwards[runtimeId] = forward
-                        intent.listening = true
-                        updatePortForward(PortForwardRuntimeState(runtimeId, sessionId, intent.rule, PortForwardRuntimePhase.ACTIVE,
-                            detail = context.appString(R.string.port_forward_listening),
-                            boundAddress = forward.handle.boundAddress(), carrier = managed.forwardCarrier(), stopOutcome = null)
-                            .withActivity(forward.handle.activity))
-                        true
-                    }
-                } == true
-            }
-            if (!installed) {
-                forward.close()
-                if (forwardRecovery.current(intent.rule.id) !== intent || intent.currentProfile(vault.snapshot.value) == null) {
-                    throw CancellationException()
-                }
-                throw website.sung.mangossh.session.ssh.SshFailure(website.sung.mangossh.session.ssh.SshFailure.Category.CLOSED)
-            }
-            forward.handle.status?.let { status ->
-                val observer = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-                    status.collect { event ->
-                        if (!event.isActive) {
-                            val removed = synchronized(managed.sshFeatureLock) {
-                                if (managed.forwards[runtimeId] === forward) managed.forwards.remove(runtimeId) else null
-                            }
-                            if (removed != null) {
-                                cleanupScope.launch {
-                                    runCatching { removed.close() }
-                                    forwardRecovery.listenerLost(intent, listenerGeneration)
-                                }
-                            }
-                        } else synchronized(managed.sshFeatureLock) {
-                            if (managed.forwards[runtimeId] === forward) forwardRecovery.whileCurrent(intent) {
-                                _portForwards.update { states -> states.map { state ->
-                                    if (state.runtimeId != runtimeId || state.phase != PortForwardRuntimePhase.ACTIVE) state
-                                    else state.withActivity(forward.handle.activity).copy(pendingConnections = event.pendingConnections)
-                                } }
-                            }
-                        }
-                    }
-                }
-                synchronized(managed.sshFeatureLock) {
-                    if (managed.forwards[runtimeId] === forward) {
-                        managed.forwardObservers.put(runtimeId, observer)?.cancel()
-                        observer.start()
-                    } else observer.cancel()
-                }
-            }
-        } catch (error: Exception) {
-            openingFailure = error
-            throw error
-        } finally {
-            managed.openingForwards.remove(runtimeId, opening)
-            opening.complete(openingFailure)
+        val carrier = eligible.firstOrNull { it.id == intent.preferredSession }
+            ?: eligible.firstOrNull { it.kind == SessionKind.TERMINAL }
+            ?: eligible.firstOrNull()
+        val existingManaged = carrier?.let { sessionsById[it.id] }
+        val existingCompanion = if (existingManaged?.protocol == ConnectionProtocol.MOSH)
+            currentHealthyMoshSshFeatureConnection(carrier.id, existingManaged) else null
+        if (intent.recovering && (carrier == null || existingManaged?.protocol == ConnectionProtocol.MOSH && existingCompanion == null)) {
+            authorizeForwardRecovery(intent)
         }
+        if (intent.currentProfile(vault.snapshot.value) == null) throw CancellationException()
+        val (sessionId, managed) = if (carrier == null) {
+            connectWithoutShell(profile, SessionKind.PORT_FORWARD)
+        } else {
+            carrier.id to (existingManaged ?: throw website.sung.mangossh.session.ssh.SshFailure(
+                website.sung.mangossh.session.ssh.SshFailure.Category.CONNECT))
+        }
+        forwarding.bindCarrier(intent, sessionId, managed.forwardCarrier())
+        if (!awaitSessionOpen(sessionId)) throw managed.connectionFailure
+            ?: website.sung.mangossh.session.ssh.SshFailure(website.sung.mangossh.session.ssh.SshFailure.Category.CONNECT)
+        // Only one caller may recreate a Mosh companion, using the existing reconnect mutex.
+        val connection = existingCompanion ?: requireSshFeatureConnection(sessionId)
+        if (managed.sessionRoute != intent.route) throw CancellationException()
+        return PortForwardLifecycle.Carrier(
+            connection, managed.sshFeatureLock,
+            currentSource = {
+                if (sessionsById[sessionId] !== managed || !managed.lifecycle.isOpen ||
+                    (managed.protocol == ConnectionProtocol.MOSH && managed.sshFeatureConnection !== connection)) null
+                else managed.forwardCarrier()
+            },
+            requirePermission = { hostname -> requireLocalNetworkPermission(hostname, managed) },
+        )
     }
 
     /** Suspend until authentication ends; session withdrawal also releases all waiters. */
@@ -935,72 +769,18 @@ class SshSessionController internal constructor(
         ?.phase == TerminalSessionPhase.OPEN
 
     /** Cancels the stable rule intent before any socket is stopped. */
-    fun stopPortForward(sessionId: String, ruleId: String) {
-        synchronized(forwardCommands) {
-            val state = _portForwards.value.firstOrNull { it.runtimeId == ruleId } ?: return
-            if (sessionId.isNotEmpty() && sessionId != state.sessionId) return
-            if (!state.phase.isRunning || state.phase == PortForwardRuntimePhase.STOPPING) return
-            stopForwardLocked(state)
-        }
-    }
+    fun stopPortForward(sessionId: String, ruleId: String) = forwarding.stop(sessionId, ruleId)
 
-    /** Publish the close barrier before allowing another start to claim this ID. */
-    private fun stopForwardLocked(runtime: PortForwardRuntimeState) {
-        val ruleId = runtime.rule.id
-        val intent = forwardRecovery.stop(ruleId)
-        val runtimeId = runtime.runtimeId
-        val carrierId = intent?.sessionId ?: runtime.sessionId
-        val managed = sessionsById[carrierId]
-        updatePortForward(runtimeId, PortForwardRuntimePhase.STOPPING, context.appString(R.string.port_forward_stopping))
-        val resources = if (managed == null) null else synchronized(managed.sshFeatureLock) {
-            managed.forwardObservers.remove(runtimeId)?.cancel()
-            managed.forwards.remove(runtimeId) to managed.openingForwards[runtimeId]
-        }
-        val current = StopAttempt()
-        val previous = forwardStopping.put(ruleId, current)
-        cleanupScope.launch {
-            var failure: Throwable? = null
-            try {
-                val previousFailure = previous?.done?.await()
-                // A cancelled opening may have created a listener. Wait for its discard cleanup.
-                resources?.second?.await()
-                val forward = resources?.first
-                failure = runCatching { forward?.close() }.exceptionOrNull() ?: previousFailure
-                synchronized(forwardCommands) {
-                    if (forwardRecovery.current(ruleId) == null && forwardStopping[ruleId] === current) {
-                        _portForwards.update { states -> states.map { state ->
-                            if (state.runtimeId != runtimeId || state.phase != PortForwardRuntimePhase.STOPPING) state
-                            else state.copy(
-                                phase = if (failure == null) PortForwardRuntimePhase.STOPPED else PortForwardRuntimePhase.FAILED,
-                                detail = context.appString(if (failure != null) R.string.port_forward_stop_failed
-                                    else if (forward?.stopOutcome == PortForwardStopOutcome.UNCONFIRMED) R.string.port_forward_stop_unconfirmed
-                                    else R.string.port_forward_stopped),
-                                stopOutcome = if (failure == null) forward?.stopOutcome ?: PortForwardStopOutcome.STOPPED else null,
-                                activeConnections = 0, pendingConnections = 0,
-                            )
-                        } }
-                    }
-                }
-                closePortForwardSessionIfIdle(carrierId)
-            } finally {
-                forwardStopping.remove(ruleId, current)
-                current.done.complete(failure)
-            }
-        }
-    }
+    /** Cancels active listeners and any reconnect waits owned by this profile. */
+    fun stopPortForwardsForProfile(profileId: String) = forwarding.stopForProfile(profileId)
 
-    /** Deletes and explicit shutdown also cancel disconnected intents that have no session. */
-    fun stopPortForwardsForProfile(profileId: String) {
-        synchronized(forwardCommands) {
-            _portForwards.value.filter { it.rule.profileId == profileId }.forEach { stopPortForward("", it.rule.id) }
-        }
-    }
+    /** Samples listener timestamps only while the forwards screen is visible. */
+    fun refreshPortForwardActivity() = forwarding.refreshActivity()
 
     private fun closePortForwardSessionIfIdle(sessionId: String) {
         val managed = sessionsById[sessionId] ?: return
         if (managed.kind != SessionKind.PORT_FORWARD || fileTransfers.hasBusyTransfers(sessionId) || remoteOperations.busy(sessionId) || remoteStreams.isBusy(sessionId)) return
-        val busy = _portForwards.value.any { it.sessionId == sessionId && it.phase.isRunning }
-        if (!busy) finishSession(sessionId, managed, SessionEndReason.USER_REQUEST)
+        if (!forwarding.needsCarrier(sessionId)) finishSession(sessionId, managed, SessionEndReason.USER_REQUEST)
     }
     /** Resolves the directory the session's account starts in, for the file browser. */
     suspend fun resolveRemoteHome(sessionId: String): String = withContext(Dispatchers.IO) {
@@ -1161,7 +941,7 @@ class SshSessionController internal constructor(
         val managed = sessionsById[sessionId] ?: return
         if (detachTerminalForForwards(sessionId, managed, SessionEndReason.USER_REQUEST)) return
         if (managed.kind == SessionKind.PORT_FORWARD) {
-            _portForwards.value.filter { it.sessionId == sessionId }.forEach { stopPortForward(sessionId, it.rule.id) }
+            portForwards.value.filter { it.sessionId == sessionId }.forEach { stopPortForward(sessionId, it.rule.id) }
         }
         finishSession(sessionId, managed, SessionEndReason.USER_REQUEST)
     }
@@ -1172,7 +952,7 @@ class SshSessionController internal constructor(
      */
     private fun detachTerminalForForwards(sessionId: String, managed: ManagedSession, reason: SessionEndReason): Boolean {
         val detached = synchronized(managed.lifecycle.lock) {
-            if (managed.kind != SessionKind.TERMINAL || !managed.lifecycle.isOpen || managed.forwards.isEmpty()) return false
+            if (managed.kind != SessionKind.TERMINAL || !managed.lifecycle.isOpen || !forwarding.hasListeners(sessionId)) return false
             val state = _sessions.value.firstOrNull { it.id == sessionId && it.phase == TerminalSessionPhase.OPEN } ?: return false
             val record = EndedTerminalRecord(state.copy(phase = TerminalSessionPhase.CLOSED), reason, null,
                 diagnostics = diagnosticSnapshot(managed, TerminalSessionPhase.CLOSED),
@@ -1186,8 +966,7 @@ class SshSessionController internal constructor(
             managed.inputReady = false
             _sessions.update { states -> states.map { if (it.id == sessionId) it.copy(kind = SessionKind.PORT_FORWARD,
                 protocol = ConnectionProtocol.SSH, detail = context.appString(R.string.port_forward_listening)) else it } }
-            _portForwards.update { states -> states.map { if (it.sessionId == sessionId)
-                it.copy(carrier = PortForwardCarrier.DEDICATED) else it } }
+            forwarding.terminalDetached(sessionId)
             managed.session?.let { managed.lifecycle.detach(it) }
             managed.moshProcess?.let { managed.lifecycle.detach(it) }
             Triple(managed.session.also { managed.session = null }, managed.moshProcess.also { managed.moshProcess = null },
@@ -1215,7 +994,7 @@ class SshSessionController internal constructor(
      * is required to keep it alive outside the activity.
      */
     internal fun onForegroundServiceUnavailable(error: RuntimeException) {
-        forwardRecovery.stopAll().forEach { publishForwardIntent(it, PortForwardRuntimePhase.FAILED, error) }
+        forwarding.stopAll(error)
         sessionsById.entries.toList().forEach { (sessionId, managed) ->
             finishSession(
                 sessionId = sessionId,
@@ -1234,8 +1013,7 @@ class SshSessionController internal constructor(
      * Mosh release must not be scheduled here or its cleanup would be lost.
      */
     fun clear() {
-        forwardRecovery.stopAll().forEach { updatePortForward(it.runtimeId, PortForwardRuntimePhase.STOPPED,
-            context.appString(R.string.port_forward_stopped)) }
+        forwarding.stopAll()
         sessionsById.toMap().forEach { (sessionId, managed) ->
             finishSession(
                 sessionId = sessionId,
@@ -1324,8 +1102,7 @@ class SshSessionController internal constructor(
         val jumps = synchronized(managed.lifecycle.lock) { managed.jumpConnections.toList().asReversed().also { managed.jumpConnections.clear() } }
         jumps.forEach { connection -> step { connection.close() } }
         step { managed.sshFeatureConnection?.close() }
-        step { closePortForwards(sessionId, managed) }
-        step { forwardRecovery.disconnected(sessionId) }
+        step { forwarding.detach(sessionId).invoke() }
         step { managed.session?.close() }
         step {
             managed.moshProcess?.let { process ->
@@ -1895,7 +1672,7 @@ class SshSessionController internal constructor(
                     MangoLog.warn(MangoLogEvent.SSH_KEEPALIVE_FAILED, error)
                     finishSession(sessionId, managed, SessionEndReason.CONNECTION_LOST, error)
                 },
-                waitForNextKeepalive = { interval -> keepaliveScheduler.waitForNextKeepalive(interval, managed.liveBackgroundMultiplier(), managed.forwardBusy, managed.forwards.isNotEmpty()) },
+                waitForNextKeepalive = { interval -> keepaliveScheduler.waitForNextKeepalive(interval, managed.liveBackgroundMultiplier(), managed.forwardBusy, forwarding.hasListeners(sessionId)) },
             )
         }
     }
@@ -1946,7 +1723,7 @@ class SshSessionController internal constructor(
                         MangoLog.warn(MangoLogEvent.MOSH_COMPANION_SSH_DISCONNECTED, error)
                     }
                 },
-                waitForNextKeepalive = { interval -> keepaliveScheduler.waitForNextKeepalive(interval, managed.liveBackgroundMultiplier(), managed.forwardBusy, managed.forwards.isNotEmpty()) },
+                waitForNextKeepalive = { interval -> keepaliveScheduler.waitForNextKeepalive(interval, managed.liveBackgroundMultiplier(), managed.forwardBusy, forwarding.hasListeners(sessionId)) },
             )
         }
     }
@@ -2030,80 +1807,6 @@ class SshSessionController internal constructor(
             snippet.script
         }
         sessionsById[sessionId]?.writer?.send(text.encodeToByteArray())
-    }
-
-    private suspend fun createPortForward(
-        connection: SshConnection,
-        intent: PortForwardRecovery.Intent,
-        managed: ManagedSession,
-    ): ManagedPortForward {
-        val rule = intent.rule
-        require(rule.bindPort in 1..65535) { "Invalid listen port" }
-        // Local listeners and remote-forward destinations run on the phone, whereas
-        // local-forward destination names are resolved by the SSH server.
-        val localHost = if (rule.type == PortForwardType.REMOTE) rule.requireDestination().first
-            else rule.bindHost.ifBlank { "127.0.0.1" }
-        requireLocalNetworkPermission(localHost, managed)
-        val bindAddress = InetSocketAddress(rule.bindHost.ifBlank { "127.0.0.1" }, rule.bindPort)
-        // Permission and name resolution may outlive a save, removal, or stop.
-        if (forwardRecovery.current(rule.id) !== intent || intent.currentProfile(vault.snapshot.value) == null) {
-            throw CancellationException()
-        }
-        return when (rule.type) {
-            PortForwardType.LOCAL -> {
-                val (destinationHost, destinationPort) = rule.requireDestination()
-                ManagedPortForward.Local(
-                    connection.createLocalPortForwarder(bindAddress, destinationHost, destinationPort),
-                )
-            }
-
-            PortForwardType.DYNAMIC -> ManagedPortForward.Dynamic(
-                connection.createDynamicPortForwarder(bindAddress),
-            )
-
-            PortForwardType.REMOTE -> {
-                val (destinationHost, destinationPort) = rule.requireDestination()
-                ManagedPortForward.Remote(
-                    connection.createRemotePortForwarder(
-                        rule.bindHost.ifBlank { "127.0.0.1" },
-                        rule.bindPort,
-                        destinationHost,
-                        destinationPort,
-                    ),
-                )
-            }
-        }
-    }
-
-    private fun PortForwardRule.requireDestination(): Pair<String, Int> {
-        val host = requireNotNull(destinationHost?.trim()?.takeIf(String::isNotEmpty)) { "Destination host is required" }
-        val port = requireNotNull(destinationPort) { "Destination port is required" }
-        require(port in 1..65535) { "Invalid destination port" }
-        return host to port
-    }
-
-    private fun closePortForwards(sessionId: String, managed: ManagedSession) {
-        val sessionClosedDetail = context.appString(R.string.port_forward_session_closed)
-        val forwards = synchronized(managed.sshFeatureLock) {
-            managed.forwards.values.toList().also {
-                managed.forwards.clear()
-                managed.forwardObservers.values.forEach(Job::cancel)
-                managed.forwardObservers.clear()
-                _portForwards.update { states ->
-                    states.map { state ->
-                        if (state.sessionId == sessionId && state.phase.isRunning && forwardRecovery.current(state.rule.id) == null) {
-                            // The connection is gone, and with it every listener it carried:
-                            // servers drop remote forwards when the connection closes.
-                            state.copy(phase = PortForwardRuntimePhase.STOPPED, detail = sessionClosedDetail,
-                                stopOutcome = PortForwardStopOutcome.STOPPED, activeConnections = 0)
-                        } else {
-                            state
-                        }
-                    }
-                }
-            }
-        }
-        forwards.forEach { forward -> runCatching { forward.close() } }
     }
 
     /** Resolves a workspace before launch and lets the user continue if it is unavailable. */
@@ -2274,29 +1977,14 @@ class SshSessionController internal constructor(
         connection: SshConnection,
     ): Boolean {
         if (managed.protocol != ConnectionProtocol.MOSH) return false
-        val detail = context.appString(R.string.port_forward_mosh_companion_disconnected)
-        val (forwardsToClose, notifyLoss) = synchronized(managed.sshFeatureLock) {
+        val closeListeners = synchronized(managed.sshFeatureLock) {
             if (managed.sshFeatureConnection !== connection) return false
             managed.sshFeatureConnection = null
-            val removed = managed.forwards.toMap()
-            val notify = forwardRecovery.captureCompanionLoss(sessionId, removed.keys)
-            managed.forwards.clear()
-            managed.forwardObservers.values.forEach(Job::cancel)
-            managed.forwardObservers.clear()
             setCompanionHealth(sessionId, CompanionHealth.LOST)
-            _portForwards.update { states ->
-                states.map { state ->
-                    if (state.sessionId != sessionId || state.runtimeId !in removed || state.phase != PortForwardRuntimePhase.ACTIVE) state
-                    else state.copy(phase = if (forwardRecovery.current(state.rule.id) != null) PortForwardRuntimePhase.RECONNECTING
-                        else PortForwardRuntimePhase.FAILED, detail = detail, activeConnections = 0, pendingConnections = 0)
-                }
-            }
-            removed.values to notify
+            forwarding.detach(sessionId)
         }
-
-        forwardsToClose.forEach { forward -> runCatching { forward.close() } }
+        closeListeners()
         runCatching { connection.close() }
-        notifyLoss()
         return true
     }
 
@@ -2321,13 +2009,13 @@ class SshSessionController internal constructor(
         val waiter = managed.lifecycle.whileOpen {
             promptRegistry.register(prompt.requestId, prompt.sessionId).also { _prompts.update { it + prompt } }
         } ?: return null
-        forwardRecovery.waitingForOperation(prompt.sessionId, true)
+        forwarding.waitingForOperation(prompt.sessionId, true)
         return try {
             withTimeoutOrNull(PROMPT_TIMEOUT_MILLIS) { waiter.await() }
         } finally {
             promptRegistry.release(prompt.requestId)
             _prompts.update { prompts -> prompts.filterNot { it.requestId == prompt.requestId } }
-            forwardRecovery.waitingForOperation(prompt.sessionId, false)
+            forwarding.waitingForOperation(prompt.sessionId, false)
         }
     }
 
@@ -2357,48 +2045,10 @@ class SshSessionController internal constructor(
         }
     }
 
-    private fun updatePortForward(state: PortForwardRuntimeState) {
-        _portForwards.update { current -> current.filterNot { it.runtimeId == state.runtimeId } + state }
-    }
-
     private fun ManagedSession.forwardCarrier(): PortForwardCarrier = when {
         kind == SessionKind.PORT_FORWARD -> PortForwardCarrier.DEDICATED
         protocol == ConnectionProtocol.MOSH -> PortForwardCarrier.MOSH_COMPANION
         else -> PortForwardCarrier.SSH_SESSION
-    }
-
-    private fun SshForward.boundAddress(): String =
-        if (':' in boundHost) "[$boundHost]:$boundPort" else "$boundHost:$boundPort"
-
-    private fun PortForwardRuntimeState.withActivity(activity: org.connectbot.sshlib.PortForwardActivity) = copy(
-        activeConnections = activity.activeConnections,
-        totalConnections = activity.totalConnections,
-        lastActivityEpochMillis = activity.lastActivityEpochMillis,
-    )
-
-    /**
-     * Copies activity timestamps for presentation. Listener and client lifecycle
-     * changes are delivered by subscriptions even while the screen is hidden.
-     * Called by the forwards screen while it is visible, so nothing polls in background.
-     */
-    fun refreshPortForwardActivity() {
-        sessionsById.values.forEach { managed ->
-            synchronized(managed.sshFeatureLock) {
-                managed.forwards.forEach { (runtimeId, forward) ->
-                    _portForwards.update { states -> states.map { state ->
-                        if (state.runtimeId == runtimeId && state.phase == PortForwardRuntimePhase.ACTIVE)
-                            state.withActivity(forward.handle.activity) else state
-                    } }
-                }
-            }
-        }
-    }
-    private fun updatePortForward(runtimeId: String, phase: PortForwardRuntimePhase, detail: String?) {
-        _portForwards.update { current ->
-            current.map { state ->
-                if (state.runtimeId == runtimeId) state.copy(phase = phase, detail = detail) else state
-            }
-        }
     }
 
     /** A companion must prove the bootstrap key before it can ask for trust or send credentials. */
@@ -2533,9 +2183,6 @@ class SshSessionController internal constructor(
 
         val readerJobs = ConcurrentHashMap.newKeySet<Job>()
         val completedReaderCount = AtomicInteger(0)
-        val forwards = ConcurrentHashMap<String, ManagedPortForward>()
-        val forwardObservers = ConcurrentHashMap<String, Job>()
-        val openingForwards = ConcurrentHashMap<String, CompletableDeferred<Throwable?>>()
     }
 
     /** Result of one terminal stream; EOF is distinct from an I/O failure. */
@@ -2564,7 +2211,5 @@ class SshSessionController internal constructor(
         const val MAX_MOSH_BOOTSTRAP_LINES = 32
         const val TSNET_LOOPBACK_HOST = "127.0.0.1"
         const val TSNET_MOSH_GRACEFUL_RELEASE_MILLIS = 2_000L
-
-        fun portForwardRuntimeId(sessionId: String, ruleId: String): String = "$sessionId:$ruleId"
     }
 }
