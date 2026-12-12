@@ -221,8 +221,12 @@ enum class ScpTransferDirection {
     DOWNLOAD,
 }
 
+/** Work that still owns the transfer, including preflight and the final destination write. */
 enum class ScpTransferPhase {
     QUEUED,
+    PREPARING,
+    SCANNING,
+    AWAITING_CONFIRMATION,
     RUNNING,
     VERIFYING,
     COMMITTING,
@@ -288,11 +292,15 @@ data class ScpTransferState(
      * Reconnecting rebinds it and makes it controllable again; see [TransferRebinding].
      */
     val awaitingReconnect: Boolean = false,
+    /** False if the source cannot be revalidated after a partial copy or a directory scan. */
+    val resumeMetadataComplete: Boolean = true,
+    /** A sample from this run only. Never reuse the rate after a pause or reconnect. */
+    val rate: TransferRate? = null,
 )
 
-/** True while the transfer is queued or moving bytes. */
+/** True during preparation, data movement, verification and publication, including prompts. */
 val ScpTransferState.isActive: Boolean
-    get() = phase == ScpTransferPhase.QUEUED || phase == ScpTransferPhase.RUNNING || phase == ScpTransferPhase.VERIFYING || phase == ScpTransferPhase.COMMITTING
+    get() = !isFinished && phase != ScpTransferPhase.PAUSED
 
 /** True once the transfer reached a terminal phase and holds no connection. */
 val ScpTransferState.isFinished: Boolean
@@ -303,15 +311,23 @@ val ScpTransferState.isFinished: Boolean
 val ScpTransferState.canPause: Boolean
     get() = isActive && phase != ScpTransferPhase.COMMITTING && controllable
 
+/**
+ * A single file can still start at offset zero. Directory continuation checks every source
+ * identity in the cached manifest, even when no destination has yet been committed.
+ */
+val ScpTransferState.requiresRestart: Boolean
+    get() = !resumeMetadataComplete && (kind == ScpTransferKind.DIRECTORY || transferredBytes > 0L)
+
 val ScpTransferState.canResume: Boolean
-    get() = phase == ScpTransferPhase.PAUSED && controllable
+    get() = phase == ScpTransferPhase.PAUSED && controllable && localUri != null && !requiresRestart
 
 val ScpTransferState.canCancel: Boolean
     get() = (isActive && phase != ScpTransferPhase.COMMITTING) || phase == ScpTransferPhase.PAUSED
 
 /** Retrying re-runs the original request from the start, so it needs the local document. */
 val ScpTransferState.canRetry: Boolean
-    get() = (phase == ScpTransferPhase.FAILED || phase == ScpTransferPhase.CANCELLED) &&
+    get() = (phase == ScpTransferPhase.FAILED || phase == ScpTransferPhase.CANCELLED ||
+        phase == ScpTransferPhase.PAUSED && requiresRestart) &&
         controllable &&
         localUri != null
 

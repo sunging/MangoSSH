@@ -464,7 +464,6 @@
     <string name="ui_this_port_forwarding_rule_will_be_permanently_removed_this_cannot_be_und">此端口转发规则将被永久移除。此操作无法撤销。</string>
     <string name="ui_this_private_key_also_requires_its_passphrase">此私钥还需要口令</string>
     <string name="ui_this_snippet_will_be_permanently_removed_and_linked_host_profiles_will_s">此代码片段将被永久移除，引用它的主机配置会停止自动执行。此操作无法撤销。</string>
-    <string name="ui_transferring">传输中</string>
     <string name="ui_trust_and_connect">信任并连接</string>
     <string name="ui_type">类型</string>
     <string name="ui_upload_file">上传文件</string>
@@ -856,7 +855,7 @@
     <string name="transfer_commit_failed">最终提交失败，目标可能不完整。请重试并重新确认目标。</string>
     <string name="transfer_space_failed">暂存空间不足，至少还需要 %1$d 字节。请清理已结束的传输或释放存储空间。</string>
     <string name="transfer_verifying">正在校验…</string>
-    <string name="transfer_committing">正在提交… 暂时无法暂停或取消。</string>
+    <string name="transfer_committing">正在写入目标位置… 暂时无法暂停或取消。</string>
     <string name="transfer_counts">已传输 %1$d/%2$d · 已跳过 %3$d · 失败 %4$d</string>
     <string name="vault_write_failed">保存失败，已保留您的修改以便重试。</string>
     <string name="vault_invalid">配置无效，请检查所选密钥、主机和跳板链。</string>

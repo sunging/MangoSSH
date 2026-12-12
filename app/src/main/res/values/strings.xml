@@ -484,7 +484,6 @@
     <string name="ui_this_port_forwarding_rule_will_be_permanently_removed_this_cannot_be_und">This port-forwarding rule will be permanently removed. This cannot be undone.</string>
     <string name="ui_this_private_key_also_requires_its_passphrase">This private key also requires its passphrase.</string>
     <string name="ui_this_snippet_will_be_permanently_removed_and_linked_host_profiles_will_s">This snippet will be permanently removed and linked host profiles will stop running it automatically. This cannot be undone.</string>
-    <string name="ui_transferring">Transferring</string>
     <string name="ui_trust_and_connect">Trust and connect</string>
     <string name="ui_type">Type</string>
     <string name="ui_upload_file">Upload file</string>
@@ -885,7 +884,7 @@
     <string name="transfer_commit_failed">Final commit failed. The destination may be incomplete. Retry to confirm the destination again.</string>
     <string name="transfer_space_failed">Insufficient staging space. Additional bytes required: %1$d. Clear finished transfers or free storage.</string>
     <string name="transfer_verifying">Verifying…</string>
-    <string name="transfer_committing">Committing… Pause and cancel are unavailable.</string>
+    <string name="transfer_committing">Writing to the destination… Pause and cancel are unavailable.</string>
     <string name="transfer_counts">Transferred %1$d/%2$d · Skipped %3$d · Failed %4$d</string>
     <string name="vault_write_failed">Could not save. Your changes have been kept for retry.</string>
     <string name="vault_invalid">The configuration is invalid. Check the selected keys, hosts and jump chain.</string>

@@ -41,6 +41,13 @@ internal object TransferRebinding {
         exactBytes: Long,
         rebindable: Boolean,
         failedOnConnection: Boolean = false,
+    ): ScpTransferState = detachWithoutRate(state.copy(rate = null), exactBytes, rebindable, failedOnConnection)
+
+    private fun detachWithoutRate(
+        state: ScpTransferState,
+        exactBytes: Long,
+        rebindable: Boolean,
+        failedOnConnection: Boolean,
     ): ScpTransferState = when {
         state.phase == ScpTransferPhase.COMMITTING -> state.copy(
             phase = ScpTransferPhase.FAILED,

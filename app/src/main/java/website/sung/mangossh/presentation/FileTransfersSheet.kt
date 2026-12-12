@@ -35,6 +35,11 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +49,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import website.sung.mangossh.R
 import website.sung.mangossh.session.RemoteFileMessage
@@ -51,6 +57,8 @@ import website.sung.mangossh.session.ScpTransferDirection
 import website.sung.mangossh.session.ScpTransferKind
 import website.sung.mangossh.session.ScpTransferPhase
 import website.sung.mangossh.session.ScpTransferState
+import website.sung.mangossh.session.TransferRate
+import website.sung.mangossh.session.requiresRestart
 import website.sung.mangossh.session.canCancel
 import website.sung.mangossh.session.canOpenLocally
 import website.sung.mangossh.session.canOpenRemote
@@ -209,7 +217,7 @@ internal fun FileTransfersSheet(
 }
 
 @Composable
-private fun TransferCard(
+internal fun TransferCard(
     transfer: ScpTransferState,
     onPause: () -> Unit,
     onResume: () -> Unit,
@@ -240,6 +248,16 @@ private fun TransferCard(
                 maxLines = 1,
                 overflow = TextOverflow.MiddleEllipsis,
             )
+            // A skipped single file finishes the task without publishing a new file to open.
+            if (!directory && transfer.phase == ScpTransferPhase.COMPLETED && transfer.skippedItems > 0) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.transfer_file_skipped),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                return@Column
+            }
             // Byte counters are only reported by SFTP transfers started from
             // the remote file browser.
             val totalBytes = transfer.totalBytes
@@ -257,6 +275,12 @@ private fun TransferCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            if (totalBytes == null && transfer.transferredBytes > 0) {
+                Text(formatByteSize(context, transfer.transferredBytes), style = MaterialTheme.typography.labelSmall)
+            }
+            if (transfer.phase == ScpTransferPhase.RUNNING) {
+                transfer.rate?.let { TransferSpeedLine(it, transfer) }
             }
             val totalItems = transfer.totalItems
             if (transfer.kind == ScpTransferKind.DIRECTORY && totalItems != null) {
@@ -286,20 +310,14 @@ private fun TransferCard(
             val detail = transfer.detail
                 ?.takeUnless { detachedLine && it == RemoteFileMessage.TransferSessionClosed }
             Text(
-                text = listOfNotNull(transfer.phase.label(), detail?.toUiText()?.asString())
+                text = listOfNotNull(transfer.phase.label(upload), detail?.toUiText()?.asString())
                     .joinToString(" · "),
                 style = MaterialTheme.typography.labelSmall,
                 color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
             )
-            if (waitingForReconnect) {
+            transfer.recoveryHint()?.let { hint ->
                 Text(
-                    text = stringResource(R.string.transfer_awaiting_reconnect),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else if (!transfer.controllable && !transfer.isFinished) {
-                Text(
-                    text = stringResource(R.string.remote_file_transfer_session_closed),
+                    text = stringResource(hint),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -312,14 +330,16 @@ private fun TransferCard(
                 if (transfer.canPause) {
                     TransferAction(Icons.Outlined.Pause, stringResource(R.string.ui_pause), onPause)
                 }
-                if (transfer.phase == ScpTransferPhase.PAUSED) {
+                if (transfer.phase == ScpTransferPhase.PAUSED && !transfer.requiresRestart) {
                     TransferAction(Icons.Outlined.PlayArrow, stringResource(R.string.transfer_resume), onResume, enabled = transfer.canResume)
                 }
                 if (transfer.canCancel) {
                     TransferAction(Icons.Outlined.Cancel, stringResource(R.string.ui_cancel_transfer), onCancel)
                 }
-                if (transfer.phase == ScpTransferPhase.FAILED || transfer.phase == ScpTransferPhase.CANCELLED) {
-                    TransferAction(Icons.Outlined.Refresh, stringResource(R.string.common_retry), onRetry, enabled = transfer.canRetry)
+                if (transfer.phase == ScpTransferPhase.FAILED || transfer.phase == ScpTransferPhase.CANCELLED ||
+                    transfer.phase == ScpTransferPhase.PAUSED && transfer.requiresRestart) {
+                    val retryLabel = if (transfer.phase == ScpTransferPhase.PAUSED) R.string.transfer_restart else R.string.common_retry
+                    TransferAction(Icons.Outlined.Refresh, stringResource(retryLabel), onRetry, enabled = transfer.canRetry)
                 }
                 if (transfer.canOpenLocally || transfer.canOpenRemote) {
                     TransferAction(Icons.AutoMirrored.Outlined.OpenInNew, stringResource(R.string.common_open), onOpen)
@@ -342,13 +362,52 @@ private fun TransferAction(
 }
 
 @Composable
-private fun ScpTransferPhase.label(): String = when (this) {
+private fun ScpTransferPhase.label(upload: Boolean): String = when (this) {
     ScpTransferPhase.QUEUED -> stringResource(R.string.ui_queued)
-    ScpTransferPhase.RUNNING -> stringResource(R.string.ui_transferring)
+    ScpTransferPhase.PREPARING -> stringResource(R.string.transfer_preparing)
+    ScpTransferPhase.SCANNING -> stringResource(R.string.transfer_scanning)
+    ScpTransferPhase.AWAITING_CONFIRMATION -> stringResource(R.string.transfer_awaiting_confirmation)
+    ScpTransferPhase.RUNNING -> stringResource(if (upload) R.string.transfer_uploading else R.string.transfer_downloading)
     ScpTransferPhase.VERIFYING -> stringResource(R.string.transfer_verifying)
     ScpTransferPhase.COMMITTING -> stringResource(R.string.transfer_committing)
     ScpTransferPhase.PAUSED -> stringResource(R.string.ui_paused)
     ScpTransferPhase.COMPLETED -> stringResource(R.string.ui_completed)
     ScpTransferPhase.FAILED -> stringResource(R.string.ui_failed)
     ScpTransferPhase.CANCELLED -> stringResource(R.string.ui_cancelled)
+}
+
+/** Keep the action explanation consistent with the same rules used by the manager. */
+internal fun ScpTransferState.recoveryHint(): Int? = when {
+    isActive || phase == ScpTransferPhase.COMPLETED -> null
+    localUri == null -> R.string.transfer_missing_document
+    !controllable && awaitingReconnect && (phase != ScpTransferPhase.PAUSED || requiresRestart) ->
+        R.string.transfer_reconnect_restart
+    !controllable && awaitingReconnect -> R.string.transfer_awaiting_reconnect
+    !controllable -> R.string.remote_file_transfer_session_closed
+    phase == ScpTransferPhase.PAUSED && requiresRestart -> R.string.transfer_incomplete_source
+    phase == ScpTransferPhase.PAUSED && kind == ScpTransferKind.DIRECTORY -> R.string.transfer_resume_directory
+    phase == ScpTransferPhase.PAUSED && transferredBytes > 0L -> R.string.transfer_resume_file
+    phase == ScpTransferPhase.PAUSED -> R.string.transfer_resume_queued
+    detail == RemoteFileMessage.CommitFailure -> R.string.transfer_check_before_retry
+    canRetry -> R.string.transfer_retry_from_start
+    else -> null
+}
+
+/** Expire the last throughput sample even if a stalled transport never posts a new chunk. */
+@Composable
+private fun TransferSpeedLine(rate: TransferRate, transfer: ScpTransferState) {
+    val deadline = rate.elapsedMillis + TransferRate.STALE_MILLIS
+    var fresh by remember(rate) { mutableStateOf(android.os.SystemClock.elapsedRealtime() < deadline) }
+    LaunchedEffect(rate) {
+        delay((deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0))
+        fresh = false
+    }
+    if (!fresh) return
+    val speed = formatByteSize(LocalContext.current, rate.bytesPerSecond)
+    val seconds = rate.remainingSeconds(transfer.transferredBytes, transfer.totalBytes)
+        ?.takeIf { transfer.skippedItems == 0 }
+    val label = if (seconds == null) stringResource(R.string.transfer_speed, speed)
+    else stringResource(R.string.transfer_speed_eta, speed, android.text.format.DateUtils.formatElapsedTime(seconds))
+    Text(label, modifier = Modifier.testTag("transfer-rate"), style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
