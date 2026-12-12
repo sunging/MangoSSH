@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
@@ -129,6 +130,16 @@ class TerminalInputInstrumentedTest {
     }
 
     @Test
+    fun aSoftWrappedUrlStillOpensAsOneExplicitDestination() {
+        mount()
+        val url = "https://example.test/" + "wrap".repeat(24)
+        showAndTap(url, url)
+        compose.onNodeWithTag("terminal_link_target").assertTextEquals(url)
+        compose.onNodeWithTag("terminal_link_open").performClick()
+        compose.runOnIdle { assertEquals(url, opened) }
+    }
+
+    @Test
     fun oscLinkShowsAndCopiesItsRealTargetEvenWhenPlainTextDetectionIsDisabled() {
         behavior = behavior.copy(autoDetectUrls = false)
         mount()
@@ -169,8 +180,15 @@ class TerminalInputInstrumentedTest {
         terminal.writeInput(("\u001b[H" + output).encodeToByteArray())
         // One-shot extraction is independent of the tap-detection preference.
         compose.waitUntil(5_000) { terminal.getUrls().any { it.url == target } }
+        // The drawing adapter applies incoming snapshots on the next frame. Exercise the very
+        // first tap near the origin so it cannot be confused with a double tap for selection.
+        compose.mainClock.advanceTimeByFrame()
         compose.waitForIdle()
         compose.onNodeWithTag("terminal_surface").performTouchInput { click(Offset(6f, 6f)) }
+        compose.mainClock.advanceTimeByFrame()
+        if (behavior.autoDetectUrls || output.startsWith("\u001b]8;")) {
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("terminal_link_target").fetchSemanticsNodes().isNotEmpty() }
+        }
     }
 
     private fun mount() {

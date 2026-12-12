@@ -16,6 +16,7 @@
  */
 // Modified by MangoSSH in 2026 to make pinch-to-zoom configurable and persist its font size.
 // Modified by MangoSSH in 2026 to route swipes and mouse wheels to local history or remote mouse tracking.
+// Modified by MangoSSH in 2026 to require a real preceding tap for word selection.
 package org.connectbot.terminal
 
 import android.app.Activity
@@ -1038,7 +1039,7 @@ internal fun TerminalWithAccessibility(
     // Stored as plain vars in a remembered holder so writes don't trigger recomposition.
     val tapTracker = remember(terminalEmulator) {
         object {
-            var lastTimestamp = 0L
+            var lastTimestamp: Long? = null
             var lastPosition = Offset.Zero
         }
     }
@@ -1319,7 +1320,10 @@ internal fun TerminalWithAccessibility(
                         scrollJob?.cancel()
 
                         // 1a. Check for double-tap to start word selection
-                        val isDoubleTap = (down.uptimeMillis - tapTracker.lastTimestamp) < viewConfiguration.doubleTapTimeoutMillis &&
+                        // Event time zero is a valid first tap. Do not treat the origin as a previous tap.
+                        val previousTap = tapTracker.lastTimestamp
+                        val isDoubleTap = previousTap != null &&
+                            down.uptimeMillis - previousTap in 0L until viewConfiguration.doubleTapTimeoutMillis &&
                             (down.position - tapTracker.lastPosition).getDistanceSquared() < touchSlopSquared
 
                         if (isDoubleTap) {
@@ -1337,7 +1341,7 @@ internal fun TerminalWithAccessibility(
                             magnifierTargetPosition = target
                             onAutoScroll = { if (selectionManager.isSelecting) selectAt(autoScrollPointer, android.os.SystemClock.uptimeMillis()) }
                             startAutoScroll()
-                            tapTracker.lastTimestamp = 0L // prevent triple-tap double triggers
+                            tapTracker.lastTimestamp = null // prevent triple-tap double triggers
                         }
 
                         // 1. Check if touching a selection handle first
@@ -1676,7 +1680,7 @@ internal fun TerminalWithAccessibility(
                         }
                         if (gestureCancelled) {
                             showMagnifier = false
-                            tapTracker.lastTimestamp = 0L
+                            tapTracker.lastTimestamp = null
                             return@awaitEachGesture
                         }
 
