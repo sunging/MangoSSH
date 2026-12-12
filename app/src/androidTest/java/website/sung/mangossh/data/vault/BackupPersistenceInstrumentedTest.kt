@@ -138,6 +138,40 @@ class BackupPersistenceInstrumentedTest {
         assertEquals(before, repository.snapshot.value)
     } }
 
+    @Test fun importCannotCommitAfterApprovalExpiresDuringValidationOrEncryption() = isolated { context, namespace -> runBlocking {
+        val storage = AndroidKeystoreVault(context, "$namespace.vault.v1")
+        val repository = VaultRepository(context, storage)
+        repository.open()
+        assertTrue(repository.upsertSnippet(CommandSnippet("original", "original", "")).isSuccess)
+        val before = repository.backupSnapshot()
+        val profile = website.sung.mangossh.domain.ConnectionProfile(
+            label = "synthetic", hostname = "synthetic.invalid", username = "synthetic",
+        )
+        for (expireAt in 2..4) {
+            var calls = 0
+            assertEquals(VaultMutationResult.Invalid, repository.importProfiles(listOf(profile)) { ++calls < expireAt })
+            assertEquals(before, repository.backupSnapshot())
+            assertEquals(before.second, storage.read())
+        }
+        assertTrue(repository.importProfiles(listOf(profile)).isSuccess)
+        assertEquals(listOf(profile.id), storage.read()!!.profiles.map { it.id })
+    } }
+
+    @Test fun unreplaceableVaultDestinationNeverAcknowledgesACommit() = isolated { context, namespace -> runBlocking {
+        val repository = VaultRepository(context, AndroidKeystoreVault(context, "$namespace.vault.v1"))
+        repository.open()
+        val before = repository.backupSnapshot()
+        val target = File(context.filesDir, "mangossh-vault.bin")
+        check(target.mkdir())
+        val child = File(target, "blocker").apply { writeText("") }
+        val snippet = CommandSnippet(UUID.randomUUID().toString(), "synthetic", "")
+        assertEquals(VaultMutationResult.StorageFailure, repository.upsertSnippet(snippet))
+        assertEquals(before, repository.backupSnapshot())
+        assertTrue(child.isFile)
+        check(child.delete() && target.delete())
+        assertTrue(repository.upsertSnippet(snippet).isSuccess)
+    } }
+
     @Test fun ordinaryWriteFailureKeepsCommittedSnapshotAndAllowsRetry() = isolated { context, namespace -> runBlocking {
         val repository = VaultRepository(context, AndroidKeystoreVault(context, "$namespace.vault.v1"))
         repository.open()

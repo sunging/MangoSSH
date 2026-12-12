@@ -12,6 +12,7 @@ class EditorSaveOperationTest {
         assertEquals(0, closed); assertFalse(operation.busy); assertNotNull(operation.error)
         assertTrue(operation.begin()); operation.finish(null); operation.finish(null)
         assertEquals(1, closed)
+        assertFalse(operation.begin())
     }
     @Test fun disposedOrCancelledEditorIgnoresLateCompletion() {
         var closed = 0

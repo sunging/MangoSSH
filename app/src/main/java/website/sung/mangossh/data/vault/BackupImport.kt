@@ -21,7 +21,7 @@ internal object BackupLimits {
 }
 
 /** Sanitized backup failures; never carry payload contents into presentation or logs. */
-enum class BackupFailure { VERSION, INVALID, TOO_LARGE, AUTHENTICATION, STORAGE, CHANGED, LOCKED, NETWORK, UNSAFE_SERVER, PARTIAL }
+enum class BackupFailure { VERSION, INVALID, TOO_LARGE, AUTHENTICATION, STORAGE, CHANGED, LOCKED, NETWORK, UNSAFE_SERVER, PARTIAL, BUSY, CANCELLED }
 
 /** Boundary exception containing only a fixed category. */
 class BackupException(val reason: BackupFailure) : Exception(reason.name)

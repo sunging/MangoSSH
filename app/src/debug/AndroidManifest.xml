@@ -5,6 +5,9 @@
             android:name=".presentation.LockRegressionActivity"
             android:exported="false" />
         <activity
+            android:name=".presentation.EditorRegressionActivity"
+            android:exported="false" />
+        <activity
             android:name=".presentation.TerminalImeRegressionActivity"
             android:exported="false" />
     </application>

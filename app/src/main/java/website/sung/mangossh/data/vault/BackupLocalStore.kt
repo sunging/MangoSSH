@@ -50,12 +50,42 @@ internal class BackupLocalStore(context: Context, private val keyNamespace: Stri
         return try { BackupArchive(VaultPayloadCodec.decode(bytes), BackupMetadata(id.substringAfter('-'), entry.createdAt, "unknown")) } finally { bytes.fill(0) }
     }
 
-    fun remember(target: String, password: CharArray) {
+    /** Only ciphertext may outlive encryption while a picker or a remote conflict is pending. */
+    class PasswordChange(val target: String, val payload: AesGcmPayload) {
+        fun clear() {
+            payload.nonce.fill(0)
+            payload.ciphertext.fill(0)
+        }
+    }
+
+    /** Seals the new password for its final target without touching the existing password file. */
+    fun preparePassword(target: String, password: CharArray): PasswordChange {
         val bytes = java.nio.charset.StandardCharsets.UTF_8.encode(java.nio.CharBuffer.wrap(password))
         val content = ByteArray(bytes.remaining()).also(bytes::get)
-        try { write(File(secrets, target), content, "passwords") } finally {
+        try {
+            return PasswordChange(target, encrypt(File(secrets, target), content, "passwords"))
+        } finally {
             content.fill(0)
             if (bytes.hasArray()) bytes.array().fill(0)
+        }
+    }
+
+    fun remember(target: String, password: CharArray) {
+        val change = preparePassword(target, password)
+        try { remember(change) { true } } finally { change.clear() }
+    }
+
+    /** Recheck the grant immediately before the atomic replacement, including after slow writes. */
+    fun remember(change: PasswordChange, allowed: () -> Boolean) {
+        val file = File(secrets, change.target)
+        writeEncrypted(file, change.payload, allowed)
+        // AtomicFile can log a failed rename without throwing. Verify only this small ciphertext,
+        // outside the write's catch block: failWrite must never roll back a completed legacy write.
+        AtomicFile(file).openRead().buffered().use { input ->
+            fun matches(expected: ByteArray) = expected.all { input.read() == (it.toInt() and 0xff) }
+            if (!matches(change.payload.nonce) || !matches(change.payload.ciphertext) || input.read() != -1) {
+                throw BackupException(BackupFailure.STORAGE)
+            }
         }
     }
 
@@ -67,7 +97,10 @@ internal class BackupLocalStore(context: Context, private val keyNamespace: Stri
         } finally { bytes.fill(0) }
     }
 
-    fun hasPassword(target: String) = exists(File(secrets, target))
+    fun hasPassword(target: String): Boolean {
+        val file = File(secrets, target)
+        return file.isFile || File(file.path + ".bak").isFile
+    }
     fun forget(target: String) {
         AtomicFile(File(secrets, target)).delete()
         if (hasPassword(target)) throw BackupException(BackupFailure.STORAGE)
@@ -88,13 +121,27 @@ internal class BackupLocalStore(context: Context, private val keyNamespace: Stri
         }.generateKey()
     }
 
-    private fun write(file: File, bytes: ByteArray, domain: String) {
+    private fun encrypt(file: File, bytes: ByteArray, domain: String) =
+        AesGcmCipher.encrypt(key(domain), bytes, "$domain:${file.name}".encodeToByteArray())
+
+    private fun write(file: File, bytes: ByteArray, domain: String) =
+        writeEncrypted(file, encrypt(file, bytes, domain)) { true }
+
+    private fun writeEncrypted(file: File, encrypted: AesGcmPayload, allowed: () -> Boolean) {
         requireNotNull(file.parentFile).let { if (!it.isDirectory && !it.mkdirs()) throw BackupException(BackupFailure.STORAGE) }
-        val encrypted = AesGcmCipher.encrypt(key(domain), bytes, "$domain:${file.name}".encodeToByteArray())
         val atomic = AtomicFile(file)
         val stream = atomic.startWrite()
-        try { stream.write(encrypted.nonce); stream.write(encrypted.ciphertext); atomic.finishWrite(stream) }
-        catch (error: Throwable) { atomic.failWrite(stream); throw error }
+        try {
+            stream.write(encrypted.nonce)
+            stream.write(encrypted.ciphertext)
+            // finishWrite reports sync errors only to the system log.
+            stream.fd.sync()
+            if (!allowed()) throw BackupException(BackupFailure.LOCKED)
+            atomic.finishWrite(stream)
+        } catch (error: Throwable) {
+            atomic.failWrite(stream)
+            throw error
+        }
     }
 
     private fun read(file: File, domain: String): ByteArray? {

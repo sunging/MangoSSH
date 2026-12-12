@@ -98,10 +98,9 @@ class WebDavClientTest {
     @Test fun retentionDeletesOnlyTheOldestRecognizedVersions() {
         MockWebServer().use { server ->
             val entries = (1..12).map { "mssh-$it-${UUID.randomUUID()}.mssh" }
-            val xml = "<d:multistatus xmlns:d=\"DAV:\">" + entries.joinToString("") { "<d:response><d:href>/vault/.mangossh-vault.mssh.history/$it</d:href></d:response>" } + "</d:multistatus>"
-            server.enqueue(MockResponse().setResponseCode(207).setBody(xml))
+            server.enqueue(historyListing(entries))
             repeat(2) { server.enqueue(MockResponse().setResponseCode(204)) }
-            WebDavClient(allowHttpForTests = true).prune(config(server))
+            WebDavClient(allowHttpForTests = true).preparePrune(config(server)).invoke()
             val listing = server.takeRequest()
             assertEquals("1", listing.getHeader("Depth"))
             assertEquals("application/xml; charset=utf-8", listing.getHeader("Content-Type"))
@@ -109,6 +108,79 @@ class WebDavClientTest {
             assertTrue(server.takeRequest().path!!.endsWith(entries[0]))
         }
     }
+
+    @Test fun previousHeadSurvivesClockRollbackAndNormalRetention() {
+        for (skew in listOf(86_400_000L, -86_400_000L)) MockWebServer().use { server ->
+            val config = config(server)
+            val client = WebDavClient(allowHttpForTests = true)
+            val previous = bytes()
+            val base = System.currentTimeMillis() + skew
+            val others = (1..10).map { "mssh-${base + it}-${UUID.randomUUID()}.mssh" }
+            server.enqueue(MockResponse().setResponseCode(201))
+            server.enqueue(MockResponse().setResponseCode(201))
+            val id = client.archive(config, RemoteBackup(previous, "\"old\""))
+            assertEquals("MKCOL", server.takeRequest().method)
+            assertTrue(server.takeRequest().path!!.endsWith("/$id"))
+            server.enqueue(historyListing(others + id))
+            server.enqueue(MockResponse().setResponseCode(204))
+            client.preparePrune(config, id).invoke()
+            assertEquals("PROPFIND", server.takeRequest().method)
+            val removed = server.takeRequest()
+            assertEquals("DELETE", removed.method)
+            assertTrue(removed.path!!.endsWith("/${others.first()}"))
+            assertEquals(4, server.requestCount)
+
+            server.enqueue(MockResponse().setBody(Buffer().write(previous)))
+            assertArrayEquals(previous, client.readHistory(config, id).bytes)
+            assertTrue(server.takeRequest().path!!.endsWith("/$id"))
+        }
+    }
+
+    @Test fun delayedCleanupCannotDeleteAnotherWritersNewRollbackPoint() {
+        MockWebServer().use { server ->
+            val config = config(server)
+            val client = WebDavClient(allowHttpForTests = true)
+            val future = System.currentTimeMillis() + 86_400_000L
+            val existing = (1..10).map { "mssh-${future + it}-${UUID.randomUUID()}.mssh" }
+            val protectedId = "mssh-1-${UUID.randomUUID()}.mssh"
+            server.enqueue(historyListing(existing + protectedId))
+            val cleanup = client.preparePrune(config, protectedId)
+            assertEquals(1, server.requestCount)
+            assertEquals("PROPFIND", server.takeRequest().method)
+
+            // A publishes, then B archives A's head with a slow clock and publishes its own.
+            repeat(4) { server.enqueue(MockResponse().setResponseCode(201)) }
+            val firstHead = bytes()
+            client.publish(config, firstHead, "\"original\"")
+            val newerArchive = client.archive(config, RemoteBackup(firstHead, "\"first\""))
+            client.publish(config, bytes(), "\"first\"")
+            assertEquals("PUT", server.takeRequest().method)
+            assertEquals("MKCOL", server.takeRequest().method)
+            assertTrue(server.takeRequest().path!!.endsWith("/$newerArchive"))
+            assertEquals("PUT", server.takeRequest().method)
+
+            server.enqueue(MockResponse().setResponseCode(204))
+            cleanup()
+            assertEquals(6, server.requestCount)
+            val obsolete = server.takeRequest()
+            assertEquals("DELETE", obsolete.method)
+            assertTrue(obsolete.path!!.endsWith("/${existing.first()}"))
+        }
+    }
+
+    @Test fun staleListingDefersPruningUntilTheProtectedVersionAppears() {
+        MockWebServer().use { server ->
+            server.enqueue(historyListing((1..11).map { "mssh-$it-${UUID.randomUUID()}.mssh" }))
+            WebDavClient(allowHttpForTests = true).preparePrune(config(server), "mssh-12-${UUID.randomUUID()}.mssh").invoke()
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    private fun historyListing(entries: List<String>) = MockResponse().setResponseCode(207).setBody(
+        "<d:multistatus xmlns:d=\"DAV:\">" + entries.joinToString("") {
+            "<d:response><d:href>/vault/.mangossh-vault.mssh.history/$it</d:href></d:response>"
+        } + "</d:multistatus>",
+    )
 
     @Test fun boundedReadRejectsUnknownLengthOverflow() {
         assertThrows(BackupException::class.java) { WebDavClient.readLimited(ByteArray(9).inputStream(), 8) }

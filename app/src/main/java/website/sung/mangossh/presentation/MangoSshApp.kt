@@ -674,7 +674,7 @@ fun MangoSshApp(
     }
 
     if (showSshConfigImport) SshConfigImportDialog(authentications, hosts,
-        onSave = { viewModel.importSshProfiles(it); showSshConfigImport = false },
+        onSave = viewModel::importSshProfiles,
         onDismiss = { showSshConfigImport = false })
 
     if (showHostEditor && (editingHostId == null || hosts.any { it.id == editingHostId })) {

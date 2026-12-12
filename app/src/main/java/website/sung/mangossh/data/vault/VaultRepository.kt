@@ -68,9 +68,10 @@ class VaultRepository(context: Context, private val storage: AndroidKeystoreVaul
     }
 
     /** Saves the entire reviewed import atomically and validates all new references together. */
-    suspend fun importProfiles(profiles: List<ConnectionProfile>) = mutate { snapshot ->
-        val existingIds = snapshot.profiles.map { it.id }.toSet()
-        if (profiles.any { it.id in existingIds }) snapshot else snapshot.copy(
+    suspend fun importProfiles(profiles: List<ConnectionProfile>, allowed: () -> Boolean = { true }) = mutate(allowed) { snapshot ->
+        if (profiles.isEmpty()) return@mutate null
+        val ids = snapshot.profiles.mapTo(mutableSetOf()) { it.id }
+        if (profiles.any { !ids.add(it.id) }) null else snapshot.copy(
             profiles = snapshot.profiles + profiles.mapIndexed { index, profile -> profile.copy(position = snapshot.profiles.size + index) },
         )
     }
@@ -198,7 +199,7 @@ class VaultRepository(context: Context, private val storage: AndroidKeystoreVaul
                 val updated = _snapshot.value.copy(webDavConfig = config)
                 BackupValidator.validate(updated)
                 if (!allowed()) throw BackupException(BackupFailure.LOCKED)
-                storage.write(updated)
+                storage.write(updated, allowed)
                 _snapshot.value = updated
                 revision++
             }
@@ -228,7 +229,7 @@ class VaultRepository(context: Context, private val storage: AndroidKeystoreVaul
             if (!allowed()) throw BackupException(BackupFailure.LOCKED)
             local.checkpoint(_snapshot.value)
             if (!allowed()) throw BackupException(BackupFailure.LOCKED)
-            storage.write(merged)
+            storage.write(merged, allowed)
             _snapshot.value = merged
             revision++
             true
@@ -241,9 +242,13 @@ class VaultRepository(context: Context, private val storage: AndroidKeystoreVaul
      * leaves the published snapshot and revision unchanged so the caller can preserve its draft.
      * A transform returns null to reject a mutation whose target no longer exists.
      */
-    private suspend fun mutate(transform: (VaultSnapshot) -> VaultSnapshot?): VaultMutationResult = withContext(Dispatchers.IO) {
+    private suspend fun mutate(
+        allowed: () -> Boolean = { true },
+        transform: (VaultSnapshot) -> VaultSnapshot?,
+    ): VaultMutationResult = withContext(Dispatchers.IO) {
         mutationMutex.withLock {
             if (_status.value !is VaultStatus.Ready) return@withLock VaultMutationResult.NotReady
+            if (!allowed()) return@withLock VaultMutationResult.Invalid
             val updated = transform(_snapshot.value) ?: return@withLock VaultMutationResult.Invalid
             val removedOrIncompatible = _snapshot.value.profiles.filter { old ->
                 val next = updated.profiles.firstOrNull { it.id == old.id }
@@ -252,13 +257,15 @@ class VaultRepository(context: Context, private val storage: AndroidKeystoreVaul
             val dependents = updated.profiles.filter { it.jumpProfileIds.any(removedOrIncompatible::contains) }.map { it.id }
             if (dependents.isNotEmpty()) return@withLock VaultMutationResult.ReferencedBy(dependents)
             try { BackupValidator.validate(updated) } catch (_: BackupException) { return@withLock VaultMutationResult.Invalid }
+            if (!allowed()) return@withLock VaultMutationResult.Invalid
             try {
-                storage.write(updated)
+                storage.write(updated, allowed)
                 _snapshot.value = updated
                 revision++
                 MangoLog.info(MangoLogEvent.VAULT_WRITE_SUCCEEDED)
                 VaultMutationResult.Success
             } catch (error: Exception) {
+                if (error is BackupException && error.reason == BackupFailure.LOCKED) return@withLock VaultMutationResult.Invalid
                 MangoLog.warn(MangoLogEvent.VAULT_WRITE_FAILED, error)
                 VaultMutationResult.StorageFailure
             }
