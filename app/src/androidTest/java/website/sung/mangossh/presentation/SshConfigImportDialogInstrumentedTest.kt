@@ -4,6 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.UUID
 import org.junit.Assert.*
@@ -48,10 +49,11 @@ class SshConfigImportDialogInstrumentedTest {
         compose.awaitDialogWindow(query)
         query.performTextReplacement(aliases.last())
         compose.awaitDialogWindow(query)
-        // Even at a large font scale the first result must be reachable with the keyboard open.
-        compose.onNodeWithTag("ssh-jump-options").performScrollToIndex(2)
-        val match = compose.onNodeWithTag("ssh-jump-option")
-        match.assertIsDisplayed().assertHasClickAction().performTouchInput { click() }
+        // The long alias must leave a full touch target in view before any manual scrolling.
+        val match = compose.onNodeWithTag("ssh-jump-option").assertIsDisplayed().assertHasClickAction()
+        val visibleHeight = match.fetchSemanticsNode().boundsInRoot.height
+        assertTrue("First jump result is clipped: $visibleHeight px", visibleHeight >= with(compose.density) { 48.dp.roundToPx() })
+        match.performTouchInput { click() }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("ssh-jump-search").fetchSemanticsNodes().isEmpty() }
         awaitReviewWindow()
         compose.onNodeWithTag("ssh-review").performScrollToIndex(499)

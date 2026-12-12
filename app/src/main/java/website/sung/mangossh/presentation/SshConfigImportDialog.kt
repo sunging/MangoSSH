@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -212,12 +213,15 @@ private fun JumpMapping(
  * Long jump aliases must not take the entire viewport above the IME. Keep the heading, search
  * and options in a single list so a result can always scroll into the available space.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun JumpPicker(raw: String, index: SshReviewIndex, onSelect: (String) -> Unit, close: () -> Unit) {
     var query by retain(raw) { mutableStateOf("") }
     val matches = remember(index, query) {
         index.choices.filter { it.label.contains(query, true) || it.description.contains(query, true) }
     }
+    // Preserve both ends of the alias while typing. Closing the IME restores the full heading.
+    val compactHeading = WindowInsets.isImeVisible && query.isNotEmpty()
     val selected = index.jump(raw)
     AlertDialog(
         onDismissRequest = close,
@@ -228,7 +232,14 @@ private fun JumpPicker(raw: String, index: SshReviewIndex, onSelect: (String) ->
                 Modifier.fillMaxWidth().heightIn(max = 480.dp).testTag("ssh-jump-options"),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                item { Text(stringResource(R.string.ssh_config_jump, raw), style = MaterialTheme.typography.titleMedium) }
+                item {
+                    Text(
+                        stringResource(R.string.ssh_config_jump, raw),
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = if (compactHeading) 1 else Int.MAX_VALUE,
+                        overflow = if (compactHeading) TextOverflow.MiddleEllipsis else TextOverflow.Clip,
+                    )
+                }
                 item {
                     OutlinedTextField(
                         query, { query = it }, singleLine = true,
