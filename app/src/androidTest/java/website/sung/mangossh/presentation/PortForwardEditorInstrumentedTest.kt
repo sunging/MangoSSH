@@ -175,6 +175,34 @@ class PortForwardEditorInstrumentedTest {
         compose.runOnIdle { org.junit.Assert.assertEquals(session.id to proxy.id, stopped) }
     }
 
+    // Typing resizes the rule editor. A nested dialog can also hand focus back to
+    // the editor before the keyboard has reached its final position.
+    private fun awaitEditorWindow() {
+        val save = compose.onNodeWithText(context.getString(R.string.common_save))
+        compose.awaitDialogWindow(save)
+        save.assertIsDisplayed()
+    }
+
+    private fun respondToRestart(approve: Boolean) {
+        val restart = compose.onNodeWithTag("forward_save_restart")
+        compose.awaitDialogWindow(restart)
+        restart.assertIsEnabled().assertIsDisplayed().performTouchInput { click() }
+        val action = compose.onNodeWithTag(if (approve) "forward_confirm_restart" else "forward_cancel_restart")
+        compose.awaitDialogWindow(action)
+        compose.onNodeWithText(context.getString(R.string.forward_restart_warning)).assertExists()
+        action.assertIsEnabled().assertIsDisplayed().performTouchInput { click() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("forward_confirm_restart").fetchSemanticsNodes().isEmpty() }
+    }
+
+    private fun searchHosts(query: String) {
+        awaitEditorWindow()
+        compose.onNodeWithTag("forward_host").performScrollTo().assertIsDisplayed().performTouchInput { click() }
+        val search = compose.onNodeWithTag("forward_host_search")
+        compose.awaitDialogWindow(search)
+        search.performTextInput(query)
+        compose.awaitDialogWindow(search)
+    }
+
     @Test fun restartNeedsConsentAndAFailedWriteKeepsTheDraftForRetry() {
         val runtime = PortForwardRuntimeState(proxy.id, session.id, proxy, PortForwardRuntimePhase.ACTIVE, listenerGeneration = 7)
         val submitted = mutableListOf<PortForwardRestart>()
@@ -185,12 +213,9 @@ class PortForwardEditorInstrumentedTest {
         })
         compose.onNodeWithText(context.getString(R.string.common_edit)).performScrollTo().performClick()
         compose.onNodeWithTag("forward_bind_address").performScrollTo().performTextReplacement("127.0.0.2")
-        compose.onNodeWithTag("forward_save_restart").performClick()
-        compose.onNodeWithText(context.getString(R.string.forward_restart_warning)).assertExists()
-        compose.onNodeWithTag("forward_cancel_restart").performClick()
+        respondToRestart(approve = false)
         compose.runOnIdle { org.junit.Assert.assertTrue(submitted.isEmpty()) }
-        compose.onNodeWithTag("forward_save_restart").performClick()
-        compose.onNodeWithTag("forward_confirm_restart").performClick()
+        respondToRestart(approve = true)
         compose.onNodeWithText(context.getString(R.string.vault_write_failed)).assertExists()
         compose.onNodeWithTag("forward_bind_address").performScrollTo().assertTextContains("127.0.0.2")
         compose.runOnIdle {
@@ -200,8 +225,7 @@ class PortForwardEditorInstrumentedTest {
             org.junit.Assert.assertEquals(proxy.copy(bindHost = "127.0.0.2"), request.replacement)
             org.junit.Assert.assertEquals(example, request.target)
         }
-        compose.onNodeWithTag("forward_save_restart").performClick()
-        compose.onNodeWithTag("forward_confirm_restart").performClick()
+        respondToRestart(approve = true)
         compose.onNodeWithTag("forward_bind_address").assertDoesNotExist()
         compose.runOnIdle { org.junit.Assert.assertEquals(2, submitted.size) }
     }
@@ -223,6 +247,7 @@ class PortForwardEditorInstrumentedTest {
         compose.onNodeWithTag("forward_bind_address").performScrollTo().assertTextContains("127.0.0.2")
         compose.onNodeWithTag("forward_destination_address").performScrollTo().assertTextContains("localhost")
             .performTextReplacement("127.0.0.3")
+        awaitEditorWindow()
         compose.onNodeWithTag("forward_type_DYNAMIC").performScrollTo().performClick()
         compose.onNodeWithTag("forward_type_REMOTE").performScrollTo().performClick()
         compose.onNodeWithTag("forward_destination_address").performScrollTo().assertTextContains("127.0.0.3")
@@ -237,11 +262,13 @@ class PortForwardEditorInstrumentedTest {
         compose.onNodeWithTag("forward_host_options").assertDoesNotExist()
         compose.onNodeWithTag("forward_host_option_0").assertDoesNotExist()
         compose.onNodeWithTag("forward_bind_address").performScrollTo().performTextReplacement("127.0.0.3")
-        compose.onNodeWithTag("forward_host").performScrollTo().performClick()
-        compose.onNodeWithTag("forward_host_search").performTextInput("HOST-42.SYNTHETIC.INVALID")
+        searchHosts("HOST-42.SYNTHETIC.INVALID")
         compose.onNodeWithTag("forward_host_option_17").assertDoesNotExist()
-        compose.onNodeWithTag("forward_host_option_42").assertTextContains("test@host-42.synthetic.invalid", substring = true)
-            .performClick()
+        val match = compose.onNodeWithTag("forward_host_option_42")
+        match.assertTextContains("test@host-42.synthetic.invalid", substring = true).performScrollTo()
+        compose.awaitDialogWindow(match)
+        match.assertIsDisplayed().performTouchInput { click() }
+        awaitEditorWindow()
         compose.onNodeWithTag("forward_host_options").assertDoesNotExist()
         compose.onNodeWithTag("forward_bind_address").performScrollTo().assertTextContains("127.0.0.3")
         compose.onNodeWithText(context.getString(R.string.common_save)).performClick()
@@ -255,11 +282,12 @@ class PortForwardEditorInstrumentedTest {
         var saved: PortForwardRule? = null
         show(PortForwardRule("rule", example.id, PortForwardType.LOCAL, "127.0.0.2", 1080, "localhost", 8080),
             listOf(example, example.copy(id = "other", label = "Other"))) { rule, _ -> saved = rule }
-        compose.onNodeWithTag("forward_host").performScrollTo().performClick()
-        compose.onNodeWithTag("forward_host_search").performTextInput("no-matching-synthetic-host")
+        searchHosts("no-matching-synthetic-host")
         compose.onNodeWithText(context.getString(R.string.jump_no_matches)).assertIsDisplayed()
-        compose.onAllNodesWithText(context.getString(R.string.common_cancel))[
-            compose.onAllNodesWithText(context.getString(R.string.common_cancel)).fetchSemanticsNodes().lastIndex].performClick()
+        val cancel = compose.onAllNodesWithText(context.getString(R.string.common_cancel)).onLast()
+        compose.awaitDialogWindow(cancel)
+        cancel.assertIsDisplayed().performTouchInput { click() }
+        awaitEditorWindow()
         compose.onNodeWithTag("forward_host_options").assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.common_save)).performClick()
         compose.runOnIdle { org.junit.Assert.assertEquals(example.id, saved?.profileId) }
