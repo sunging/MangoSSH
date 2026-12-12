@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -98,6 +99,7 @@ class TerminalPasteInstrumentedTest {
             clipboard.text = "text\u001b[201~"
         }
         paste()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("terminal_paste_blocked").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("terminal_paste_blocked").assertExists()
         compose.onNodeWithTag("terminal_paste_confirmation").assertDoesNotExist()
         assertEquals("", sent.toString())

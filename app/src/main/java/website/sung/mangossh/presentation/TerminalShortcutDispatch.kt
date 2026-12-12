@@ -7,6 +7,8 @@ import androidx.compose.runtime.setValue
 import org.connectbot.terminal.ModifierManager
 import org.connectbot.terminal.TerminalEmulator
 import org.connectbot.terminal.VTermKey
+import org.connectbot.terminal.dispatchConfiguredKey
+import website.sung.mangossh.domain.TerminalBehavior
 import website.sung.mangossh.domain.TerminalModifier
 import website.sung.mangossh.domain.TerminalShortcutAction
 import website.sung.mangossh.domain.TerminalShortcutKey
@@ -63,11 +65,19 @@ internal fun dispatchTerminalShortcut(
     action: TerminalShortcutAction,
     modifierState: TerminalModifierState,
     terminalEmulator: TerminalEmulator,
+    behavior: TerminalBehavior,
     onPaste: () -> Unit,
 ) = dispatchTerminalShortcut(
     action = action,
     modifierState = modifierState,
-    dispatchKey = terminalEmulator::dispatchKey,
+    dispatchKey = { modifiers, key ->
+        terminalEmulator.dispatchConfiguredKey(
+            modifiers,
+            key,
+            behavior.delKeyMode.toTermlib(),
+            behavior.ctrlEnterSendsLineFeed,
+        )
+    },
     dispatchCharacter = terminalEmulator::dispatchCharacter,
     onPaste = onPaste,
 )

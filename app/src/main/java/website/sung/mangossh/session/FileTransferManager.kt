@@ -67,9 +67,13 @@ internal class FileTransferManager(
     /** Injectable only to exercise the same idle-deadline behavior without thirty-second tests. */
     private val idleMillis: Long = 30_000L,
     private val supervisor: TransferSupervisor = TransferSupervisor(),
+    /** Tests can lower the limit to exercise real streaming failures with small documents. */
+    private val maxUploadBytes: Long = MAX_UPLOAD_BYTES,
     /** Diagnostic observers must redact user data; observer failures cannot replace task failure. */
     private val onTaskFailure: (Throwable) -> Unit = {},
 ) {
+    init { require(maxUploadBytes in 1L..MAX_UPLOAD_BYTES) }
+
     private val stagingBudget = StagingBudget(availableBytes = { android.os.StatFs(context.cacheDir.absolutePath).availableBytes })
     private val stagingReady = scope.launch(Dispatchers.IO) {
         // Transfers are process-local. These exact app-generated names cannot belong to a resumable run after restart.
@@ -393,6 +397,11 @@ internal class FileTransferManager(
                                 is TransferRequest.FileUpload -> runFileUpload(runId, handle, request, offset)
                                 is TransferRequest.DirectoryUpload -> runDirectoryUpload(runId, handle, request, offset, completedItems)
                             }
+                        } catch (error: RemoteFileException) {
+                            // An oversized upload cannot resume. Its private part may already contain
+                            // a full limit of data, and publishing failure can release the last carrier.
+                            if (error.failure == RemoteFileFailure.TOO_LARGE) removeUploadParts(handle)
+                            throw error
                         } finally {
                             handle.operation?.close()
                         }
@@ -439,8 +448,14 @@ internal class FileTransferManager(
                         null -> ScpTransferPhase.FAILED
                     }
                     val message = if (handle.stop == null) {
-                        if (handle.committing && error !is MetadataPreservationException && error !is SourceChangedException &&
-                            error !is LocalDocumentWriteException) RemoteFileMessage.CommitFailure else error.toRemoteFileMessage()
+                        when {
+                            error is RemoteFileException && error.failure == RemoteFileFailure.TOO_LARGE &&
+                                (boundRequest is TransferRequest.FileUpload || boundRequest is TransferRequest.DirectoryUpload) ->
+                                RemoteFileMessage.UploadTooLarge
+                            handle.committing && error !is MetadataPreservationException && error !is SourceChangedException &&
+                                error !is LocalDocumentWriteException -> RemoteFileMessage.CommitFailure
+                            else -> error.toRemoteFileMessage()
+                        }
                     } else null
                     // If the session ends next, this was the network going away; see onSessionEnded.
                     handle.failedOnConnection = message != null && TransferRebinding.mayBeConnectionLoss(message, handle.committing)
@@ -687,6 +702,7 @@ internal class FileTransferManager(
         val connection = connectionOf(request.sessionId).also { handle.connection = it }
         markRunning(transferId)
         val observed = documentIdentity(request.source, handle.control())
+        requireUploadSize(observed.size, maxUploadBytes)
         val identity = handle.progress.sourceIdentity ?: observed.also { handle.progress.sourceIdentity = it }
         identity.requireMatches(observed, requireComplete = startOffset > 0)
         val throttle = ProgressThrottle()
@@ -737,7 +753,7 @@ internal class FileTransferManager(
                     .also { handle.progress.remoteTemps[original] = it }
             }
             remoteFiles.upload(connection, input, directory, RemoteFilePaths.nameOf(owned.first), offset,
-                identity.size, MAX_UPLOAD_BYTES, control, progress)
+                identity.size, maxUploadBytes, control, progress)
         } finally { control.releaseLocal(input) }
         val owned = handle.progress.remoteTemps.getValue(original)
         if (!handle.control().shouldContinue()) return result.transferredBytes
@@ -886,6 +902,8 @@ internal class FileTransferManager(
             parentControl = handle.control(),
         ) }.also { handle.progress.localWalk = it }
         if (walk.truncated) throw TransferTreeTooLargeException()
+        // Refuse the entire tree before any directory is created or an earlier file is committed.
+        walk.files.forEach { requireUploadSize(it.sizeBytes, maxUploadBytes) }
         update(transferId) { state ->
             state.copy(totalItems = walk.files.size, totalBytes = walk.knownTotalBytes)
         }
@@ -953,6 +971,19 @@ internal class FileTransferManager(
         settleAfterRun(transferId, handle, transferred, completed)
     }
 
+    /** Removes only registered, token-matched parts. Keep failed entries for a later cleanup attempt. */
+    private suspend fun removeUploadParts(handle: TransferHandle) {
+        val connection = handle.connection
+        val parts = handle.progress.remoteTemps
+        for ((destination, owned) in parts) {
+            if (connection != null && runCatching { remoteFiles.removeTemporary(connection, owned.first, owned.second) }.isSuccess) {
+                parts.remove(destination, owned)
+            } else {
+                MangoLog.warn(MangoLogEvent.TRANSFER_REMOTE_TEMP_CLEANUP_FAILED)
+            }
+        }
+    }
+
     /** Cleanup never resolves a new connection or deletes the destination chosen by the user. */
     private fun cleanupTemporary(handle: TransferHandle): Job = synchronized(handle.progress) {
         val progress = handle.progress
@@ -960,14 +991,7 @@ internal class FileTransferManager(
             handle.drained.join()
             progress.localTemps.values.forEach { it.delete(); stagingBudget.release(it) }
             progress.localTemps.clear()
-            val connection = handle.connection
-            val leftover = progress.remoteTemps.values.count { (path, token) ->
-                connection == null || runCatching { remoteFiles.removeTemporary(connection, path, token) }.isFailure
-            }
-            // A dead connection cannot remove its staged files. They stay private (0600) on
-            // the server; say so in the log rather than pretending they were removed.
-            if (leftover > 0) MangoLog.warn(MangoLogEvent.TRANSFER_REMOTE_TEMP_CLEANUP_FAILED)
-            progress.remoteTemps.clear()
+            removeUploadParts(handle)
         }.also { progress.cleanup = it }
     }
 
@@ -1220,7 +1244,6 @@ internal class FileTransferManager(
     }
 
     private companion object {
-        const val MAX_UPLOAD_BYTES = 1024L * 1024L * 1024L
         const val PROGRESS_MIN_BYTES = 256L * 1024L
         const val PROGRESS_MIN_INTERVAL_MILLIS = 200L
 

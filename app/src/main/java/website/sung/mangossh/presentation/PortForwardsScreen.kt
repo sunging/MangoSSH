@@ -56,11 +56,15 @@ import website.sung.mangossh.domain.ConnectionProfile
 import website.sung.mangossh.session.PortForwardCarrier
 import website.sung.mangossh.session.PortForwardRuntimePhase
 import website.sung.mangossh.session.PortForwardRuntimeState
-import website.sung.mangossh.session.PortForwardStopOutcome
 import website.sung.mangossh.session.SessionKind
+import website.sung.mangossh.session.SessionRoute
 import website.sung.mangossh.session.TerminalSessionPhase
 import website.sung.mangossh.session.TerminalSessionState
+import website.sung.mangossh.session.awaitingRemoteStop
 import website.sung.mangossh.session.isRunning
+import website.sung.mangossh.session.matchesForwardHost
+import website.sung.mangossh.session.sameListenerAs
+import website.sung.mangossh.session.sessionRoute
 
 private val LOOPBACK_BIND_HOSTS = setOf("127.0.0.1", "localhost", "::1")
 
@@ -92,6 +96,15 @@ internal fun PortForwardsScreen(
         it.phase == TerminalSessionPhase.OPEN &&
             it.kind == SessionKind.TERMINAL
     }
+
+    val savedById = rules.associateBy { it.id }
+    val hostsById = hosts.associateBy { it.id }
+    val runtimeById = activeForwards.associateBy { it.rule.id }
+    val sessionsById = sessions.associateBy { it.id }
+    // Deletion must not hide a live listener or imply that the server acknowledged a remote stop.
+    val visibleRules = rules + activeForwards
+        .filter { it.rule.id !in savedById && (it.phase.isRunning || it.awaitingRemoteStop(sessionsById[it.sessionId])) }
+        .map { it.rule }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -130,7 +143,7 @@ internal fun PortForwardsScreen(
                 }
             }
         }
-        if (rules.isEmpty() && hosts.isNotEmpty()) {
+        if (visibleRules.isEmpty() && hosts.isNotEmpty()) {
             item {
                 Text(
                     stringResource(R.string.ui_no_port_forwarding_rules_yet_a_rule_can_start_automatically_after_connec),
@@ -138,38 +151,59 @@ internal fun PortForwardsScreen(
                 )
             }
         }
-        items(rules, key = { it.id }) { rule ->
-            val profile = hosts.firstOrNull { it.id == rule.profileId }
-            val running = activeForwards.firstOrNull {
-                it.rule.id == rule.id &&
-                    it.phase.isRunning
-            }
-            val failed = activeForwards.lastOrNull {
-                it.rule.id == rule.id && it.phase == PortForwardRuntimePhase.FAILED
-            }
-            // A remote stop the server never confirms stays visible so it is not mistaken for proof.
-            val unconfirmedStop = activeForwards.lastOrNull {
-                it.rule.id == rule.id && it.phase == PortForwardRuntimePhase.STOPPED &&
-                    it.stopOutcome == PortForwardStopOutcome.UNCONFIRMED
-            }
+        items(visibleRules, key = { it.id }) { rule ->
+            val saved = savedById[rule.id]
+            val profile = hostsById[rule.profileId]
+            val runtime = runtimeById[rule.id]
+            val running = runtime?.takeIf { it.phase.isRunning }
+            val displayed = running?.rule ?: rule
+            val session = runtime?.let { sessionsById[it.sessionId] }
+            val unconfirmedStop = runtime?.takeIf { it.awaitingRemoteStop(session) }
+            val currentHost = session?.takeIf { running != null || (saved == null && unconfirmedStop != null) }
+            val savedRoute = profile?.sessionRoute(hosts)
+            val pendingEdit = saved != null && running != null &&
+                (!displayed.sameListenerAs(saved) || (currentHost != null && profile != null && savedRoute != null &&
+                    !currentHost.matchesForwardHost(profile, savedRoute)))
+            val failed = runtime?.takeIf { it.phase == PortForwardRuntimePhase.FAILED }
             val visibleRuntime = running ?: failed ?: unconfirmedStop
-            val eligibleSession = openFeatureSessions.firstOrNull { it.profileId == rule.profileId }
+            val eligibleSession = openFeatureSessions.firstOrNull {
+                profile != null && savedRoute != null && it.matchesForwardHost(profile, savedRoute)
+            }
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
+                    val title = stringResource(
+                        R.string.port_forward_title,
+                        displayed.type.label(),
+                        currentHost?.title ?: hostsById[displayed.profileId]?.label ?: stringResource(R.string.port_forward_deleted_host),
+                    )
                     Text(
-                        stringResource(
-                            R.string.port_forward_title,
-                            rule.type.label(),
-                            profile?.label ?: stringResource(R.string.port_forward_deleted_host),
-                        ),
+                        if (pendingEdit) stringResource(R.string.port_forward_in_use, title) else title,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Spacer(Modifier.height(4.dp))
+                    if (currentHost != null) ForwardHostLine(currentHost.endpoint, currentHost.username, currentHost.route)
                     Text(
-                        rule.displayDescription(),
+                        displayed.displayDescription(),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (pendingEdit) {
+                        val savedTitle = stringResource(
+                            R.string.port_forward_title,
+                            rule.type.label(),
+                            profile?.label ?: stringResource(R.string.port_forward_deleted_host),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(stringResource(R.string.port_forward_saved_next_start, savedTitle),
+                            fontWeight = FontWeight.SemiBold)
+                        if (profile != null) ForwardHostLine(profile.endpoint, profile.username, savedRoute)
+                        Text(rule.displayDescription(), style = MaterialTheme.typography.bodySmall)
+                        Text(stringResource(R.string.port_forward_restart_notice),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    } else if (saved == null && unconfirmedStop == null) {
+                        Text(stringResource(R.string.port_forward_missing_rule),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
                     // A forward without a terminal session runs on a connection
                     // opened only for it, which is worth showing: it explains why
                     // the host is connected while no terminal is open.
@@ -177,9 +211,8 @@ internal fun PortForwardsScreen(
                         PortForwardCarrier.DEDICATED -> stringResource(R.string.ui_own_connection)
                         PortForwardCarrier.MOSH_COMPANION -> stringResource(R.string.port_forward_carrier_mosh)
                         PortForwardCarrier.SSH_SESSION -> stringResource(R.string.port_forward_carrier_ssh)
-                        null -> if (running != null &&
-                            sessions.firstOrNull { it.id == running.sessionId }?.kind == SessionKind.PORT_FORWARD
-                        ) stringResource(R.string.ui_own_connection) else null
+                        null -> if (running != null && currentHost?.kind == SessionKind.PORT_FORWARD)
+                            stringResource(R.string.ui_own_connection) else null
                     }
                     val status = visibleRuntime?.let { runtime ->
                         when (runtime.phase) {
@@ -211,7 +244,9 @@ internal fun PortForwardsScreen(
                                     android.text.format.DateUtils.getRelativeTimeSpanString(at).toString())
                             },
                         ).joinToString("\n")
-                        visibleRuntime === unconfirmedStop && unconfirmedStop != null -> unconfirmedStop.detail.orEmpty()
+                        unconfirmedStop != null -> stringResource(
+                            if (saved == null) R.string.port_forward_removed_unconfirmed else R.string.port_forward_stop_unconfirmed,
+                        )
                         else -> ""
                     }
                     Text(
@@ -236,33 +271,33 @@ internal fun PortForwardsScreen(
                         color = MaterialTheme.colorScheme.error,
                     )
                     Spacer(Modifier.height(12.dp))
-                    val canStart = profile != null
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val canStart = saved != null && profile != null
+                    if (saved != null || running != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val startText = stringResource(R.string.common_start)
                         val stopText = stringResource(R.string.common_stop)
                         Button(
                             onClick = {
-                                val runtime = running
-                                if (runtime != null) {
-                                    onStopRule(runtime.sessionId, rule.id)
+                                if (running != null) {
+                                    onStopRule(running.sessionId, rule.id)
                                 } else {
-                                    val session = eligibleSession
-                                    if (session != null) {
-                                        onStartRule(session.id, rule)
+                                    if (eligibleSession != null) {
+                                        onStartRule(eligibleSession.id, rule)
                                     } else if (profile != null) {
                                         onStartOnNewConnection(profile, rule)
                                     }
                                 }
                             },
-                            enabled = running != null || canStart,
+                            enabled = running?.phase != PortForwardRuntimePhase.STOPPING && (running != null || canStart),
                         ) { Text(if (running == null) startText else stopText) }
-                        OutlinedButton(
-                            onClick = {
-                                editingRuleId = rule.id
-                                showRuleEditor = true
-                            },
-                        ) { Text(stringResource(R.string.common_edit)) }
-                        TextButton(onClick = { onRemoveRule(rule.id) }) { Text(stringResource(R.string.common_remove)) }
+                        if (saved != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    editingRuleId = rule.id
+                                    showRuleEditor = true
+                                },
+                            ) { Text(stringResource(R.string.common_edit)) }
+                            TextButton(onClick = { onRemoveRule(rule.id) }) { Text(stringResource(R.string.common_remove)) }
+                        }
                     }
                     val showDedicatedConnectionHint = running == null && canStart && eligibleSession == null
                     val dedicatedConnectionHint =
@@ -295,9 +330,23 @@ internal fun PortForwardsScreen(
                     editingRuleId = null
                 },
                 onSave = onSaveRule,
+                active = editingRule?.let { runtimeById[it.id]?.phase == PortForwardRuntimePhase.ACTIVE } == true,
             )
         }
     }
+}
+
+/** Show dial-time values separately from the saved host, including the ordered jump path. */
+@Composable
+private fun ForwardHostLine(endpoint: String, username: String?, route: SessionRoute?) {
+    val account = username?.let { "$it@$endpoint" } ?: endpoint
+    val jumps = route?.jumps?.takeIf { it.isNotEmpty() }?.joinToString(" → ") { "${it.username}@${it.endpoint}" }
+    Text(
+        listOfNotNull(account, route?.network?.label(), jumps?.let { stringResource(R.string.port_forward_via_jumps, it) })
+            .joinToString(" · "),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 /** Edits forwarding endpoints without overwriting saved or user-entered addresses. */
@@ -308,6 +357,7 @@ internal fun PortForwardRuleDialog(
     hosts: List<ConnectionProfile>,
     onDismiss: () -> Unit,
     onSave: (PortForwardRule, EditorSaveOperation) -> Unit,
+    active: Boolean = false,
 ) {
     val save = remember { EditorSaveOperation(onDismiss) }
     DisposableEffect(save) { onDispose { save.dispose() } }
@@ -334,6 +384,10 @@ internal fun PortForwardRuleDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (active) {
+                    Text(stringResource(R.string.port_forward_save_hint),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
                 HostEditorChoice(
                     title = stringResource(R.string.ui_host),
                     summary = selectedHost?.label ?: stringResource(R.string.port_forward_select_host),

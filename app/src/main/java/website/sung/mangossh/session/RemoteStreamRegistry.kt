@@ -47,6 +47,8 @@ internal class RemoteStreamRegistry(
     private val graceMillis: Long = 30_000L,
     private val maxTokens: Int = 16,
 ) {
+    init { require(maxTokens > 0) }
+
     private val lock = Any()
     private val streams = LinkedHashMap<String, Stream>()
 
@@ -56,21 +58,32 @@ internal class RemoteStreamRegistry(
      */
     fun register(sessionId: String, identity: SourceIdentity, displayName: String, mimeType: String): RemoteStreamTarget {
         requireNotNull(identity.size)
-        val evicted = mutableListOf<Stream>()
+        var evicted: Stream? = null
+        var interruptedGrace = false
         val target = synchronized(lock) {
             streams.values.firstOrNull {
                 it.target.sessionId == sessionId && it.target.identity == identity && identity.modifiedMillis != null
             }?.let { return@synchronized it.target }
+            // Select only previous offers, preferring idle tokens to recently closed readers.
+            // A descriptor in use is never invalidated just to make room.
+            if (streams.size >= maxTokens) {
+                val victim = streams.values.firstOrNull { it.idle }
+                    ?: streams.values.firstOrNull { it.descriptors == 0 }
+                    ?: throw RemoteFileException(RemoteFileFailure.STREAM_LIMIT)
+                interruptedGrace = victim.grace != null
+                victim.grace?.cancel()
+                victim.grace = null
+                evicted = streams.remove(victim.target.token)
+            }
             val created = RemoteStreamTarget(UUID.randomUUID().toString(), sessionId, identity, displayName, mimeType)
             streams[created.token] = Stream(created)
-            while (streams.size > maxTokens) {
-                val oldest = streams.values.firstOrNull { it.idle } ?: break
-                streams.remove(oldest.target.token)
-                evicted += oldest
-            }
             created
         }
-        evicted.forEach(::retire)
+        evicted?.let { victim ->
+            retire(victim)
+            // The cancelled grace timer no longer releases browser-owned connections.
+            if (interruptedGrace) onIdle(victim.target.sessionId)
+        }
         return target
     }
 

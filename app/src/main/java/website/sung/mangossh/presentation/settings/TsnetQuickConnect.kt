@@ -5,6 +5,7 @@ import website.sung.mangossh.domain.ConnectionProfile
 import website.sung.mangossh.domain.ConnectionProfileDraft
 import website.sung.mangossh.domain.ConnectionProtocol
 import website.sung.mangossh.domain.ConnectionRoute
+import website.sung.mangossh.session.QuickConnectIdentity
 import website.sung.mangossh.session.tsnet.TsnetDevice
 
 /** Saved Embedded Tailscale profiles that already target [device]. */
@@ -30,7 +31,9 @@ internal fun tsnetQuickConnectProfile(
     protocol: ConnectionProtocol,
     authentication: AuthenticationMethod,
     authenticationId: String? = null,
+    controlUrl: String = "",
 ): ConnectionProfile = ConnectionProfileDraft(
+    id = QuickConnectIdentity.profile(controlUrl, device.id, device.connectHost, username),
     label = device.displayName,
     hostname = device.connectHost,
     port = 22,

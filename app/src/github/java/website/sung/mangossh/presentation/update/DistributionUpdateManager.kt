@@ -29,6 +29,7 @@ import website.sung.mangossh.data.update.GitHubReleaseClient
 import website.sung.mangossh.data.update.InstalledAppInfo
 import website.sung.mangossh.data.update.archiveMatchesInstalledSigner
 import website.sung.mangossh.data.update.selfUpdateSupported
+import website.sung.mangossh.domain.UpdatePreferences
 import website.sung.mangossh.domain.AppRelease
 import website.sung.mangossh.presentation.UiText
 import website.sung.mangossh.presentation.UpdatePhase
@@ -77,11 +78,7 @@ internal class DistributionUpdateManager(
             application.selfUpdateSupported()
         }
         supported.value = selfManaged
-        if (!selfManaged) return
-        appLocked.first { !it }
-        if (preferencesStore.current().shouldAutoCheck(System.currentTimeMillis())) {
-            runUpdateCheck()
-        }
+        checkAfterUnlock(selfManaged, appLocked, preferencesStore::current, ::runUpdateCheck)
     }
 
     /** Checks GitHub now and clears any dismissal of the latest known version. */
@@ -231,4 +228,16 @@ private fun AppUpdateFailureReason.toUiText(statusCode: Int?): UiText = when (th
     AppUpdateFailureReason.INSECURE_REDIRECT -> uiText(R.string.app_update_failed_insecure)
     AppUpdateFailureReason.STORAGE -> uiText(R.string.app_update_failed_storage)
     AppUpdateFailureReason.NETWORK -> uiText(R.string.app_update_failed_network)
+}
+
+/** Evaluate the current opt-in at unlock. A store-managed build never requests an update here. */
+internal suspend fun checkAfterUnlock(
+    selfManaged: Boolean,
+    appLocked: StateFlow<Boolean>,
+    preferences: () -> UpdatePreferences,
+    check: suspend () -> Unit,
+) {
+    if (!selfManaged) return
+    appLocked.first { !it }
+    if (preferences().shouldAutoCheck(System.currentTimeMillis())) check()
 }

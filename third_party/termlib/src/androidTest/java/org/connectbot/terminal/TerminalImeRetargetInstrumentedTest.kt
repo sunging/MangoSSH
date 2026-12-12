@@ -1,5 +1,11 @@
 package org.connectbot.terminal
 
+import android.view.KeyEvent
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import java.util.concurrent.atomic.AtomicInteger
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
@@ -11,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Rule
@@ -33,6 +40,49 @@ class TerminalImeRetargetInstrumentedTest {
     private val second = emulator(sentToSecond)
     private var current by mutableStateOf<TerminalEmulator>(first)
     private lateinit var hostView: View
+
+    @After fun closeTerminals() {
+        first.close()
+        second.close()
+    }
+
+    @Test fun droppedKeyboardRequestRetriesOnceWithoutStealingFocusAfterDismissal() {
+        val shows = AtomicInteger()
+        var attached by mutableStateOf(true)
+        composeRule.setContent {
+            hostView = LocalView.current
+            if (attached) AndroidView(
+                factory = { context ->
+                    ImeInputView(context, KeyboardHandler(first), onShowKeyboard = { shows.incrementAndGet() },
+                        onHideKeyboard = {})
+                },
+                modifier = Modifier.size(32.dp),
+            )
+        }
+        val view = imeInputView()
+        fun request(expected: Int, after: () -> Unit) {
+            composeRule.runOnIdle { view.showIme() }
+            composeRule.waitUntil(5_000) { shows.get() == expected }
+            composeRule.runOnIdle { after() }
+        }
+        fun remainsAt(expected: Int) {
+            SystemClock.sleep(ImeInputView.IME_CONFIRMATION_DELAY_MILLIS + 250)
+            composeRule.runOnIdle { assertEquals(expected, shows.get()) }
+        }
+        // The first request is intentionally dropped by the fake platform.
+        request(1) {}
+        composeRule.waitUntil(5_000) { shows.get() == 2 }
+        remainsAt(2)
+        request(3) { view.observeImeVisibility(true); view.observeImeVisibility(false) }
+        remainsAt(3)
+        request(4) { view.onKeyPreIme(KeyEvent.KEYCODE_BACK, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)) }
+        remainsAt(4)
+        request(5) { view.hideIme() }
+        remainsAt(5)
+        request(6) { attached = false }
+        composeRule.waitForIdle()
+        remainsAt(6)
+    }
 
     @Test
     fun softKeyboardInputFollowsTheEmulatorAfterASwap() {

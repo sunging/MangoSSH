@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="backup_password_not_saved">Backup saved, but this device could not save the new passphrase. Keep it somewhere safe to restore this backup.</string>
+    <string name="editor_save_busy">Another operation is in progress. Try again when it finishes.</string>
+    <string name="editor_save_cancelled">Verification cancelled. Your changes have not been saved.</string>
+    <string name="webdav_edit_changed">The vault changed during verification. Review the WebDAV settings and save again.</string>
+</resources>

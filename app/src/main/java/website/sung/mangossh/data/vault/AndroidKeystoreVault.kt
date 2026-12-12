@@ -63,8 +63,9 @@ class AndroidKeystoreVault(context: Context, private val keyAlias: String = KEY_
         }
     }
 
+    /** Publishes the encrypted snapshot only while its caller still owns the change. */
     @Synchronized
-    fun write(snapshot: VaultSnapshot) {
+    fun write(snapshot: VaultSnapshot, allowed: () -> Boolean = { true }) {
         val plaintext = VaultPayloadCodec.encode(snapshot)
         try {
             if (plaintext.size > MAX_PLAINTEXT_SIZE) throw BackupException(BackupFailure.TOO_LARGE)
@@ -73,6 +74,8 @@ class AndroidKeystoreVault(context: Context, private val keyAlias: String = KEY_
                 plaintext = plaintext,
                 associatedData = ASSOCIATED_DATA,
             )
+            if (!allowed()) throw BackupException(BackupFailure.LOCKED)
+            if (vaultFile.exists() && !vaultFile.isFile) throw BackupException(BackupFailure.STORAGE)
             val output = atomicFile.startWrite()
             try {
                 DataOutputStream(output).apply {
@@ -84,13 +87,34 @@ class AndroidKeystoreVault(context: Context, private val keyAlias: String = KEY_
                     write(payload.ciphertext)
                     flush()
                 }
-                atomicFile.finishWrite(output)
+                // AtomicFile can log sync or rename failures without propagating them.
+                output.fd.sync()
+                if (!allowed()) throw BackupException(BackupFailure.LOCKED)
             } catch (throwable: Throwable) {
                 atomicFile.failWrite(output)
                 throw throwable
             }
+            atomicFile.finishWrite(output)
+            verifyPublication(payload)
         } finally {
             plaintext.fill(0)
+        }
+    }
+
+    /**
+     * Confirm the fresh encryption nonce and length before acknowledging the save. An old or
+     * rolled-back file can have the right length but cannot have this write's random nonce.
+     * Never call failWrite after finishWrite, even on legacy platforms that use a .bak file.
+     */
+    private fun verifyPublication(payload: AesGcmPayload) {
+        val expectedLength = MAGIC.size + 2L + payload.nonce.size + Int.SIZE_BYTES + payload.ciphertext.size
+        DataInputStream(atomicFile.openRead().buffered()).use { input ->
+            val magic = ByteArray(MAGIC.size).also(input::readFully)
+            if (vaultFile.length() != expectedLength || !magic.contentEquals(MAGIC) ||
+                input.readUnsignedByte() != FORMAT_VERSION || input.readUnsignedByte() != payload.nonce.size ||
+                !ByteArray(payload.nonce.size).also(input::readFully).contentEquals(payload.nonce) ||
+                input.readInt() != payload.ciphertext.size
+            ) throw BackupException(BackupFailure.STORAGE)
         }
     }
 

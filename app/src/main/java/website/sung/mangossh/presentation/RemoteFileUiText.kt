@@ -25,6 +25,7 @@ internal fun RemoteFileMessage.toUiText(): UiText = when (this) {
             RemoteFileFailure.NOT_FOUND -> R.string.remote_file_not_found
             RemoteFileFailure.ACCESS_DENIED -> R.string.remote_file_access_denied
             RemoteFileFailure.NOT_A_FILE -> R.string.remote_file_not_a_file
+            RemoteFileFailure.STREAM_LIMIT -> R.string.remote_stream_limit
             RemoteFileFailure.TOO_LARGE -> R.string.remote_file_too_large
             RemoteFileFailure.IO_FAILURE -> R.string.remote_file_io_failure
         },
@@ -32,6 +33,7 @@ internal fun RemoteFileMessage.toUiText(): UiText = when (this) {
 
     RemoteFileMessage.LocalDocumentFailure -> uiText(R.string.remote_file_local_document_failure)
     RemoteFileMessage.LocalDocumentWriteFailure -> uiText(R.string.remote_file_local_document_write_failure)
+    RemoteFileMessage.UploadTooLarge -> uiText(R.string.remote_upload_too_large)
     RemoteFileMessage.TreeTooLarge -> uiText(
         R.string.remote_file_tree_too_large,
         MAX_TRANSFER_TREE_ENTRIES,

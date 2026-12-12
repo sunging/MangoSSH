@@ -5,7 +5,9 @@ import android.net.Uri
 import android.os.SystemClock
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -35,6 +37,7 @@ data class BackupOperationState(
     val rememberedRemote: Boolean = false,
     val failure: BackupFailure? = null,
     val completed: Boolean = false,
+    val passwordNotSaved: Boolean = false,
     val authorizing: Boolean = false,
 ) {
     val remoteConflict: Boolean get() = remoteConflictId != null
@@ -58,6 +61,7 @@ internal class BackupCoordinator(
     private val remote: BackupRemoteTransport = WebDavClient(),
     private val localStoreFactory: () -> BackupLocalStore = { BackupLocalStore(context.applicationContext) },
     private val elapsedMillis: () -> Long = SystemClock::elapsedRealtime,
+    private val openExport: (Uri) -> java.io.OutputStream? = { context.applicationContext.contentResolver.openOutputStream(it, "wt") },
 ) {
     private val resolver = context.applicationContext.contentResolver
     private val local by lazy(localStoreFactory)
@@ -70,17 +74,29 @@ internal class BackupCoordinator(
     private var preparedExpiration: Job? = null
     private var pending: PendingImport? = null
     private var upload: PendingUpload? = null
-    private var export: PreparedExport? = null
+    private var export: PreparedOutput? = null
     private class PendingImport(val archive: BackupArchive, var preview: ImportPreview, val target: String?, val remoteDigest: String?)
     private class PendingUpload(
-        val id: String,
         val config: WebDavConfig,
-        val bytes: ByteArray,
+        val output: PreparedOutput,
         val previous: RemoteBackup?,
+    ) {
+        val id get() = output.approval.id
+    }
+
+    /** The encrypted candidate belongs to exactly one immutable output and its original grant. */
+    private class PreparedOutput(
+        val bytes: ByteArray,
         val approval: Approval,
-    )
-    private class PreparedExport(val bytes: ByteArray, val approval: Approval)
-    private class PendingApproval {
+        val remember: Boolean,
+        val change: BackupLocalStore.PasswordChange?,
+    ) {
+        fun clear() {
+            bytes.fill(0)
+            change?.clear()
+        }
+    }
+    private class PendingApproval(val result: CompletableDeferred<BackupFailure?>?) {
         var cancelPrompt: (() -> Unit)? = null
         var expiration: Job? = null
     }
@@ -99,9 +115,19 @@ internal class BackupCoordinator(
         val snapshot: VaultSnapshot,
     )
 
-    /** Exposes only saved-password presence, never the saved value. */
-    fun refreshPasswords() = execute(BackupPhase.READING) {
-        update { it.copy(rememberedManual = local.hasPassword("manual"), rememberedRemote = remotePasswordPresent()) }
+    /**
+     * A recreated page must leave the worker slot free for its one-shot picker result. Pending
+     * prompts and completion notices already have up-to-date presence flags from the last worker.
+     */
+    @Synchronized
+    fun refreshPasswords() {
+        val current = mutable.value
+        if (current.exportReady || current.remoteConflict || current.preview != null || current.history != null ||
+            current.completed || current.failure != null
+        ) return
+        execute(BackupPhase.READING) {
+            update { it.copy(rememberedManual = local.hasPassword("manual"), rememberedRemote = remotePasswordPresent()) }
+        }
     }
 
     /** Removes a target's saved password without modifying any archive. */
@@ -113,9 +139,8 @@ internal class BackupCoordinator(
     /** Produces coordinator-owned ciphertext for the subsequent document picker result. */
     fun prepareExport(password: String?, remember: Boolean, includeConfig: Boolean) = authorize(BackupPhase.SAVING) { approval ->
         val snapshot = approval.snapshot.let { if (includeConfig) it else it.copy(webDavConfig = null) }
-        val bytes = withPassword(password, "manual", remember, approval) { PortableVaultCodec.encrypt(snapshot, it, appVersion()) }
-        export?.bytes?.fill(0)
-        export = PreparedExport(bytes, approval)
+        export?.clear()
+        export = prepareOutput(password, "manual", remember, approval, snapshot)
         update { it.copy(exportReady = true) }
         armPreparedExpiration(approval)
     }
@@ -127,16 +152,16 @@ internal class BackupCoordinator(
             val prepared = export ?: throw BackupException(BackupFailure.INVALID)
             try {
                 checkApproval(prepared.approval)
-                resolver.openOutputStream(uri, "wt")?.use {
+                openExport(uri)?.use {
                     // Opening a provider stream can block as the grant is revoked.
                     checkApproval(prepared.approval)
                     it.write(prepared.bytes)
                     it.flush()
                 }
                     ?: throw BackupException(BackupFailure.STORAGE)
-                update { it.copy(exportReady = false, completed = true) }
+                completeOutput(prepared)
             } finally {
-                prepared.bytes.fill(0)
+                prepared.clear()
                 export = null
                 preparedExpiration?.cancel()
                 clearTransientState(prepared.approval.epoch) { it.copy(exportReady = false) }
@@ -150,7 +175,7 @@ internal class BackupCoordinator(
             ?: throw BackupException(BackupFailure.STORAGE)
         try {
             update { it.copy(phase = BackupPhase.DECRYPTING) }
-            val archive = withPassword(password, "manual", remember) { PortableVaultCodec.decryptArchive(bytes, it) }
+            val archive = decrypt(bytes, password, "manual", remember)
             preview(archive)
         } finally { bytes.fill(0) }
     }
@@ -161,7 +186,7 @@ internal class BackupCoordinator(
         val result = remote.download(config) ?: throw BackupException(BackupFailure.NETWORK)
         try {
             update { it.copy(phase = BackupPhase.DECRYPTING) }
-            val archive = withPassword(password, BackupLocalStore.target(config), remember) { PortableVaultCodec.decryptArchive(result.bytes, it) }
+            val archive = decrypt(result.bytes, password, BackupLocalStore.target(config), remember)
             preview(archive, BackupLocalStore.target(config), BackupLocalStore.digest(result.bytes))
         } finally { result.bytes.fill(0) }
     }
@@ -202,14 +227,22 @@ internal class BackupCoordinator(
         }
     }
 
-    /** A destination edit is bound to the approved replacement and the previous vault version. */
-    fun changeWebDavConfig(config: WebDavConfig?, keepMatchingPassword: Boolean = false) = authorize(BackupPhase.SAVING) { approval ->
-        val saved = approval.snapshot.webDavConfig
-        val destination = if (keepMatchingPassword && config != null && config.password.isEmpty() && saved != null &&
-            WebDavClient.sameAccount(config.endpoint, config.username, saved.endpoint, saved.username)
-        ) config.copy(password = saved.password) else config
-        vault.changeWebDavConfig(approval.revision, destination) { approvalIsLive(approval) }
-        update { it.copy(completed = true) }
+    /** Only this edit's committed vault write resolves to null. Other operations cannot satisfy it. */
+    fun changeWebDavConfig(
+        config: WebDavConfig?,
+        keepMatchingPassword: Boolean = false,
+        allowed: () -> Boolean = { true },
+    ): Deferred<BackupFailure?> {
+        val result = CompletableDeferred<BackupFailure?>()
+        authorize(BackupPhase.SAVING, result = result) { approval ->
+            val saved = approval.snapshot.webDavConfig
+            val destination = if (keepMatchingPassword && config != null && config.password.isEmpty() && saved != null &&
+                WebDavClient.sameAccount(config.endpoint, config.username, saved.endpoint, saved.username)
+            ) config.copy(password = saved.password) else config
+            vault.changeWebDavConfig(approval.revision, destination) { allowed() && approvalIsLive(approval) }
+            update { it.copy(completed = true) }
+        }
+        return result
     }
 
     /** Loads only history handles; decryption waits for an explicit restore selection. */
@@ -224,7 +257,7 @@ internal class BackupCoordinator(
             val config = config()
             val result = remote.readHistory(config, entry.id)
             try {
-                val archive = withPassword(password, BackupLocalStore.target(config), false) { PortableVaultCodec.decryptArchive(result.bytes, it) }
+                val archive = decrypt(result.bytes, password, BackupLocalStore.target(config), false)
                 // A historical version is not an acknowledgement of the remote head.
                 preview(archive)
             } finally { result.bytes.fill(0) }
@@ -236,20 +269,18 @@ internal class BackupCoordinator(
         clearUpload()
         update { it.copy(remoteConflictId = null) }
         val config = approval.snapshot.webDavConfig ?: throw BackupException(BackupFailure.INVALID)
-        val bytes = withPassword(password, BackupLocalStore.target(config), remember, approval) {
-            PortableVaultCodec.encrypt(approval.snapshot.copy(webDavConfig = null), it, appVersion())
-        }
+        val output = prepareOutput(password, BackupLocalStore.target(config), remember, approval, approval.snapshot.copy(webDavConfig = null))
         try {
             checkApproval(approval)
             val previous = remote.download(config)
-            val prepared = PendingUpload(approval.id, config, bytes, previous, approval)
+            val prepared = PendingUpload(config, output, previous)
             upload = prepared
             checkApproval(approval)
             if (previous != null && local.revision(BackupLocalStore.target(config)) != BackupLocalStore.digest(previous.bytes)) {
                 update { it.copy(remoteConflictId = prepared.id) }
                 armPreparedExpiration(approval)
             } else publish(prepared, approval)
-        } catch (error: Exception) { bytes.fill(0); clearUpload(); throw error }
+        } catch (error: Exception) { output.clear(); clearUpload(); throw error }
     }
 
     /** Rechecks both sides before acting on the earlier overwrite confirmation. */
@@ -269,6 +300,7 @@ internal class BackupCoordinator(
         awaitingApproval = null
         request?.expiration?.cancel()
         request?.cancelPrompt?.invoke()
+        request?.result?.complete(BackupFailure.CANCELLED)
         val epoch = generation
         job?.cancel()
         if (job?.isCompleted == false) {
@@ -286,12 +318,12 @@ internal class BackupCoordinator(
         preparedExpiration?.cancel()
         pending = null
         clearUpload()
-        export?.bytes?.fill(0)
+        export?.clear()
         export = null
     }
 
     private fun clearUpload() {
-        upload?.bytes?.fill(0)
+        upload?.output?.clear()
         upload?.previous?.bytes?.fill(0)
         upload = null
     }
@@ -307,8 +339,8 @@ internal class BackupCoordinator(
     private suspend fun publish(prepared: PendingUpload, approval: Approval) {
         suspend fun checkPublication() {
             checkApproval(approval)
-            if (!approvalIsLive(prepared.approval)) throw BackupException(BackupFailure.LOCKED)
-            if (prepared.approval.revision != approval.revision || prepared.config != approval.snapshot.webDavConfig) {
+            if (!approvalIsLive(prepared.output.approval)) throw BackupException(BackupFailure.LOCKED)
+            if (prepared.output.approval.revision != approval.revision || prepared.config != approval.snapshot.webDavConfig) {
                 throw BackupException(BackupFailure.CHANGED)
             }
         }
@@ -321,26 +353,36 @@ internal class BackupCoordinator(
             if (current != null && !WebDavClient.strongEtag(current.etag)) throw BackupException(BackupFailure.UNSAFE_SERVER)
             checkPublication()
             remote.verifyConditionalWrites(prepared.config)
-            if (current != null) {
+            val archivedId = if (current != null) {
                 checkPublication()
                 remote.archive(prepared.config, current)
+            } else null
+            checkPublication()
+            // Freeze cleanup before another writer can archive this head. Listing is best effort,
+            // but a slow or failed listing must not bypass the final authorization check.
+            val pruneHistory = try {
+                remote.preparePrune(prepared.config, archivedId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
             }
             checkPublication()
             try {
-                remote.publish(prepared.config, prepared.bytes, current?.etag)
+                remote.publish(prepared.config, prepared.output.bytes, current?.etag)
             } catch (error: Exception) {
                 if (error is CancellationException || error is BackupException) throw error
                 checkPublication()
                 val observed = remote.download(prepared.config)
-                try { if (observed == null || !observed.bytes.contentEquals(prepared.bytes)) throw BackupException(BackupFailure.NETWORK) }
+                try { if (observed == null || !observed.bytes.contentEquals(prepared.output.bytes)) throw BackupException(BackupFailure.NETWORK) }
                 finally { observed?.bytes?.fill(0) }
             }
-            update { it.copy(remoteConflictId = null, completed = true) }
+            completeOutput(prepared.output, approval)
             try {
                 checkPublication()
-                local.revision(BackupLocalStore.target(prepared.config), BackupLocalStore.digest(prepared.bytes))
+                local.revision(BackupLocalStore.target(prepared.config), BackupLocalStore.digest(prepared.output.bytes))
                 checkPublication()
-                remote.prune(prepared.config)
+                pruneHistory?.invoke() ?: update { it.copy(failure = BackupFailure.PARTIAL) }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { update { it.copy(failure = BackupFailure.PARTIAL) } }
         } finally {
@@ -360,28 +402,80 @@ internal class BackupCoordinator(
         update { it.copy(preview = summary, history = null) }
     }
 
-    private suspend fun <T> withPassword(
-        input: String?,
-        target: String,
-        remember: Boolean,
-        approval: Approval? = null,
-        block: (CharArray) -> T,
-    ): T {
+    private inline fun <T> withPassword(input: String?, target: String, block: (CharArray) -> T): T {
         val password = input?.toCharArray() ?: local.password(target) ?: throw BackupException(BackupFailure.AUTHENTICATION)
         try {
             if (password.isEmpty()) throw BackupException(BackupFailure.AUTHENTICATION)
-            val result = block(password)
-            try {
-                if (approval != null) checkApproval(approval)
-                coroutineContext.ensureActive()
-                if (!unlocked()) throw BackupException(BackupFailure.LOCKED)
-                if (remember && input != null) local.remember(target, password)
-                return result
-            } catch (error: Exception) {
-                if (result is ByteArray) result.fill(0)
-                throw error
-            }
+            return block(password)
         } finally { password.fill('\u0000') }
+    }
+
+    /** A successful decryption already proves that the input password opens this archive. */
+    private suspend fun decrypt(bytes: ByteArray, input: String?, target: String, remember: Boolean) =
+        withPassword(input, target) { password ->
+            val archive = PortableVaultCodec.decryptArchive(bytes, password)
+            coroutineContext.ensureActive()
+            if (!unlocked()) throw BackupException(BackupFailure.LOCKED)
+            if (remember && input != null) local.remember(target, password)
+            archive
+        }
+
+    private suspend fun prepareOutput(
+        input: String?,
+        target: String,
+        remember: Boolean,
+        approval: Approval,
+        snapshot: VaultSnapshot,
+    ): PreparedOutput = withPassword(input, target) { password ->
+        val bytes = PortableVaultCodec.encrypt(snapshot, password, appVersion())
+        val requested = remember && input != null
+        var change: BackupLocalStore.PasswordChange? = null
+        try {
+            checkApproval(approval)
+            if (requested) {
+                try {
+                    change = local.preparePassword(target, password)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // A Keystore failure need not prevent writing the portable backup itself.
+                }
+                checkApproval(approval)
+            }
+            PreparedOutput(bytes, approval, requested, change)
+        } catch (error: Exception) {
+            bytes.fill(0)
+            change?.clear()
+            throw error
+        }
+    }
+
+    /** Called only after a successful close, a successful PUT, or a matching read-back. */
+    private suspend fun completeOutput(output: PreparedOutput, approval: Approval = output.approval) {
+        var passwordNotSaved = false
+        if (output.remember) {
+            try {
+                checkApproval(approval)
+                val change = output.change ?: throw BackupException(BackupFailure.STORAGE)
+                val context = coroutineContext
+                local.remember(change) {
+                    context.ensureActive()
+                    approvalIsLive(approval) && approvalIsLive(output.approval)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                passwordNotSaved = true
+            } finally {
+                output.change?.clear()
+            }
+        }
+        update {
+            it.copy(
+                completed = true, exportReady = false, remoteConflictId = null,
+                passwordNotSaved = passwordNotSaved, failure = if (passwordNotSaved) BackupFailure.PARTIAL else null,
+            )
+        }
     }
 
     private fun config() = vault.snapshot.value.webDavConfig ?: throw BackupException(BackupFailure.INVALID)
@@ -391,10 +485,11 @@ internal class BackupCoordinator(
     private fun authorize(
         phase: BackupPhase,
         onRejected: () -> Unit = {},
+        result: CompletableDeferred<BackupFailure?>? = null,
         action: suspend (Approval) -> Unit,
     ) {
-        if (cleanupPending || awaitingApproval != null || job?.isCompleted == false || !unlocked()) return
-        val owner = PendingApproval().also { awaitingApproval = it }
+        refusal()?.let { result?.complete(it); return }
+        val owner = PendingApproval(result).also { awaitingApproval = it }
         mutable.value = mutable.value.copy(authorizing = true)
         val epoch = generation
         val accessEpoch = accessGeneration()
@@ -406,6 +501,7 @@ internal class BackupCoordinator(
             owner.expiration?.cancel()
             onRejected()
             mutable.value = mutable.value.copy(authorizing = false, failure = failure ?: mutable.value.failure)
+            result?.complete(failure ?: BackupFailure.CANCELLED)
         }
         owner.expiration = scope.launch {
             delay(APPROVAL_LIFETIME_MILLIS)
@@ -426,15 +522,19 @@ internal class BackupCoordinator(
                 synchronized(this@BackupCoordinator) {
                     if (awaitingApproval !== owner) return@synchronized
                     if (!approvalIsLive(approval)) {
-                        reject()
+                        reject(BackupFailure.LOCKED)
                         return@synchronized
                     }
                     owner.cancelPrompt = reauthentication.request(onCancelled = { reject() }, onApproved = {
                         synchronized(this@BackupCoordinator) approved@{
                             if (awaitingApproval !== owner) return@approved
+                            if (!approvalIsLive(approval)) {
+                                reject(BackupFailure.LOCKED)
+                                return@approved
+                            }
                             awaitingApproval = null
                             owner.expiration?.cancel()
-                            execute(phase) {
+                            execute(phase, result) {
                                 try {
                                     checkApproval(approval)
                                 } catch (error: BackupException) {
@@ -479,7 +579,7 @@ internal class BackupCoordinator(
                     mutable.value = mutable.value.copy(remoteConflictId = null, failure = BackupFailure.LOCKED)
                 }
                 if (export?.approval?.id == approval.id) {
-                    export?.bytes?.fill(0)
+                    export?.clear()
                     export = null
                     mutable.value = mutable.value.copy(exportReady = false, failure = BackupFailure.LOCKED)
                 }
@@ -512,24 +612,36 @@ internal class BackupCoordinator(
         }
     }
 
+    private fun refusal(): BackupFailure? = when {
+        !unlocked() -> BackupFailure.LOCKED
+        cleanupPending || awaitingApproval != null || job?.isCompleted == false -> BackupFailure.BUSY
+        else -> null
+    }
+
     @Synchronized
-    private fun execute(phase: BackupPhase, action: suspend () -> Unit) {
-        if (cleanupPending || awaitingApproval != null || job?.isCompleted == false || !unlocked()) return
+    private fun execute(
+        phase: BackupPhase,
+        result: CompletableDeferred<BackupFailure?>? = null,
+        action: suspend () -> Unit,
+    ) {
+        refusal()?.let { result?.complete(it); return }
         val epoch = generation
-        mutable.value = mutable.value.copy(phase = phase, failure = null, completed = false, authorizing = false)
-        job = scope.launch(Dispatchers.IO) {
+        mutable.value = mutable.value.copy(phase = phase, failure = null, completed = false, passwordNotSaved = false, authorizing = false)
+        var outcome: BackupFailure? = null
+        val worker = scope.launch(Dispatchers.IO) {
             try { action() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
                 MangoLog.warn(MangoLogEvent.BACKUP_OPERATION_FAILED, error)
+                outcome = when (error) {
+                    is BackupException -> error.reason
+                    is website.sung.mangossh.data.sync.WebDavTransportException -> BackupFailure.NETWORK
+                    is java.io.IOException, is SecurityException -> BackupFailure.STORAGE
+                    is java.security.GeneralSecurityException -> BackupFailure.STORAGE
+                    else -> BackupFailure.INVALID
+                }
                 synchronized(this@BackupCoordinator) {
-                    if (epoch == generation) mutable.value = mutable.value.copy(failure = when (error) {
-                        is BackupException -> error.reason
-                        is website.sung.mangossh.data.sync.WebDavTransportException -> BackupFailure.NETWORK
-                        is java.io.IOException, is SecurityException -> BackupFailure.STORAGE
-                        is java.security.GeneralSecurityException -> BackupFailure.STORAGE
-                        else -> BackupFailure.INVALID
-                    })
+                    if (epoch == generation) mutable.value = mutable.value.copy(failure = outcome)
                 }
             } finally {
                 if (epoch == generation) {
@@ -546,6 +658,15 @@ internal class BackupCoordinator(
                     }
                 }
             }
+        }
+        job = worker
+        // Also settles a worker cancelled before its coroutine body could start.
+        if (result != null) worker.invokeOnCompletion { cause ->
+            result.complete(when {
+                cause is CancellationException || epoch != generation -> BackupFailure.CANCELLED
+                cause != null -> BackupFailure.STORAGE
+                else -> outcome
+            })
         }
     }
 

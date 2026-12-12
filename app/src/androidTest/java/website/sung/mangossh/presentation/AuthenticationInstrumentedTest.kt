@@ -171,15 +171,18 @@ class AuthenticationInstrumentedTest {
 
     @Test fun tsnetQuickConnectUsesTheChosenAuthenticationReference() {
         val device = TsnetDevice("device", "synthetic", "synthetic.example.ts.net", "linux", listOf("100.64.0.2"), true, 0, false)
-        var profile: ConnectionProfile? = null
+        val result = AtomicReference<ConnectionProfile>()
         compose.setContent { MaterialTheme {
-            TsnetQuickConnectDialog(device, emptyList(), emptyList(), {}, { profile = it }, {}, {}, authentications = authentications)
+            TsnetQuickConnectDialog(device, emptyList(), emptyList(), {}, result::set, {}, {}, authentications = authentications)
         } }
         compose.onNodeWithTag("embedded_tsnet_quick_connect_username").performTextInput("test")
         compose.onNodeWithTag("embedded_tsnet_quick_connect_credential").performScrollTo().performClick()
         compose.onNodeWithTag("embedded_tsnet_quick_connect_credential_option_2").performClick()
         compose.onNodeWithTag("embedded_tsnet_quick_connect_confirm").performClick()
-        compose.runOnIdle { assertEquals("two", profile!!.authenticationId); assertEquals(AuthenticationMethod.AUTOMATIC, profile!!.authentication) }
+        compose.waitUntil(5_000) { result.get() != null }
+        val profile = requireNotNull(result.get())
+        assertEquals("two", profile.authenticationId)
+        assertEquals(AuthenticationMethod.AUTOMATIC, profile.authentication)
     }
 
     @Test fun passwordRemovalListsOnlyAffectedHostsAndRequiresConfirmation() {

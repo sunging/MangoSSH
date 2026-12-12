@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 // Modified by MangoSSH in 2026 to reuse URL detection across cursor-only updates and pause while stopped.
+// Modified by MangoSSH in 2026 to anchor history across evictions.
 package org.connectbot.terminal
 
 import androidx.compose.runtime.Composable
@@ -400,11 +401,10 @@ internal class TerminalScreenState(
     /**
      * Update the snapshot while preserving UI state (scroll position).
      *
-     * When a user is scrolled up reading history and new content arrives (or a
-     * resize / reconnect changes the scrollback size), the content at their
-     * current viewport must stay visible. That requires adjusting
-     * [scrollbackPosition] by the delta between old and new scrollback sizes —
-     * otherwise the visible lines shift with each update.
+     * Anchor the first visible row in the primary history, even across coalesced
+     * frames where a full buffer dropped several rows without changing size.
+     * If the anchor was evicted, show the oldest remaining row. The alternate
+     * screen starts at the bottom and has no primary history to pan into.
      *
      * A user already at the bottom ([scrollbackPosition] == 0) stays at the
      * bottom by definition and needs no adjustment.
@@ -412,8 +412,7 @@ internal class TerminalScreenState(
      * @param newSnapshot The new snapshot to use
      */
     internal fun updateSnapshot(newSnapshot: TerminalSnapshot) {
-        val oldScrollbackSize = snapshot.scrollback.size
-        val newScrollbackSize = newSnapshot.scrollback.size
+        val anchor = snapshot.scrollbackStart + snapshot.scrollback.size - scrollbackPosition
         if (snapshot.alternateScreen != newSnapshot.alternateScreen ||
             snapshot.mouseTrackingActive != newSnapshot.mouseTrackingActive
         ) {
@@ -422,8 +421,8 @@ internal class TerminalScreenState(
         onSnapshotChanged?.invoke(snapshot, newSnapshot)
         snapshot = newSnapshot
         if (scrollbackPosition != 0) {
-            val delta = newScrollbackSize - oldScrollbackSize
-            scrollbackPosition = (scrollbackPosition + delta).coerceIn(0, newScrollbackSize)
+            val newSize = newSnapshot.scrollback.size.toLong()
+            scrollbackPosition = (newSnapshot.scrollbackStart + newSize - anchor).coerceIn(0L, newSize).toInt()
         }
     }
 }

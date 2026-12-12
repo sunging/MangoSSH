@@ -55,6 +55,7 @@ class TransferSafetyInstrumentedTest {
         var committed = false
         var rejectWrites = false
         var blockReads = false
+        var reportedSize: Long? = null
         var unknownSizes = false
         var stallReadContent = false
         var renameCreatedDirectories = false
@@ -121,7 +122,7 @@ class TransferSafetyInstrumentedTest {
                     DocumentsContract.Document.COLUMN_DOCUMENT_ID -> documentId(entry)
                     DocumentsContract.Document.COLUMN_DISPLAY_NAME -> entry.name
                     DocumentsContract.Document.COLUMN_MIME_TYPE -> if (entry.isDirectory) DocumentsContract.Document.MIME_TYPE_DIR else "application/octet-stream"
-                    DocumentsContract.Document.COLUMN_SIZE -> if (unknownSizes) null else entry.length()
+                    DocumentsContract.Document.COLUMN_SIZE -> if (unknownSizes) null else reportedSize ?: entry.length()
                     DocumentsContract.Document.COLUMN_LAST_MODIFIED -> entry.lastModified()
                     else -> null
                 } }.toTypedArray<Any?>()) }
@@ -183,7 +184,11 @@ class TransferSafetyInstrumentedTest {
     private lateinit var testContext: Context
     private lateinit var testScope: CoroutineScope
 
-    private fun fixture(idleMillis: Long = 30_000L, block: suspend (SshConnection, Documents, FileTransferManager) -> Unit) = runBlocking {
+    private fun fixture(
+        idleMillis: Long = 30_000L,
+        maxUploadBytes: Long = MAX_UPLOAD_BYTES,
+        block: suspend (SshConnection, Documents, FileTransferManager) -> Unit,
+    ) = runBlocking {
         val args = InstrumentationRegistry.getArguments()
         val port = args.getString("fixturePort")?.toIntOrNull()
         if (args.getString("requireFixtures") == "true") assertNotNull("Required SSH fixture port", port)
@@ -203,7 +208,8 @@ class TransferSafetyInstrumentedTest {
         try {
             connection.connect(10_000) { _, _ -> true }
             assertTrue(connection.authenticate("fixture", object : SshCredentials {}))
-            val manager = FileTransferManager(context, scope, RemoteFileClient(), { connection }, {}, idleMillis = idleMillis)
+            val manager = FileTransferManager(context, scope, RemoteFileClient(), { connection }, {},
+                idleMillis = idleMillis, maxUploadBytes = maxUploadBytes)
             testContext = context
             testScope = scope
             withTimeout(20_000) { block(connection, provider, manager) }
@@ -464,6 +470,98 @@ class TransferSafetyInstrumentedTest {
         } catch (error: RemoteFileException) {
             throw AssertionError("Blocked source regression failed at $stage", error)
         }
+    }
+
+    @Test fun knownOversizeFileIsRejectedBeforeOpeningTheSourceOrReservingATarget() =
+        knownOversizeUpload(directory = false)
+
+    @Test fun knownOversizeTreeIsRejectedBeforeCreatingAnyRemoteDirectory() =
+        knownOversizeUpload(directory = true)
+
+    private fun knownOversizeUpload(directory: Boolean) = fixture { connection, provider, manager ->
+        val destination = "/" + UUID.randomUUID()
+        val files = RemoteFileClient()
+        files.mkdirIfMissing(connection, destination)
+        File(provider.root, "source").writeText("small fixture with synthetic size")
+        provider.reportedSize = MAX_UPLOAD_BYTES + 1
+        if (directory) manager.uploadDirectory("fixture", provider.tree, destination, provider.root.name)
+        else manager.uploadFile("fixture", provider.uri("source"), "target", destination)
+        val state = manager.transfers.first { it.single().isFinished }.single()
+        assertEquals(ScpTransferPhase.FAILED, state.phase)
+        assertEquals(RemoteFileMessage.UploadTooLarge, state.detail)
+        assertTrue(provider.modes.isEmpty())
+        assertTrue(manager.conflicts.value.isEmpty())
+        assertTrue(files.list(connection, "fixture", destination, 20).entries.isEmpty())
+    }
+
+    @Test fun unknownSizeOverflowRemovesOnlyTheOwnedPartBeforeReportingFailure() =
+        streamedOversizeUpload(directory = false)
+
+    @Test fun understatedDirectoryEntryOverflowPreservesTheOriginalAndOtherParts() =
+        streamedOversizeUpload(directory = true)
+
+    private fun streamedOversizeUpload(directory: Boolean) =
+        fixture(maxUploadBytes = 512 * 1024L) { connection, provider, manager ->
+            val files = RemoteFileClient()
+            val destination = "/" + UUID.randomUUID()
+            files.mkdirIfMissing(connection, destination)
+            val parent = if (directory) "$destination/${provider.root.name}" else destination
+            if (directory) files.mkdirIfMissing(connection, parent)
+            val original = "original".encodeToByteArray()
+            val unrelatedToken = UUID.randomUUID().toString()
+            val unrelated = BlockingOperation().use { control ->
+                files.upload(connection, original.inputStream(), parent, "target", 0, original.size.toLong(),
+                    1024, control) { _, _ -> }
+                files.reserveTemporary(connection, parent, unrelatedToken, control)
+            }
+            try {
+                // Exceed a full SFTP pipeline before crossing the limit so the part contains data.
+                File(provider.root, "target").writeBytes(ByteArray(512 * 1024 + 1))
+                if (directory) {
+                    provider.reportedSize = 128
+                    manager.uploadDirectory("fixture", provider.tree, destination, provider.root.name)
+                    val preview = manager.conflicts.first { it.isNotEmpty() }.single()
+                    manager.resolveConflict(preview.id, TransferConflictDecision(TransferConflictAction.PROCEED))
+                } else {
+                    provider.unknownSizes = true
+                    manager.uploadFile("fixture", provider.uri("target"), "target", destination)
+                }
+                val conflict = manager.conflicts.first { list ->
+                    list.any { it.promptKind != TransferPromptKind.DIRECTORY_PREVIEW }
+                }.single()
+                manager.resolveConflict(conflict.id, TransferConflictDecision(TransferConflictAction.DIRECT_OVERWRITE))
+                val failed = manager.transfers.first { it.single().isFinished }.single()
+                assertEquals(ScpTransferPhase.FAILED, failed.phase)
+                assertEquals(RemoteFileMessage.UploadTooLarge, failed.detail)
+                assertTrue("Must have opened the source", provider.modes.contains("r"))
+                if (!directory) assertTrue(failed.transferredBytes > 0)
+                assertEquals(setOf("target", RemoteFilePaths.nameOf(unrelated)),
+                    files.list(connection, "fixture", parent, 20).entries.map { it.name }.toSet())
+                val output = java.io.ByteArrayOutputStream()
+                BlockingOperation().use { control ->
+                    files.download(connection, "$parent/target", output, 0, null, control) { _, _ -> }
+                }
+                assertArrayEquals(original, output.toByteArray())
+            } finally {
+                files.removeTemporary(connection, unrelated, unrelatedToken)
+            }
+        }
+
+    @Test fun uploadChecksTheAnnouncedSizeAndStillEnforcesTheActualSize() = fixture { connection, _, _ ->
+        val files = RemoteFileClient()
+        val control = TransferControl { true }
+        val input = ByteArray(1025).inputStream()
+        val name = UUID.randomUUID().toString()
+        suspend fun rejected(known: Long?) {
+            val failure = runCatching {
+                files.upload(connection, input, "/", name, 0, known, 1024, control) { _, _ -> }
+            }.exceptionOrNull()
+            assertEquals(RemoteFileFailure.TOO_LARGE, (failure as? RemoteFileException)?.failure)
+        }
+        rejected(1025)
+        assertEquals(1025, input.available())
+        rejected(null)
+        assertEquals(0, input.available())
     }
 
     @Test fun singleUploadPreviewCancelIsNotASkippedSuccess() = fixture { connection, provider, manager ->
@@ -1128,13 +1226,24 @@ class TransferSafetyInstrumentedTest {
         if (saveAs) assertEquals("original", original.readText())
     }
 
-    @Test fun anInterruptedUploadContinuesAfterReconnectingToTheSameServer() = fixture { first, provider, _ ->
+    @Test fun anInterruptedUploadContinuesAfterReconnectingToTheSameServer() = interruptedUpload(temporary = false)
+
+    @Test fun quickConnectRequiresTheSameVerifiedPeerThenExplicitResume() = interruptedUpload(temporary = true)
+
+    private fun interruptedUpload(temporary: Boolean) = fixture { first, provider, _ ->
         val second = SshConnection(first.hostname, first.port)
         try {
             second.connect(10_000) { _, _ -> true }
             assertTrue(second.authenticate("fixture", object : SshCredentials {}))
-            val identity = TransferHostIdentity("profile", first.hostname, first.port, "fixture",
-                website.sung.mangossh.domain.ConnectionRoute.DIRECT, emptyList(), "fixture-key")
+            val peer = UUID.randomUUID().toString()
+            val verifiedKey = UUID.randomUUID().toString()
+            fun hostIdentity(node: String = peer) = TransferHostIdentity(
+                if (temporary) QuickConnectIdentity.profile("", node, first.hostname, "fixture") else "profile",
+                first.hostname, first.port, "fixture",
+                if (temporary) website.sung.mangossh.domain.ConnectionRoute.TSNET
+                else website.sung.mangossh.domain.ConnectionRoute.DIRECT, emptyList(), verifiedKey,
+            )
+            val identity = hostIdentity()
             val manager = FileTransferManager(testContext, testScope, RemoteFileClient(),
                 connectionOf = { sessionId -> if (sessionId == "s1") first else second }, onSessionIdle = {},
                 identityOf = { sessionId -> identity.takeIf { sessionId == "s1" } })
@@ -1156,10 +1265,17 @@ class TransferSafetyInstrumentedTest {
             // A session to another server is ignored; the same server takes the transfer over.
             manager.onSessionOpened("other", identity.copy(hostKey = "different-key"), second)
             assertTrue(manager.transfers.value.single().awaitingReconnect)
-            manager.onSessionOpened("s2", identity, second)
+            if (temporary) {
+                manager.onSessionOpened("different", hostIdentity(UUID.randomUUID().toString()), second)
+                assertTrue(manager.transfers.value.single().awaitingReconnect)
+                manager.onSessionOpened("different-account", identity.copy(username = "other"), second)
+                assertTrue(manager.transfers.value.single().awaitingReconnect)
+            }
+            manager.onSessionOpened("s2", hostIdentity(), second)
             val rebound = manager.transfers.value.single()
             assertEquals("s2", rebound.sessionId)
             assertTrue(rebound.canResume)
+            assertEquals(ScpTransferPhase.PAUSED, rebound.phase)
 
             provider.blockReads = false; provider.allowRead.countDown()
             manager.resume(rebound.id)

@@ -54,11 +54,12 @@ internal data class RemoteEditorUiState(
     val inputRejected: Boolean = false,
     val disconnected: Boolean = false,
     val invalidName: Boolean = false,
+    val draftReadFailed: Boolean = false,
     val draftPersistence: DraftPersistence = DraftPersistence.NONE,
     val lastDraftSavedAt: Long? = null,
 ) {
     val identity: RemoteEditorIdentity get() = RemoteEditorIdentity(sessionId, source.path, instance)
-    val canSave: Boolean get() = !busy && !disconnected && recovered == null && encodedBytes <= MAX_REMOTE_PREVIEW_BYTES
+    val canSave: Boolean get() = !busy && !disconnected && !draftReadFailed && recovered == null && encodedBytes <= MAX_REMOTE_PREVIEW_BYTES
 }
 
 /**
@@ -94,6 +95,12 @@ internal fun RemoteTextEditorScreen(state: RemoteEditorUiState, onChange: (Strin
                 TextButton(enabled = !state.busy, onClick = { leave() }) { Text(stringResource(R.string.common_cancel)) }
             }
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (state.draftReadFailed) {
+                Text(stringResource(R.string.editor_draft_unreadable), color = MaterialTheme.colorScheme.error)
+                TextButton(enabled = !state.busy && !state.disconnected, onClick = onReload) {
+                    Text(stringResource(R.string.common_retry))
+                }
+            }
             if (recovered != null) RecoveredDraftCard(recovered, state.busy, onRestoreDraft, onDiscardDraft)
             if (state.disconnected) Text(stringResource(R.string.editor_disconnected))
             if (state.inputRejected || state.encodedBytes > MAX_REMOTE_PREVIEW_BYTES) {
@@ -111,7 +118,7 @@ internal fun RemoteTextEditorScreen(state: RemoteEditorUiState, onChange: (Strin
             if (state.metadataFailure) Text(stringResource(R.string.editor_metadata_failure), color = MaterialTheme.colorScheme.error)
             if (state.invalidName) Text(stringResource(R.string.fm_invalid_name), color = MaterialTheme.colorScheme.error)
             if (state.failed) Text(stringResource(R.string.editor_failure), color = MaterialTheme.colorScheme.error)
-            OutlinedTextField(state.draft, onChange, readOnly = state.busy || recovered != null,
+            OutlinedTextField(state.draft, onChange, readOnly = state.busy || state.draftReadFailed || recovered != null,
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
         }

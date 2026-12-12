@@ -181,6 +181,8 @@ fun TerminalSessionScreen(
     var showSoftKeyboard by remember(session.id) { mutableStateOf(isOpen) }
     var keyboardShowRequest by remember(session.id) { mutableIntStateOf(0) }
     var showResourceReport by remember(session.id) { mutableStateOf(false) }
+    // An OSC 8 destination can differ from its label. Freeze the actual target for this terminal only.
+    var linkTarget by remember(session.id, terminalEmulator) { mutableStateOf<String?>(null) }
 
     // Chrome visibility: immersive hides both bars and the system bars at once; the two
     // per-element toggles are independent of it so a user can, say, keep the shortcut bar
@@ -369,13 +371,18 @@ fun TerminalSessionScreen(
     // change under an open keyboard (leaving immersive mode, rotating). Resize mode stops
     // the pan; with edge-to-edge it only dispatches insets. Restored for the other screens,
     // which still rely on the pan to keep their text fields visible.
-    DisposableEffect(activity) {
+    DisposableEffect(activity, isOpen) {
         val window = activity?.window
         val previousMode = window?.attributes?.softInputMode
         if (window != null && previousMode != null) {
+            // A newly focused, unspecified window may hide the previous IME during rotation.
+            // Let the terminal editor own visibility while respecting an explicit window policy.
+            val mode = if (isOpen && (previousMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE) ==
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED
+            ) previousMode or WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED else previousMode
             @Suppress("DEPRECATION")
             window.setSoftInputMode(
-                (previousMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or
+                (mode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or
                     WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
             )
         }
@@ -463,6 +470,7 @@ fun TerminalSessionScreen(
                                     action = TerminalShortcutAction.SpecialKey(TerminalSpecialKey.ESCAPE),
                                     modifierState = terminalModifierState,
                                     terminalEmulator = terminalEmulator,
+                                    behavior = behavior,
                                     onPaste = pasteFromClipboard,
                                 )
                             }
@@ -675,6 +683,7 @@ fun TerminalSessionScreen(
                                     keyboardShowRequest += 1
                                 }
                             },
+                            onHyperlinkClick = { linkTarget = it },
                             onPasteRequest = pasteFromClipboard,
                             onInterceptKey = handleHostKey,
                             rightAltMode = behavior.rightAltMode.toTermlib(),
@@ -741,12 +750,12 @@ fun TerminalSessionScreen(
                             activeModifiers = terminalModifierState.activeModifiers,
                             singleRow = isLandscape || compactForKeyboard,
                             onAction = { item ->
-                                dispatchTerminalShortcut(item.action, terminalModifierState, terminalEmulator, pasteFromClipboard)
+                                dispatchTerminalShortcut(item.action, terminalModifierState, terminalEmulator, behavior, pasteFromClipboard)
                             },
                             onStartRepeat = { item ->
                                 val repeatedAction = captureTerminalShortcutRepeat(item.action, terminalModifierState)
                                 val dispatch: () -> Unit = {
-                                    dispatchTerminalShortcut(repeatedAction, terminalModifierState, terminalEmulator, pasteFromClipboard)
+                                    dispatchTerminalShortcut(repeatedAction, terminalModifierState, terminalEmulator, behavior, pasteFromClipboard)
                                 }
                                 dispatch
                             },
@@ -754,6 +763,19 @@ fun TerminalSessionScreen(
                     }
                 }
             }
+        }
+
+        linkTarget?.let { target ->
+            TerminalHyperlinkDialog(
+                target = target,
+                onDismiss = { linkTarget = null },
+                onCopy = {
+                    linkTarget = null
+                    scope.launch {
+                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(null, target)))
+                    }
+                },
+            )
         }
 
         val pending = pendingPaste

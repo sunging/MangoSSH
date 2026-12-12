@@ -119,6 +119,13 @@ New address fields start at `127.0.0.1`; ports must be entered. Destination name
 resolve on the destination side described above. Editing or switching types
 preserves addresses, and existing rules and backup files are unchanged.
 
+Editing a running rule keeps its existing clients connected. The page shows
+the current endpoints and any changes waiting for a restart. Stop the rule
+and start it again to apply the changes. This interrupts its clients. A lost
+connection cannot restart a superseded target. Cancelling authentication
+ends that start attempt. After removing a remote rule, an unconfirmed stop
+can remain visible until its SSH connection closes.
+
 Unexpected disconnects automatically recreate SSH carriers and listeners, with
 bounded exponential backoff and jitter up to 60 seconds. Network loss or system
 blocking pauses attempts; internet validation is not required for LAN hosts.
@@ -200,13 +207,22 @@ removed. **Stream with…** gives a video player or viewer a seekable read-only
 file whose bytes are fetched over SFTP only as that app reads them. Tapping an
 audio or video file streams it directly. Streamed data is cached in memory only;
 **Settings › Connection › Stream cache size** sets how much (64 MB by default),
-capped at a quarter of the device's RAM. A stream stays readable until its
-connection closes, and a browser-owned connection stays open for 30 seconds
-after the player closes the file.
+capped at a quarter of the device's RAM. Open readers retain their streams
+until the connection closes. Recently closed files can be reopened for up
+to 30 seconds. If all 16 slots have open readers, close one in the player
+before opening another file.
 
 Small UTF-8 text files (up to 128 KiB) can be edited in place. Before saving,
 the editor shows a diff of your changes; unsaved drafts are kept encrypted on
-the device and can be restored later.
+the device and can be restored later. If the editor cannot check for a
+previous draft, it stays read-only. Retry the check before editing the file.
+
+## Terminal links and selection
+
+Tap a detected link to check its actual destination before copying or opening
+it. Only unambiguous HTTP and HTTPS links offer **Open**. Inside a program
+using the alternate screen, **Select all** includes only that screen. Return
+to the main screen to select older output.
 
 ## Terminal appearance
 
@@ -254,7 +270,11 @@ device reuses the saved tsnet host that already targets it; otherwise, or
 when you tap the row, a quick-connect dialog asks for a username, protocol,
 and authentication (Tailscale SSH by default where the device offers it).
 Quick connect does not save a host; **Save as host** opens the host editor
-prefilled with the same settings.
+prefilled with the same settings. For a quick connection, use the same node
+and account again. After the server identity is verified, reopen the same
+path to recover edits or explicitly resume a paused transfer. A different
+node, account or host key cannot take over that temporary connection's drafts
+or transfers. An approval timeout offers a link back to the node settings.
 
 ## In-app updates
 
@@ -265,7 +285,9 @@ app-private cache storage, verify the download's SHA-256 against the release's
 published `SHA256SUMS` asset, and hand the verified file to the system package
 installer. A release with no `SHA256SUMS` cannot be installed in-app; MangoSSH
 links to the release page instead. Checking is manual ("Check now") plus an
-opt-in, throttled automatic check (at most once every 24 hours) on app start.
+opt-in, throttled automatic check (normally at most once every 24 hours) on app start.
+Automatic checks default to off. An existing stored choice is retained on upgrade.
+A manual check does not enable future checks.
 
 No request is made to GitHub until you open the update check or an automatic
 check is due, and no GitHub token is ever sent. The feature is hidden at runtime

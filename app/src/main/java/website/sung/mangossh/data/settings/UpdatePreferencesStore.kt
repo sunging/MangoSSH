@@ -40,7 +40,7 @@ class UpdatePreferencesStore(context: Context) {
     }
 
     private fun read(): UpdatePreferences = UpdatePreferences(
-        automaticCheckEnabled = readBoolean(KEY_AUTOMATIC_CHECK_ENABLED, true),
+        automaticCheckEnabled = readBoolean(KEY_AUTOMATIC_CHECK_ENABLED, false),
         lastCheckedAtEpochMillis = readLong(KEY_LAST_CHECKED_AT, 0L),
         dismissedVersionCode = readLong(KEY_DISMISSED_VERSION_CODE, 0L),
     )

@@ -30,10 +30,11 @@ internal interface BackupRemoteTransport {
     fun download(config: WebDavConfig): RemoteBackup?
     fun history(config: WebDavConfig): List<BackupHistoryEntry>
     fun readHistory(config: WebDavConfig, id: String): RemoteBackup
-    fun archive(config: WebDavConfig, backup: RemoteBackup)
+    fun archive(config: WebDavConfig, backup: RemoteBackup): String
     fun publish(config: WebDavConfig, bytes: ByteArray, etag: String?)
     fun verifyConditionalWrites(config: WebDavConfig)
-    fun prune(config: WebDavConfig)
+    /** Freeze eligible history objects before the head PUT. Invoke the returned cleanup only after success. */
+    fun preparePrune(config: WebDavConfig, protectedId: String? = null): () -> Unit
 }
 
 /** Bounded HTTPS WebDAV transport. Credentials and response bodies are never logged. */
@@ -66,13 +67,14 @@ internal class WebDavClient(
     }
 
     /** Archive first; failed preservation must never lead to a head overwrite. */
-    override fun archive(config: WebDavConfig, backup: RemoteBackup) {
+    override fun archive(config: WebDavConfig, backup: RemoteBackup): String {
         val directory = historyUrl(config)
         request(config, directory, "MKCOL").use {
             if (it.code !in listOf(201, 405)) throw BackupException(BackupFailure.UNSAFE_SERVER)
         }
         val name = "mssh-${System.currentTimeMillis()}-${UUID.randomUUID()}.mssh"
         put(config, directory.newBuilder().addPathSegment(name).build(), backup.bytes, null)
+        return name
     }
 
     override fun publish(config: WebDavConfig, bytes: ByteArray, etag: String?) = put(config, url(config), bytes, etag)
@@ -97,11 +99,21 @@ internal class WebDavClient(
         }
     }
 
-    /** Only recognized immutable history files in this exact target directory may be deleted. */
-    override fun prune(config: WebDavConfig) {
-        history(config).drop(10).forEach { entry ->
-            request(config, historyUrl(config).newBuilder().addPathSegment(entry.id).build(), "DELETE").use {
-                if (!it.isSuccessful && it.code != 404) throw BackupException(BackupFailure.PARTIAL)
+    /**
+     * Reserve one of the ten slots for the previous head regardless of clock skew. A later writer
+     * may archive our new head immediately after publication, so never list again during deletion.
+     */
+    override fun preparePrune(config: WebDavConfig, protectedId: String?): () -> Unit {
+        val entries = history(config)
+        // A stale directory listing cannot yet establish which versions are safe to remove.
+        if (protectedId != null && entries.none { it.id == protectedId }) return {}
+        val remaining = if (protectedId == null) 10 else 9
+        val obsolete = entries.filterNot { it.id == protectedId }.drop(remaining)
+        return {
+            obsolete.forEach { entry ->
+                request(config, historyUrl(config).newBuilder().addPathSegment(entry.id).build(), "DELETE").use {
+                    if (!it.isSuccessful && it.code != 404) throw BackupException(BackupFailure.PARTIAL)
+                }
             }
         }
     }

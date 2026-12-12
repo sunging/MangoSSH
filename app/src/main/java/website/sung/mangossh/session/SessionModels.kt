@@ -3,6 +3,7 @@ package website.sung.mangossh.session
 import androidx.compose.runtime.Immutable
 import website.sung.mangossh.data.vault.PortForwardRule
 import website.sung.mangossh.domain.ConnectionProtocol
+import website.sung.mangossh.domain.ConnectionRoute
 
 /** Lifecycle visible to Compose for either an SSH shell or a native Mosh PTY. */
 enum class TerminalSessionPhase {
@@ -29,6 +30,14 @@ enum class SessionKind {
     PORT_FORWARD,
 }
 
+/** SSH jump identity at dial time. Later edits to a saved jump must not relabel the live path. */
+@Immutable
+data class SessionJump(val profileId: String, val endpoint: String, val username: String)
+
+/** The first hop supplies the network route for the entire chain. */
+@Immutable
+data class SessionRoute(val network: ConnectionRoute, val jumps: List<SessionJump> = emptyList())
+
 /** Immutable terminal summary; it intentionally excludes credentials and command contents. */
 @Immutable
 data class TerminalSessionState(
@@ -41,6 +50,7 @@ data class TerminalSessionState(
     val detail: String? = null,
     val kind: SessionKind = SessionKind.TERMINAL,
     val username: String? = null,
+    val route: SessionRoute? = null,
 )
 
 /** A transient terminal-originated clipboard request handled only by visible UI. */
@@ -94,6 +104,8 @@ enum class SessionEndMessageKind {
     MOSH_BOOTSTRAP_FAILED,
     MOSH_RUNTIME_MISSING,
     TSNET_ENROLLMENT_REQUIRED,
+    TSNET_APPROVAL_PENDING,
+    TSNET_START_TIMEOUT,
     /** Android 17 denied access to the local network before opening a transport. */
     LOCAL_NETWORK_PERMISSION_DENIED,
 

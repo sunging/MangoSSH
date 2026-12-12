@@ -7,6 +7,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -67,7 +69,7 @@ internal class RemoteBrowserCoordinator(
     private var previewJob: Job? = null
     private var symlinkJob: Job? = null
     private var openJob: Job? = null
-    private var openOperation: BlockingOperation? = null
+    @Volatile private var openOperation: BlockingOperation? = null
 
     fun openForSession(sessionId: String) {
         val existing = _state.value
@@ -115,18 +117,21 @@ internal class RemoteBrowserCoordinator(
         .first { it == null || it.phase == TerminalSessionPhase.OPEN }
         ?.phase == TerminalSessionPhase.OPEN
 
-    private suspend fun openHomeDirectory(sessionId: String) {
-        val home = try {
-            sessionController.resolveRemoteHome(sessionId)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            RemoteFilePaths.ROOT
-        }
+    private suspend fun openHomeDirectory(sessionId: String, requestedPath: String? = null) {
+        val home = runCatching { sessionController.resolveRemoteHome(sessionId) }
+            .forCurrentBrowserRead { cancelledDirectory(sessionId) }.getOrDefault(RemoteFilePaths.ROOT)
         _state.update { state ->
             if (state?.sessionId == sessionId) state.copy(homePath = home) else state
         }
-        loadDirectory(sessionId, home)
+        loadDirectory(sessionId, requestedPath ?: home)
+    }
+
+    private fun cancelledDirectory(sessionId: String) {
+        _state.update { state ->
+            if (state?.sessionId == sessionId && state.isLoading) {
+                state.copy(isLoading = false, errorMessage = uiText(R.string.ui_cancelled))
+            } else state
+        }
     }
 
     fun home() {
@@ -153,7 +158,13 @@ internal class RemoteBrowserCoordinator(
 
     fun refresh() {
         val current = _state.value ?: return
-        navigate(current.path)
+        if (current.homePath == null && !current.isConnecting && !current.isLoading) {
+            browserJob?.cancel()
+            browserJob = scope.launch {
+                _state.update { it?.copy(isLoading = true, errorMessage = null) }
+                openHomeDirectory(current.sessionId, current.path.takeUnless { it == RemoteFilePaths.ROOT })
+            }
+        } else navigate(current.path)
     }
 
     fun close() {
@@ -180,13 +191,8 @@ internal class RemoteBrowserCoordinator(
             RemoteFileKind.SYMLINK -> {
                 symlinkJob?.cancel()
                 symlinkJob = scope.launch {
-                    val kind = try {
-                        sessionController.resolveRemoteKind(current.sessionId, entry.path)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        RemoteFileKind.FILE
-                    }
+                    val kind = runCatching { sessionController.resolveRemoteKind(current.sessionId, entry.path) }
+                        .forCurrentBrowserRead {}.getOrDefault(RemoteFileKind.FILE)
                     if (_state.value?.sessionId != current.sessionId) return@launch
                     if (kind == RemoteFileKind.DIRECTORY) {
                         navigate(entry.path)
@@ -220,7 +226,9 @@ internal class RemoteBrowserCoordinator(
                     if (now - lastProgressAt < PROGRESS_INTERVAL_MILLIS && transferred != total) return@downloadForOpening
                     lastProgressAt = now
                     _state.update { state ->
-                        val opening = state?.opening?.takeIf { it.path == path && state.sessionId == sessionId }
+                        val opening = state?.opening?.takeIf {
+                            openOperation === operation && it.path == path && state.sessionId == sessionId
+                        }
                         if (opening == null) state else state.copy(opening = opening.copy(transferredBytes = transferred, totalBytes = total))
                     }
                 }
@@ -240,8 +248,12 @@ internal class RemoteBrowserCoordinator(
         }
     }
 
-    private fun finishOpen(sessionId: String, path: String, result: Result<RemoteLaunchRequest>) {
-        result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+    private suspend fun finishOpen(sessionId: String, path: String, result: Result<RemoteLaunchRequest>) {
+        result.forCurrentBrowserRead {
+            _state.update { state ->
+                if (state?.sessionId == sessionId && state.opening?.path == path) state.copy(opening = null) else state
+            }
+        }
         val stillWanted = _state.value?.let { it.sessionId == sessionId && it.opening?.path == path } == true
         if (!stillWanted) return
         _state.update { state ->
@@ -271,7 +283,12 @@ internal class RemoteBrowserCoordinator(
         previewJob?.cancel()
         previewJob = scope.launch {
             val result = runCatching { sessionController.readRemoteTextPreview(current.sessionId, path) }
-            result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+                .forCurrentBrowserRead {
+                    _state.update { state ->
+                        if (state?.sessionId == current.sessionId && state.preview?.path == path) state.copy(preview = null)
+                        else state
+                    }
+                }
             val preview = result.fold(
                 onSuccess = { content ->
                     RemotePreviewUiState(path = path, isLoading = false, content = content, isBinary = content == null)
@@ -281,7 +298,7 @@ internal class RemoteBrowserCoordinator(
                 },
             )
             _state.update { state ->
-                if (state?.preview?.path == path) state.copy(preview = preview) else state
+                if (state?.sessionId == current.sessionId && state.preview?.path == path) state.copy(preview = preview) else state
             }
         }
     }
@@ -357,19 +374,7 @@ internal class RemoteBrowserCoordinator(
             ownsSession = session.kind == SessionKind.FILE_TRANSFER,
             profileId = session.profileId.takeIf { session.kind == SessionKind.FILE_TRANSFER },
         )
-        browserJob = scope.launch {
-            val home = try {
-                sessionController.resolveRemoteHome(transfer.sessionId)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                RemoteFilePaths.ROOT
-            }
-            _state.update { state ->
-                if (state?.sessionId == transfer.sessionId) state.copy(homePath = home) else state
-            }
-            loadDirectory(transfer.sessionId, transfer.remotePath)
-        }
+        browserJob = scope.launch { openHomeDirectory(transfer.sessionId, transfer.remotePath) }
     }
 
     fun selectPath(path: String) {
@@ -441,6 +446,12 @@ internal class RemoteBrowserCoordinator(
     }
 
     fun handleSessionEnded(event: SessionEndedEvent) {
+        if (_state.value?.sessionId == event.sessionId) {
+            browserJob?.cancel()
+            symlinkJob?.cancel()
+            if (_state.value?.preview?.isLoading == true) dismissPreview()
+            cancelOpen()
+        }
         platformChoices.remove(event.sessionId)
         _state.update { state ->
             if (state?.sessionId != event.sessionId) {
@@ -459,9 +470,14 @@ internal class RemoteBrowserCoordinator(
 
     private suspend fun loadDirectory(sessionId: String, path: String) {
         _state.update { state ->
-            state?.copy(path = path, isLoading = true, errorMessage = null, selectedPaths = emptySet())
+            if (state?.sessionId != sessionId) state else state.copy(
+                path = path, isLoading = true, errorMessage = null, selectedPaths = emptySet(),
+                entries = if (state.path == path) state.entries else emptyList(),
+                truncated = state.path == path && state.truncated,
+            )
         }
         runCatching { sessionController.listRemoteDirectory(sessionId, path) }
+            .forCurrentBrowserRead { cancelledDirectory(sessionId) }
             .onSuccess { listing ->
                 _state.update { state ->
                     if (state?.sessionId != sessionId) state else state.copy(
@@ -474,7 +490,6 @@ internal class RemoteBrowserCoordinator(
                 }
             }
             .onFailure { error ->
-                if (error is CancellationException) throw error
                 _state.update { state ->
                     if (state?.sessionId != sessionId) state else state.copy(
                         isLoading = false,
@@ -487,6 +502,21 @@ internal class RemoteBrowserCoordinator(
     private companion object {
         const val PROGRESS_INTERVAL_MILLIS = 200L
     }
+}
+
+/**
+ * A cancelled authentication prompt can leave the terminal and the caller alive. End the current
+ * loading indicator in that case. A superseded read, even one that returns an ordinary result
+ * late, must never touch the next request for the same session and path.
+ */
+internal suspend fun <T> Result<T>.forCurrentBrowserRead(onPromptCancelled: () -> Unit): Result<T> {
+    currentCoroutineContext().ensureActive()
+    val error = exceptionOrNull()
+    if (error is CancellationException) {
+        onPromptCancelled()
+        throw error
+    }
+    return this
 }
 
 /**

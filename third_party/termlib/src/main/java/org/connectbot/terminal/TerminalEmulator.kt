@@ -18,6 +18,7 @@
 // Modified by MangoSSH in 2026 to keep Windows ConPTY history intact across resizes.
 // Modified by MangoSSH in 2026 to report mouse tracking and coalesce background snapshots.
 // Modified by MangoSSH in 2026 to ignore, rather than reject, calls after close.
+// Modified by MangoSSH in 2026 to isolate alternate-screen history and track evictions.
 package org.connectbot.terminal
 
 import android.icu.lang.UCharacter
@@ -570,6 +571,8 @@ internal class TerminalEmulatorImpl(
 
     // Scrollback buffer
     private val scrollback = ArrayDeque<TerminalLine>()
+    // Only front removals move the origin. A resize may return rows from the tail to the screen.
+    private var scrollbackStart = 0L
 
     // Cached immutable copy of scrollback - only recreate when scrollback changes
     private var scrollbackSnapshot: List<TerminalLine> = emptyList()
@@ -1019,6 +1022,7 @@ internal class TerminalEmulatorImpl(
             scrollback.add(line)
             if (scrollback.size > maxScrollbackLines) {
                 scrollback.removeFirst()
+                scrollbackStart++
             }
             scrollbackDirty = true
 
@@ -1030,7 +1034,10 @@ internal class TerminalEmulatorImpl(
 
     override fun clearScrollback(): Int {
         synchronized(damageLock) {
+            // An alternate-screen erase has no local history to clear.
+            if (isAltScreenActive) return 0
             imageStore.trimHistory(0)
+            scrollbackStart += scrollback.size
             scrollback.clear()
             scrollbackDirty = true
             propertyChanged = true
@@ -1380,7 +1387,8 @@ internal class TerminalEmulatorImpl(
             } else {
                 currentLines.toList()
             }
-            scrollbackCopy = scrollbackSnapshot // Reuse cached immutable copy
+            // Keep the primary buffer intact but out of all alternate-screen selection and scroll paths.
+            scrollbackCopy = if (isAltScreenActive) emptyList() else scrollbackSnapshot
         }
 
         val hasImages = imageStore.assets.isNotEmpty()
@@ -1413,6 +1421,7 @@ internal class TerminalEmulatorImpl(
             timestamp = System.currentTimeMillis(),
             sequenceNumber = sequenceNumber++,
             alternateScreen = isAltScreenActive,
+            scrollbackStart = scrollbackStart,
             mouseTrackingActive = mouseTrackingActive,
         )
     }

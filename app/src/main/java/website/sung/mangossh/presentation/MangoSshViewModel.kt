@@ -35,6 +35,7 @@ import website.sung.mangossh.data.keys.KeyEditRequest
 import website.sung.mangossh.data.keys.KeyPassphraseRequiredException
 import website.sung.mangossh.data.keys.SshKeyGenerationType
 import website.sung.mangossh.data.sync.WebDavClient
+import website.sung.mangossh.data.vault.BackupFailure
 import website.sung.mangossh.data.vault.WebDavConfig
 import website.sung.mangossh.data.vault.PortForwardRule
 import website.sung.mangossh.data.vault.CommandSnippet
@@ -117,6 +118,8 @@ internal fun SessionEndMessageKind.toUiText(): UiText = uiText(
         SessionEndMessageKind.KEY_ENCRYPTION_UNSUPPORTED -> R.string.ssh_key_encryption_unsupported
         SessionEndMessageKind.MOSH_BOOTSTRAP_FAILED -> R.string.mosh_bootstrap_failed
         SessionEndMessageKind.MOSH_RUNTIME_MISSING -> R.string.mosh_runtime_missing
+        SessionEndMessageKind.TSNET_APPROVAL_PENDING -> R.string.tsnet_approval_pending
+        SessionEndMessageKind.TSNET_START_TIMEOUT -> R.string.tsnet_start_timeout
         SessionEndMessageKind.TSNET_ENROLLMENT_REQUIRED -> R.string.embedded_tsnet_enrollment_required
         SessionEndMessageKind.INPUT_OVERFLOW -> R.string.session_input_overflow
         SessionEndMessageKind.FOREGROUND_SERVICE_UNAVAILABLE -> R.string.session_foreground_service_unavailable
@@ -366,6 +369,12 @@ class MangoSshViewModel @JvmOverloads constructor(
         _settingsDestination.value = destination
     }
 
+    /** Keeps node selection and approval explicit for unsaved or not-yet-approved peers. */
+    internal fun openTsnetRecovery() {
+        selectSection(AppSection.SETTINGS)
+        openSettingsDestination(SettingsDestination.TSNET)
+    }
+
     /** Returns child pages to their category before returning a category to the hub. */
     internal fun closeSettingsDestination() {
         _settingsDestination.value = _settingsDestination.value?.parent
@@ -376,6 +385,7 @@ class MangoSshViewModel @JvmOverloads constructor(
             viewModelScope, runtime.remoteDrafts, sessionController::readEditableText, sessionController::saveEditableText,
             canOpen = { sessionId -> !_appLocked.value && remoteBrowser.value?.sessionId == sessionId },
             onOpenFailed = { _userMessage.value = uiText(R.string.editor_failure) },
+            verifiedIdentity = sessionController::verifiedDraftIdentity,
             onSaved = ::remoteEditorSaved,
         )
     }
@@ -505,18 +515,31 @@ class MangoSshViewModel @JvmOverloads constructor(
         website.sung.mangossh.data.vault.VaultMutationResult.StorageFailure -> uiText(R.string.vault_write_failed)
     }
 
-    fun importSshProfiles(profiles: List<ConnectionProfile>) {
-        if (!authorizeSensitive { importSshProfiles(profiles) }) return
-        viewModelScope.launch {
-            val saved = vault.importProfiles(profiles)
-            _userMessage.value = uiText(if (saved.isSuccess) R.string.ssh_config_saved else R.string.ssh_config_invalid)
+    /** Only a committed import may dismiss the preview and its reviewed mappings. */
+    fun importSshProfiles(profiles: List<ConnectionProfile>, operation: EditorSaveOperation) {
+        if (!operation.begin()) return
+        val generation = runtime.accessState.generation
+        fun allowed() = operation.pending && !runtime.accessState.locked.value && generation == runtime.accessState.generation
+        fun persist() {
+            if (!allowed()) {
+                operation.finish(uiText(R.string.editor_save_cancelled))
+                return
+            }
+            viewModelScope.launch {
+                val result = vault.importProfiles(profiles, ::allowed)
+                if (!operation.pending) return@launch
+                operation.finish(mutationError(result))
+                if (result.isSuccess) _userMessage.value = uiText(R.string.ssh_config_saved)
+            }
         }
+        if (authorizeSensitive(onCancelled = {
+            operation.finish(uiText(if (reauthenticationPending.value) R.string.editor_save_busy else R.string.editor_save_cancelled))
+        }) { persist() }) persist()
     }
 
     fun removeHost(id: String) {
-        sessionController.stopPortForwardsForProfile(id)
         viewModelScope.launch {
-            val removed = vault.removeProfile(id)
+            val removed = sessionController.removeProfile(id)
             if (removed == website.sung.mangossh.data.vault.VaultMutationResult.Success) remoteEditorCoordinator.deleteProfile(id)
             _userMessage.value = mutationError(removed)
         }
@@ -770,8 +793,7 @@ class MangoSshViewModel @JvmOverloads constructor(
     }
 
     fun removePortForward(ruleId: String) {
-        sessionController.stopPortForward("", ruleId)
-        viewModelScope.launch { _userMessage.value = mutationError(vault.removePortForward(ruleId)) }
+        viewModelScope.launch { _userMessage.value = mutationError(sessionController.removePortForward(ruleId)) }
     }
 
     fun saveSnippet(id: String?, label: String, script: String, appendNewline: Boolean, operation: EditorSaveOperation = EditorSaveOperation()) {
@@ -1217,12 +1239,22 @@ class MangoSshViewModel @JvmOverloads constructor(
             operation.finish(uiText(R.string.message_webdav_invalid_configuration))
             return
         }
-        backupCoordinator.changeWebDavConfig(config, keepMatchingPassword = password == null)
-        operation.finish(null)
+        val result = backupCoordinator.changeWebDavConfig(config, keepMatchingPassword = password == null) { operation.pending }
+        viewModelScope.launch {
+            operation.finish(when (result.await()) {
+                null -> null
+                BackupFailure.BUSY -> uiText(R.string.editor_save_busy)
+                BackupFailure.CANCELLED -> uiText(R.string.editor_save_cancelled)
+                BackupFailure.LOCKED -> uiText(R.string.backup_error_locked)
+                BackupFailure.CHANGED -> uiText(R.string.webdav_edit_changed)
+                BackupFailure.INVALID -> uiText(R.string.message_webdav_invalid_configuration)
+                else -> uiText(R.string.vault_write_failed)
+            })
+        }
     }
 
     /** Removes the destination through the same approval path as a destination edit. */
-    fun clearWebDavConfig() = backupCoordinator.changeWebDavConfig(null)
+    fun clearWebDavConfig() { backupCoordinator.changeWebDavConfig(null) }
 
     /** Toggles device-local screenshot and recents-thumbnail blocking. */
     fun setBlockScreenshots(enabled: Boolean) = screenSecurityStore.setBlockScreenshots(enabled)

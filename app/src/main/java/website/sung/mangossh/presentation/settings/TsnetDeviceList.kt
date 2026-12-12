@@ -30,6 +30,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,6 +43,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import website.sung.mangossh.R
 import website.sung.mangossh.data.vault.SshKeySummary
 import website.sung.mangossh.data.vault.AuthenticationSummary
@@ -221,6 +226,7 @@ internal fun TsnetQuickConnectDialog(
     onSaveAsHost: (ConnectionProfile) -> Unit,
     onDismiss: () -> Unit,
     authentications: List<AuthenticationSummary> = emptyList(),
+    controlUrl: String = "",
 ) {
     val saved = savedTsnetHostsFor(device, hosts)
     var username by rememberSaveable(device.id) { mutableStateOf(suggestedTsnetUsername(device, hosts)) }
@@ -228,8 +234,27 @@ internal fun TsnetQuickConnectDialog(
     var authentication by rememberSaveable(device.id) { mutableStateOf(defaultTsnetAuthentication(device)) }
     var authenticationId by rememberSaveable(device.id) { mutableStateOf<String?>(null) }
     val missing = authentication == AuthenticationMethod.AUTOMATIC && authenticationId != null && authentications.none { it.id == authenticationId }
-    val formValid = username.isNotBlank() && !missing
-    fun draft() = tsnetQuickConnectProfile(device, username, protocol, authentication, authenticationId)
+    val scope = rememberCoroutineScope()
+    var submitting by remember(device.id, controlUrl) { mutableStateOf(false) }
+    val formValid = username.isNotBlank() && !missing && !submitting
+    fun submit(action: (ConnectionProfile) -> Unit) {
+        if (submitting) return
+        submitting = true
+        val user = username
+        val selectedProtocol = protocol
+        val method = authentication
+        val credential = authenticationId
+        scope.launch {
+            try {
+                val profile = withContext(Dispatchers.Default) {
+                    tsnetQuickConnectProfile(device, user, selectedProtocol, method, credential, controlUrl)
+                }
+                action(profile)
+            } finally {
+                submitting = false
+            }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -303,7 +328,7 @@ internal fun TsnetQuickConnectDialog(
                     AuthenticationChoice(authenticationId, authentications, { authenticationId = it }, "embedded_tsnet_quick_connect_credential")
                 }
                 TextButton(
-                    onClick = { onSaveAsHost(draft()) },
+                    onClick = { submit(onSaveAsHost) },
                     enabled = formValid,
                     modifier = Modifier.testTag("embedded_tsnet_quick_connect_save"),
                 ) {
@@ -313,7 +338,7 @@ internal fun TsnetQuickConnectDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onQuickConnect(draft()) },
+                onClick = { submit(onQuickConnect) },
                 enabled = formValid,
                 modifier = Modifier.testTag("embedded_tsnet_quick_connect_confirm"),
             ) {

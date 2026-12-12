@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -22,18 +23,26 @@ import java.util.UUID
 
 /** Import has no side effects until all identities, jumps, and incompatibilities have been reviewed. */
 @Composable
-internal fun SshConfigImportDialog(authentications: List<AuthenticationSummary>, hosts: List<ConnectionProfile>, onSave: (List<ConnectionProfile>) -> Unit, onDismiss: () -> Unit) {
+internal fun SshConfigImportDialog(
+    authentications: List<AuthenticationSummary>,
+    hosts: List<ConnectionProfile>,
+    onSave: (List<ConnectionProfile>, EditorSaveOperation) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val save = retainedEditorSave(onDismiss)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var contents by remember { mutableStateOf("") }
-    var preview by remember { mutableStateOf<SshConfigPreview?>(null) }
+    // Retain the review as a unit across rotation, including the generated jump IDs.
+    // It may contain host details and must never enter a saved-state Bundle.
+    var contents by retain { mutableStateOf("") }
+    var preview by retain { mutableStateOf<SshConfigPreview?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    var acceptedIssues by remember { mutableStateOf(false) }
-    val usernames = remember(preview) { mutableStateMapOf<String, String>() }
-    val authenticationIds = remember(preview) { mutableStateMapOf<String, String>() }
-    val jumpMappings = remember(preview) { mutableStateMapOf<String, String>() }
-    val ids = remember(preview) { preview?.candidates.orEmpty().associate { it.alias to UUID.randomUUID().toString() } }
+    var failed by retain { mutableStateOf(false) }
+    var acceptedIssues by retain { mutableStateOf(false) }
+    val usernames = retain(preview) { mutableStateMapOf<String, String>() }
+    val authenticationIds = retain(preview) { mutableStateMapOf<String, String>() }
+    val jumpMappings = retain(preview) { mutableStateMapOf<String, String>() }
+    val ids = retain(preview) { preview?.candidates.orEmpty().associate { it.alias to UUID.randomUUID().toString() } }
     val picker = rememberAppDocumentLauncher(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             busy = true
@@ -68,7 +77,7 @@ internal fun SshConfigImportDialog(authentications: List<AuthenticationSummary>,
             (!(candidate.identitiesOnly || candidate.identityFiles.isNotEmpty()) || authenticationIds[candidate.alias] != null) &&
                 candidate.proxyJumps.all { raw -> mappedJump(raw)?.let { id -> (profiles + hosts).any { it.id == id && it.jumpProfileIds.isEmpty() && it.protocol == ConnectionProtocol.SSH } } == true }
         } && (preview?.issues.isNullOrEmpty() || acceptedIssues)
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.ssh_config_import)) }, text = {
+    AlertDialog(onDismissRequest = { if (!save.busy) onDismiss() }, title = { Text(stringResource(R.string.ssh_config_import)) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.ssh_config_no_commands))
             if (preview == null) {
@@ -93,30 +102,41 @@ internal fun SshConfigImportDialog(authentications: List<AuthenticationSummary>,
                     Text(candidate.alias, style = MaterialTheme.typography.titleSmall)
                     Text("${candidate.hostname}:${candidate.port}")
                     OutlinedTextField(usernames[candidate.alias] ?: candidate.username.orEmpty(), { usernames[candidate.alias] = it },
-                        label = { Text(stringResource(R.string.ui_username)) }, singleLine = true)
+                        label = { Text(stringResource(R.string.ui_username)) }, singleLine = true, enabled = !save.busy)
                     if (candidate.identityFiles.isNotEmpty()) Text(candidate.identityFiles.joinToString("\n"))
                     if (candidate.identitiesOnly || candidate.identityFiles.isNotEmpty()) Text(stringResource(R.string.ssh_config_map_key))
-                    AuthenticationChoice(authenticationIds[candidate.alias], authentications.filter {
-                        !(candidate.identitiesOnly || candidate.identityFiles.isNotEmpty()) || it.keyId != null
-                    }, { id -> if (id == null) authenticationIds.remove(candidate.alias) else authenticationIds[candidate.alias] = id },
-                        "ssh_config_authentication_${ids.getValue(candidate.alias)}")
+                    if (!save.busy) {
+                        AuthenticationChoice(authenticationIds[candidate.alias], authentications.filter {
+                            !(candidate.identitiesOnly || candidate.identityFiles.isNotEmpty()) || it.keyId != null
+                        }, { id -> if (id == null) authenticationIds.remove(candidate.alias) else authenticationIds[candidate.alias] = id },
+                            "ssh_config_authentication_${ids.getValue(candidate.alias)}")
+                    } else {
+                        Text(authentications.firstOrNull { it.id == authenticationIds[candidate.alias] }?.label
+                            ?: stringResource(R.string.authentication_ask_at_connection))
+                    }
                     candidate.proxyJumps.forEach { raw ->
                         Text(stringResource(R.string.ssh_config_jump, raw))
                         val options = hosts.filter { it.protocol == ConnectionProtocol.SSH && it.jumpProfileIds.isEmpty() }.map { it.id to it.label } +
                             candidates.filter { it.alias != candidate.alias && it.proxyJumps.isEmpty() }.map { ids.getValue(it.alias) to it.alias }
-                        options.forEach { (id, label) -> FilterChip(selected = mappedJump(raw) == id, onClick = { jumpMappings[raw] = id }, label = { Text(label) }) }
+                        options.forEach { (id, label) -> FilterChip(selected = mappedJump(raw) == id, enabled = !save.busy, onClick = { jumpMappings[raw] = id }, label = { Text(label) }) }
                     }
                 }
                 if (!preview?.issues.isNullOrEmpty()) {
                     Text(stringResource(R.string.ssh_config_unsupported))
                     preview?.issues.orEmpty().forEach { Text("${it.line}: ${it.directive}") }
-                    Row { Checkbox(acceptedIssues, { acceptedIssues = it }); Text(stringResource(R.string.ssh_config_accept_unsupported)) }
+                    Row { Checkbox(acceptedIssues, { acceptedIssues = it }, enabled = !save.busy); Text(stringResource(R.string.ssh_config_accept_unsupported)) }
                 }
                 if (!ready) Text(stringResource(R.string.ssh_config_resolve))
             }
             if (failed) Text(stringResource(R.string.ssh_config_invalid))
+            save.error?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
             if (busy) CircularProgressIndicator()
         }
-    }, confirmButton = { TextButton(enabled = ready && !busy, onClick = { onSave(profiles) }) { Text(stringResource(R.string.ssh_config_save)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } })
+    }, confirmButton = {
+        TextButton(enabled = ready && !busy && !save.busy, onClick = { onSave(profiles, save) }) {
+            Text(stringResource(if (save.busy) R.string.vault_saving else R.string.ssh_config_save))
+        }
+    }, dismissButton = {
+        TextButton(onClick = onDismiss, enabled = !save.busy) { Text(stringResource(R.string.common_cancel)) }
+    })
 }

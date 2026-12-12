@@ -38,6 +38,7 @@
       "destination": "third_party/termlib/src/main/java",
       "localModified": [
         "org/connectbot/terminal/AccessibilityOverlay.kt",
+        "org/connectbot/terminal/ImeInputView.kt",
         "org/connectbot/terminal/KeyboardHandler.kt",
         "org/connectbot/terminal/Terminal.kt",
         "org/connectbot/terminal/TerminalDispatcher.kt",

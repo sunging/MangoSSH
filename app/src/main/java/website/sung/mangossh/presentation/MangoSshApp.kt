@@ -131,6 +131,9 @@ import website.sung.mangossh.domain.ConnectionProfile
 import website.sung.mangossh.domain.ConnectionProtocol
 import website.sung.mangossh.domain.ConnectionRoute
 import website.sung.mangossh.domain.HostSortMode
+import website.sung.mangossh.session.QuickConnectIdentity
+import website.sung.mangossh.session.ScpTransferState
+import website.sung.mangossh.session.SessionEndMessageKind
 import website.sung.mangossh.session.AuthenticationField
 import website.sung.mangossh.session.HostKeyPromptKind
 import website.sung.mangossh.session.SessionKind
@@ -327,6 +330,18 @@ fun MangoSshApp(
     val hostSearchFocusRequester = remember { FocusRequester() }
     var hostSearchFocusRequested by remember { mutableStateOf(false) }
 
+    fun reconnectTransfer(transfer: ScpTransferState) {
+        showTransfers = false
+        if (QuickConnectIdentity.isTemporary(transfer.profileId)) {
+            // An unsaved device has no vault record to dial. Never substitute a same-named saved host.
+            viewModel.closeRemoteBrowser()
+            activeSessionId = null
+            leaveSessionId = null
+            viewModel.openTsnetRecovery()
+            viewModel.reportUserMessage(R.string.quick_connect_recovery)
+        } else viewModel.reconnectForTransfer(transfer)
+    }
+
     fun closeHostSearch() {
         hostSearchActive = false
         hostSearchFocusRequested = false
@@ -395,10 +410,7 @@ fun MangoSshApp(
                 },
                 onClearFinished = viewModel::clearFinishedTransfers,
                 onDismiss = { showTransfers = false },
-                onReconnect = { transfer ->
-                    showTransfers = false
-                    viewModel.reconnectForTransfer(transfer)
-                },
+                onReconnect = ::reconnectTransfer,
             )
         }
         visiblePrompt?.let { prompt ->
@@ -665,16 +677,12 @@ fun MangoSshApp(
             },
             onClearFinished = viewModel::clearFinishedTransfers,
             onDismiss = { showTransfers = false },
-            onReconnect = { transfer ->
-                // The browser renders host-key and sign-in prompts for the new connection.
-                showTransfers = false
-                viewModel.reconnectForTransfer(transfer)
-            },
+            onReconnect = ::reconnectTransfer,
         )
     }
 
     if (showSshConfigImport) SshConfigImportDialog(authentications, hosts,
-        onSave = { viewModel.importSshProfiles(it); showSshConfigImport = false },
+        onSave = viewModel::importSshProfiles,
         onDismiss = { showSshConfigImport = false })
 
     if (showHostEditor && (editingHostId == null || hosts.any { it.id == editingHostId })) {
@@ -750,11 +758,24 @@ private fun ActiveTerminalContent(
     var showReconnect by rememberTerminalReconnectRequest(activeSession.id, activeSession.phase)
     val endedTerminal = endedTerminals.firstOrNull { it.session.id == activeSession.id }
     if (showReconnect && userMessage == null) {
+        val temporary = QuickConnectIdentity.isTemporary(activeSession.profileId)
+        val showTsnet = temporary || when (endedTerminal?.messageKind) {
+            SessionEndMessageKind.TSNET_APPROVAL_PENDING, SessionEndMessageKind.TSNET_START_TIMEOUT,
+            SessionEndMessageKind.TSNET_ENROLLMENT_REQUIRED -> true
+            else -> false
+        }
         TerminalReconnectDialog(
             hasWorkspace = endedTerminal?.workspace != null,
             hasStartupSnippet = hosts.firstOrNull { it.id == activeSession.profileId }?.startupSnippetId
                 ?.let { id -> snippets.any { it.id == id } } == true,
             terminalColors = terminalAppearance.colorScheme,
+            temporary = temporary,
+            onOpenTsnet = if (showTsnet) ({
+                showReconnect = false
+                onChangeActiveSessionId(null)
+                onChangeLeaveSessionId(null)
+                viewModel.openTsnetRecovery()
+            }) else null,
             failure = endedTerminal?.let { resolveSessionEndMessage(it) },
             onConfirm = { allowStartupSnippet ->
                 viewModel.reconnectEnded(activeSession.id, allowStartupSnippet)?.let(onChangeActiveSessionId)

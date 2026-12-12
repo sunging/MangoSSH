@@ -11,6 +11,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -29,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import website.sung.mangossh.R
 import website.sung.mangossh.data.sync.WebDavClient
 import website.sung.mangossh.data.vault.*
+import website.sung.mangossh.presentation.retainedEditorSave
 import website.sung.mangossh.presentation.EditorSaveOperation
 import website.sung.mangossh.presentation.asString
 import website.sung.mangossh.ui.components.MangoPreferenceGroup
@@ -83,8 +85,12 @@ internal fun BackupSettingsPage(state: BackupSettingsState, callbacks: BackupSet
                             else -> R.string.backup_saving
                         }), style = MaterialTheme.typography.bodyMedium)
                     }
-                    operation.failure?.let { Text(stringResource(failureText(it)), color = MaterialTheme.colorScheme.error) }
-                    if (operation.completed) Text(stringResource(R.string.backup_completed))
+                    if (operation.passwordNotSaved) {
+                        Text(stringResource(R.string.backup_password_not_saved), color = MaterialTheme.colorScheme.error)
+                    } else {
+                        operation.failure?.let { Text(stringResource(failureText(it)), color = MaterialTheme.colorScheme.error) }
+                        if (operation.completed) Text(stringResource(R.string.backup_completed))
+                    }
                 }
             }
             BackupSection(R.string.backup_file_section) {
@@ -413,13 +419,13 @@ private fun WebDavEditor(
     onDismiss: () -> Unit,
     onSave: (String, String, String?, String, EditorSaveOperation) -> Unit,
 ) {
-    val save = remember { EditorSaveOperation(onDismiss) }
-    DisposableEffect(save) { onDispose { save.dispose() } }
-    var endpoint by rememberSaveable(initial) { mutableStateOf(initial?.endpoint.orEmpty()) }
-    var username by rememberSaveable(initial) { mutableStateOf(initial?.username.orEmpty()) }
-    var password by remember { mutableStateOf("") }
-    var clearSavedPassword by rememberSaveable(initial) { mutableStateOf(false) }
-    var filename by rememberSaveable(initial) { mutableStateOf(initial?.remoteFileName ?: "mangossh-vault.mssh") }
+    val save = retainedEditorSave(onDismiss)
+    var endpoint by rememberSaveable { mutableStateOf(initial?.endpoint.orEmpty()) }
+    var username by rememberSaveable { mutableStateOf(initial?.username.orEmpty()) }
+    // In memory only. Never write a password to the Activity's saved state.
+    var password by retain { mutableStateOf("") }
+    var clearSavedPassword by rememberSaveable { mutableStateOf(false) }
+    var filename by rememberSaveable { mutableStateOf(initial?.remoteFileName ?: "mangossh-vault.mssh") }
     val hasMatchingPassword = remember(initial, endpoint, username) {
         initial?.hasPassword == true &&
             WebDavClient.sameAccount(endpoint, username.trim(), initial.endpoint, initial.username)
@@ -431,22 +437,22 @@ private fun WebDavEditor(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 BackupSupportingText(R.string.ui_only_https_webdav_urls_are_accepted_the_url_should_point_to_the_director)
-                OutlinedTextField(endpoint, { endpoint = it }, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.ui_webdav_directory_url)) }, singleLine = true)
-                OutlinedTextField(username, { username = it }, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.ui_username)) }, singleLine = true)
+                OutlinedTextField(endpoint, { endpoint = it }, modifier = Modifier.fillMaxWidth(), enabled = !save.busy, label = { Text(stringResource(R.string.ui_webdav_directory_url)) }, singleLine = true)
+                OutlinedTextField(username, { username = it }, modifier = Modifier.fillMaxWidth(), enabled = !save.busy, label = { Text(stringResource(R.string.ui_username)) }, singleLine = true)
                 PasswordField(
                     value = password,
                     onChange = { password = it },
                     label = R.string.backup_webdav_password,
                     supportingText = if (hasMatchingPassword && !clearing) R.string.backup_webdav_password_keep_empty else null,
-                    enabled = !clearing,
+                    enabled = !clearing && !save.busy,
                 )
                 if (hasMatchingPassword) {
-                    CheckLine(stringResource(R.string.authentication_clear_password), clearSavedPassword) { clear ->
+                    CheckLine(stringResource(R.string.authentication_clear_password), clearSavedPassword, !save.busy) { clear ->
                         clearSavedPassword = clear
                         if (clear) password = ""
                     }
                 }
-                OutlinedTextField(filename, { filename = it }, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.ui_remote_file_name)) }, singleLine = true)
+                OutlinedTextField(filename, { filename = it }, modifier = Modifier.fillMaxWidth(), enabled = !save.busy, label = { Text(stringResource(R.string.ui_remote_file_name)) }, singleLine = true)
                 save.error?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
         },
@@ -476,4 +482,6 @@ private fun failureText(failure: BackupFailure): Int = when (failure) {
     BackupFailure.NETWORK -> R.string.backup_error_network
     BackupFailure.UNSAFE_SERVER -> R.string.backup_error_server
     BackupFailure.PARTIAL -> R.string.backup_error_partial
+    BackupFailure.BUSY -> R.string.editor_save_busy
+    BackupFailure.CANCELLED -> R.string.editor_save_cancelled
 }
