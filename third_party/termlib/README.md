@@ -27,10 +27,12 @@ modified file carries a `Modified by MangoSSH` header line.
   `fontSizeOverride` restores a committed size when the screen is shown again.
 - `TerminalSnapshot.kt` / `TerminalEmulator.kt` / `Terminal.kt` plus new
   `MouseReport.kt`: while the remote program tracks the mouse
-  (`VTERM_PROP_MOUSE`), a vertical swipe is forwarded as X10 wheel reports at
-  the touch position (tmux `mouse on`, vim `mouse=a`). On the alternate screen
-  without mouse tracking a swipe does nothing, and entering the alternate
-  screen returns to the bottom of local history. `TerminalSnapshot` gains
+  (`VTERM_PROP_MOUSE`), vertical swipes and mouse wheels send X10 wheel reports
+  at the pointer position (tmux `mouse on`, vim `mouse=a`). Without tracking,
+  a wheel tick scrolls three lines of primary history. Fractional input accumulates
+  by line locally and by tick remotely. The host handles Ctrl+wheel zoom first.
+  On the alternate screen without tracking, both inputs do nothing. Entering
+  that screen returns to the bottom of local history. `TerminalSnapshot` gains
   `mouseTrackingActive`; `TerminalEmulatorImpl.sendMouseWheel` queues the bytes
   in the same FIFO as keyboard input. Inertia applies only to local history.
 - `TerminalEmulator.kt` plus new `ConptyDetector.kt`: once the output carries

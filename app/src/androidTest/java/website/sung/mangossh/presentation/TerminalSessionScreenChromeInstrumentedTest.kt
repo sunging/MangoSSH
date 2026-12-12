@@ -27,6 +27,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.flow.MutableSharedFlow
+import org.connectbot.terminal.TerminalEmulator
 import org.connectbot.terminal.TerminalEmulatorFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -56,6 +57,7 @@ class TerminalSessionScreenChromeInstrumentedTest {
     private var phaseState by mutableStateOf(TerminalSessionPhase.CONNECTING)
     @Volatile private var columns = 0
     private val sent = StringBuffer()
+    private lateinit var terminal: TerminalEmulator
     private var mounted by mutableStateOf(true)
     private var instanceKey by mutableIntStateOf(0)
     private var behaviorState by mutableStateOf(TerminalBehavior())
@@ -446,6 +448,35 @@ class TerminalSessionScreenChromeInstrumentedTest {
         }
     }
 
+    @Test
+    fun plainWheelReachesMouseTrackingWithOrWithoutKeyboardAndCtrlOnlyZooms() {
+        mount(
+            phase = TerminalSessionPhase.OPEN,
+            behavior = TerminalBehavior(shortcutBarVisibility = TerminalShortcutBarVisibility.HIDE_WITH_PHYSICAL_KEYBOARD),
+            hardwareKeyboardAttached = true,
+        )
+        composeRule.onNodeWithTag("terminal_shortcut_bar").assertDoesNotExist()
+        // The mode and marker are published in the same asynchronous emulator snapshot.
+        terminal.writeInput("\u001B[?1000hhttps://wheel.test/".encodeToByteArray())
+        composeRule.waitUntil(5_000) { terminal.getUrls().isNotEmpty() }
+        composeRule.waitForIdle()
+        dispatchMouseWheel(1f)
+        composeRule.waitUntil(2_000) { sent.length >= 6 }
+        assertEquals("\u001B[M`", sent.substring(0, 4))
+        composeRule.runOnIdle { assertNull(sessionFontSizeSp) }
+
+        dispatchMouseWheel(1f, ctrlMeta)
+        composeRule.runOnIdle {
+            assertEquals(TerminalAppearance.DEFAULT_FONT_SIZE_SP + 1, sessionFontSizeSp)
+            hardwareKeyboardAttachedState = false
+        }
+        composeRule.onNodeWithTag("terminal_shortcut_bar").assertExists()
+        dispatchMouseWheel(-1f)
+        composeRule.waitUntil(2_000) { sent.length >= 12 }
+        assertEquals(12, sent.length)
+        assertEquals("\u001B[Ma", sent.substring(6, 10))
+    }
+
     private fun openChromeMenu() {
         composeRule.onNodeWithTag("terminal_immersive_toggle").performTouchInput { longClick() }
     }
@@ -478,7 +509,7 @@ class TerminalSessionScreenChromeInstrumentedTest {
                             defaultBackground = Color.Black,
                             onKeyboardInput = { sent.append(it.decodeToString()) },
                             onResize = { columns = it.columns },
-                        )
+                        ).also { terminal = it }
                     }
                     DisposableEffect(emulator) { onDispose(emulator::close) }
                     TerminalSessionScreen(

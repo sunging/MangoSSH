@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 // Modified by MangoSSH in 2026 to make pinch-to-zoom configurable and persist its font size.
-// Modified by MangoSSH in 2026 to forward swipes as mouse wheel reports while the remote tracks the mouse.
+// Modified by MangoSSH in 2026 to route swipes and mouse wheels to local history or remote mouse tracking.
 package org.connectbot.terminal
 
 import android.app.Activity
@@ -120,7 +120,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -150,6 +152,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -199,12 +202,38 @@ private const val CURSOR_BLINK_RATE_MS = 500L
  */
 private const val WAIT_FOR_SECOND_TOUCH_MS = 40L
 
-/**
- * Upper bound on wheel ticks forwarded to the remote program from a single
- * pointer event. A fast swipe still advances the internal step counter by its
- * full amount, so this only caps the burst rate, not the total.
- */
+/** Limit the number of input reports queued by one wheel or swipe event. */
 private const val MAX_REMOTE_SCROLL_STEPS_PER_EVENT = 8
+
+/**
+ * A wheel can scroll without any button going down. Observe it alongside the drag detector,
+ * after the host has had a chance to consume shortcuts such as Ctrl+wheel in the Initial pass.
+ */
+private suspend fun PointerInputScope.detectTerminalWheel(
+    screenState: TerminalScreenState,
+    onScroll: (TerminalSnapshot, Offset, Int) -> Unit,
+) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Main)
+            if (event.type != PointerEventType.Scroll) continue
+
+            val snapshot = screenState.snapshot
+            if (event.changes.any { it.isConsumed }) {
+                screenState.resetWheelRemainder()
+                continue
+            }
+            if (snapshot.alternateScreen && !snapshot.mouseTrackingActive) continue
+            val change = event.changes.firstOrNull { it.scrollDelta.y != 0f } ?: continue
+            val deltaY = change.scrollDelta.y
+            if (!deltaY.isFinite()) continue
+            change.consume()
+            // Compose reports wheel up as negative. Positive terminal steps show older content.
+            val steps = screenState.consumeWheelDelta(-deltaY)
+            if (steps != 0) onScroll(snapshot, change.position, steps)
+        }
+    }
+}
 
 /**
  * Text selection magnifier loupe size in dp.
@@ -1195,7 +1224,27 @@ internal fun TerminalWithAccessibility(
                 val touchSlopSquared =
                     viewConfiguration.touchSlop * viewConfiguration.touchSlop
                 var scrollJob: Job? = null
+                fun sendWheelSteps(snapshot: TerminalSnapshot, position: Offset, steps: Int) {
+                    if (snapshot.cols <= 0 || snapshot.rows <= 0) return
+                    val col = (position.x / baseCharWidth).toInt().coerceIn(0, snapshot.cols - 1)
+                    val row = (position.y / baseCharHeight).toInt().coerceIn(0, snapshot.rows - 1)
+                    val burst = steps.coerceIn(-MAX_REMOTE_SCROLL_STEPS_PER_EVENT, MAX_REMOTE_SCROLL_STEPS_PER_EVENT)
+                    repeat(abs(burst)) { terminalEmulator.sendMouseWheel(steps > 0, row, col) }
+                }
                 coroutineScope {
+                    // Register before the first event, which may itself be a wheel tick.
+                    launch(start = CoroutineStart.UNDISPATCHED) {
+                        detectTerminalWheel(screenState) { snapshot, position, steps ->
+                            scrollJob?.cancel()
+                            if (snapshot.mouseTrackingActive) {
+                                sendWheelSteps(snapshot, position, steps)
+                            } else {
+                                screenState.scrollBy(steps)
+                                val offset = screenState.scrollbackPosition * baseCharHeight
+                                scrollJob = launch { scrollOffset.snapTo(offset) }
+                            }
+                        }
+                    }
                     awaitEachGesture {
                         var gestureType: GestureType = GestureType.Undetermined
                         val down = awaitFirstDown(requireUnconsumed = true)
@@ -1397,6 +1446,7 @@ internal fun TerminalWithAccessibility(
                                     try {
                                         while (true) {
                                             val event = awaitPointerEvent(PointerEventPass.Main)
+                                            if (event.type == PointerEventType.Scroll) continue
                                             val change = event.changes.find { it.id == down.id } ?: break
                                             releaseTime = change.uptimeMillis
                                             if (!change.pressed) break
@@ -1495,6 +1545,8 @@ internal fun TerminalWithAccessibility(
                                 val event: PointerEvent =
                                     awaitPointerEvent(PointerEventPass.Main)
 
+                                // Leave wheel input to the separate listener, even while a button is down.
+                                if (event.type == PointerEventType.Scroll) continue
                                 // Use the same pointer that started the gesture for consistency
                                 val primaryChange = event.changes.find { it.id == primaryPointerId }
                                 val change = primaryChange ?: event.changes.first()
@@ -1585,18 +1637,7 @@ internal fun TerminalWithAccessibility(
                                             val totalSteps = (panAccumulator.y / baseCharHeight).toInt()
                                             val delta = totalSteps - emittedRemoteScrollSteps
                                             if (delta != 0) {
-                                                val scrollUp = delta > 0
-                                                val burst = min(
-                                                    abs(delta),
-                                                    MAX_REMOTE_SCROLL_STEPS_PER_EVENT,
-                                                )
-                                                val col = (change.position.x / baseCharWidth).toInt()
-                                                    .coerceIn(0, snapshot.cols - 1)
-                                                val row = (change.position.y / baseCharHeight).toInt()
-                                                    .coerceIn(0, snapshot.rows - 1)
-                                                repeat(burst) {
-                                                    terminalEmulator.sendMouseWheel(scrollUp, row, col)
-                                                }
+                                                sendWheelSteps(snapshot, change.position, delta)
                                                 emittedRemoteScrollSteps += delta
                                             }
                                         } else if (!snapshot.alternateScreen) {
@@ -1659,6 +1700,7 @@ internal fun TerminalWithAccessibility(
 
                                 while (true) {
                                     val event = awaitPointerEvent()
+                                    if (event.type == PointerEventType.Scroll) continue
                                     if (event.changes.any { it.isConsumed }) return@awaitEachGesture
                                     if (event.changes.all { !it.pressed }) break
 

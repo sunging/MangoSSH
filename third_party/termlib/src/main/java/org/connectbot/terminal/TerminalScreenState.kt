@@ -79,6 +79,26 @@ internal class TerminalScreenState(
     var scrollbackPosition by mutableStateOf(0)
         private set
 
+    private var wheelRemainder = 0f
+
+    /** Accumulate fractional lines locally and whole mouse ticks for a tracking application. */
+    internal fun consumeWheelDelta(ticks: Float): Int {
+        val amount = if (snapshot.mouseTrackingActive) {
+            wheelRemainder + ticks
+        } else {
+            // Discard overscroll, including partial lines, so reversing at an edge responds immediately.
+            (wheelRemainder + ticks * HISTORY_LINES_PER_WHEEL_TICK)
+                .coerceIn(-scrollbackPosition.toFloat(), (snapshot.scrollback.size - scrollbackPosition).toFloat())
+        }
+        wheelRemainder = amount % 1f
+        return amount.toInt()
+    }
+
+    /** Never carry partial input through host shortcuts or terminal mode changes. */
+    internal fun resetWheelRemainder() {
+        wheelRemainder = 0f
+    }
+
     /**
      * Total number of lines (scrollback + visible screen).
      */
@@ -394,6 +414,11 @@ internal class TerminalScreenState(
     internal fun updateSnapshot(newSnapshot: TerminalSnapshot) {
         val oldScrollbackSize = snapshot.scrollback.size
         val newScrollbackSize = newSnapshot.scrollback.size
+        if (snapshot.alternateScreen != newSnapshot.alternateScreen ||
+            snapshot.mouseTrackingActive != newSnapshot.mouseTrackingActive
+        ) {
+            resetWheelRemainder()
+        }
         onSnapshotChanged?.invoke(snapshot, newSnapshot)
         snapshot = newSnapshot
         if (scrollbackPosition != 0) {
@@ -404,6 +429,7 @@ internal class TerminalScreenState(
 }
 
 private const val MAX_URL_CONTINUATION_ROWS = 6
+private const val HISTORY_LINES_PER_WHEEL_TICK = 3
 
 /**
  * Remember a TerminalScreenState that observes the given TerminalEmulator.
