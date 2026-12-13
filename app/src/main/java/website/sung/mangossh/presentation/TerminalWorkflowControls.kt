@@ -22,17 +22,23 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.KeyboardDoubleArrowDown
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material.icons.outlined.VerticalAlignBottom
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -42,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
@@ -80,7 +87,7 @@ internal fun TerminalWorkflowMenuItems(
     )
     DropdownMenuItem(
         text = { Text(stringResource(R.string.terminal_live_bottom)) },
-        leadingIcon = { Icon(Icons.Outlined.VerticalAlignBottom, null) },
+        leadingIcon = { Icon(Icons.Outlined.KeyboardDoubleArrowDown, null) },
         onClick = { dismiss(); onBottom() },
         modifier = Modifier.testTag(prefix + "_bottom"),
     )
@@ -162,20 +169,55 @@ internal fun TerminalFindBar(search: TerminalSearchState, onBottom: () -> Unit, 
                 )
             }
         }
-        IconButton(onClick = search::previous, enabled = search.count > 0, modifier = Modifier.testTag("terminal_find_previous")) {
-            Icon(Icons.Outlined.KeyboardArrowUp, stringResource(R.string.terminal_find_previous))
-        }
-        IconButton(onClick = search::next, enabled = search.count > 0, modifier = Modifier.testTag("terminal_find_next")) {
-            Icon(Icons.Outlined.KeyboardArrowDown, stringResource(R.string.terminal_find_next))
-        }
-        IconButton(onClick = onBottom, modifier = Modifier.testTag("terminal_find_bottom")) {
-            Icon(Icons.Outlined.VerticalAlignBottom, stringResource(R.string.terminal_live_bottom))
-        }
-        IconButton(onClick = onClose, modifier = Modifier.testTag("terminal_find_close")) {
-            Icon(Icons.Outlined.Close, stringResource(R.string.terminal_find_close))
-        }
+        TerminalFindIconButton(
+            icon = Icons.Outlined.KeyboardArrowUp,
+            label = stringResource(R.string.terminal_find_previous),
+            onClick = search::previous,
+            enabled = search.count > 0,
+            modifier = Modifier.testTag("terminal_find_previous"),
+        )
+        TerminalFindIconButton(
+            icon = Icons.Outlined.KeyboardArrowDown,
+            label = stringResource(R.string.terminal_find_next),
+            onClick = search::next,
+            enabled = search.count > 0,
+            modifier = Modifier.testTag("terminal_find_next"),
+        )
+        TerminalFindIconButton(
+            icon = Icons.Outlined.KeyboardDoubleArrowDown,
+            label = stringResource(R.string.terminal_live_bottom),
+            onClick = onBottom,
+            modifier = Modifier.testTag("terminal_find_bottom"),
+        )
+        TerminalFindIconButton(
+            icon = Icons.Outlined.Close,
+            label = stringResource(R.string.terminal_find_close),
+            onClick = onClose,
+            modifier = Modifier.testTag("terminal_find_close"),
+        )
     }
     LaunchedEffect(focus) { focus.requestFocus() }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TerminalFindIconButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = rememberTooltipState(),
+        focusable = false,
+    ) {
+        IconButton(onClick = onClick, enabled = enabled, modifier = modifier) {
+            Icon(icon, label)
+        }
+    }
 }
 
 @Composable
