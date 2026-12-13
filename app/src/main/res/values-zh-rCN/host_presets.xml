@@ -17,4 +17,8 @@
     <string name="host_preset_editor_hint">Esc、Tab、Home、End、翻页键和 Ctrl+F。</string>
     <string name="host_preset_shell">交互式命令行</string>
     <string name="host_preset_shell_hint">用 Ctrl+R 搜索历史，用 Ctrl+C 中断，用 Ctrl+A 和 Ctrl+E 在行首行尾间移动。</string>
+    <string name="session_preset_hint">仅对当前会话生效。</string>
+    <string name="session_preset_host">跟随主机设置</string>
+    <string name="session_preset_current">当前预设：%1$s</string>
+    <string name="session_preset_apply">应用</string>
 </resources>

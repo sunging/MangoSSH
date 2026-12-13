@@ -7,7 +7,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import website.sung.mangossh.domain.ConnectionProtocol
+import website.sung.mangossh.domain.HostShortcutPreset
 import website.sung.mangossh.domain.TerminalBehavior
+import website.sung.mangossh.session.EndedTerminalRecord
+import website.sung.mangossh.session.SessionEndReason
 import website.sung.mangossh.domain.TerminalLocalAction
 import website.sung.mangossh.session.SessionKind
 import website.sung.mangossh.session.TerminalSessionPhase
@@ -32,6 +35,30 @@ class TerminalWorkflowTest {
         assertTrue(ended.expanded.isEmpty())
         assertEquals(listOf("b", "a"), ended.recent)
         assertEquals(listOf("a", "unseen"), ended.alternatives("b", sessions.filterNot { it.id == "c" }).map { it.id })
+    }
+
+    @Test
+    fun sessionPresetsStayIndependentAndOnlyFollowRetainedReconnects() {
+        val a = session("a")
+        val b = session("b")
+        val both = TerminalVisits().withPreset(a.id, HostShortcutPreset.EDITOR)
+            .withPreset(b.id, HostShortcutPreset.GLOBAL).visit(a.id).visit(b.id)
+        assertEquals(HostShortcutPreset.GLOBAL, both.presetOverrides[b.id])
+        assertNull(both.withPreset(b.id, null).presetOverrides[b.id])
+        val lost = EndedTerminalRecord(a, SessionEndReason.CONNECTION_LOST, null)
+        val failed = lost.copy(reason = SessionEndReason.CONNECTION_FAILED)
+        val closed = lost.copy(reason = SessionEndReason.USER_REQUEST)
+        for (record in listOf(lost, failed)) {
+            val history = both.forget(a.id).retainPresets(listOf(b), listOf(record))
+            assertEquals(HostShortcutPreset.EDITOR, history.presetOverrides[a.id])
+            assertNull(history.presetOverrides[session("fresh").id])
+            val retry = history.withPreset("retry", history.presetOverrides[a.id])
+                .retainPresets(listOf(b, session("retry")), emptyList())
+            assertEquals(mapOf("retry" to HostShortcutPreset.EDITOR, b.id to HostShortcutPreset.GLOBAL),
+                retry.presetOverrides)
+        }
+        assertNull(both.retainPresets(listOf(a, b), listOf(closed)).presetOverrides[a.id])
+        assertTrue(both.retainPresets(emptyList(), emptyList()).presetOverrides.isEmpty())
     }
 
     @Test

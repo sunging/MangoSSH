@@ -1,7 +1,10 @@
 package website.sung.mangossh.presentation
 
 import android.view.KeyEvent
+import website.sung.mangossh.domain.HostShortcutPreset
 import website.sung.mangossh.domain.TerminalLocalAction
+import website.sung.mangossh.session.EndedTerminalRecord
+import website.sung.mangossh.session.SessionEndReason
 import website.sung.mangossh.session.SessionKind
 import website.sung.mangossh.session.TerminalSessionPhase
 import website.sung.mangossh.session.TerminalSessionState
@@ -14,10 +17,26 @@ internal fun TerminalSessionState.canSwitchToTerminal(): Boolean =
 internal data class TerminalVisits(
     val recent: List<String> = emptyList(),
     val expanded: Set<String> = emptySet(),
+    val presetOverrides: Map<String, HostShortcutPreset> = emptyMap(),
 ) {
     fun visit(id: String) = copy(recent = listOf(id) + (recent - id))
 
     fun forget(id: String) = copy(recent = recent - id, expanded = expanded - id)
+
+    /** An absent override follows the host, whereas GLOBAL explicitly bypasses the host default. */
+    fun withPreset(id: String, preset: HostShortcutPreset?) = copy(
+        presetOverrides = if (preset == null) presetOverrides - id else presetOverrides + (id to preset),
+    )
+
+    /** A dropped terminal can be reconnected from history. Explicit closes must forget the preset. */
+    fun retainPresets(live: List<TerminalSessionState>, ended: List<EndedTerminalRecord>): TerminalVisits {
+        if (presetOverrides.isEmpty()) return this
+        return copy(presetOverrides = presetOverrides.filterKeys { id ->
+            val record = ended.firstOrNull { it.session.id == id }
+            if (record != null) record.reason != SessionEndReason.USER_REQUEST
+            else live.any { it.id == id && it.kind == SessionKind.TERMINAL }
+        })
+    }
 
     fun expand(id: String, show: Boolean) = copy(expanded = if (show) expanded + id else expanded - id)
 

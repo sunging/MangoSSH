@@ -17,4 +17,8 @@
     <string name="host_preset_editor_hint">Esc, Tab, Home, End, page keys and Ctrl+F.</string>
     <string name="host_preset_shell">Interactive shell</string>
     <string name="host_preset_shell_hint">History search, interrupt and line editing with Ctrl+R, Ctrl+C, Ctrl+A and Ctrl+E.</string>
+    <string name="session_preset_hint">Applies only to this session.</string>
+    <string name="session_preset_host">Follow host settings</string>
+    <string name="session_preset_current">Current preset: %1$s</string>
+    <string name="session_preset_apply">Apply</string>
 </resources>

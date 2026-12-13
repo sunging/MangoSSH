@@ -265,11 +265,13 @@ class MangoSshViewModel @JvmOverloads constructor(
         }
         // Return to the same tmux workspace, even one picked after connecting. Workspaces and
         // startup snippets are exclusive, so no snippet is replayed into a reattached session.
+        val preset = _terminalVisits.value.presetOverrides[sessionId]
+            .takeUnless { ended.reason == SessionEndReason.USER_REQUEST }
         return connect(when {
             ended.workspace != null -> profile.copy(workspace = ended.workspace, startupSnippetId = null)
             allowStartupSnippet -> profile
             else -> profile.copy(startupSnippetId = null)
-        })
+        }, preset)
     }
     private val _terminalVisits = MutableStateFlow(TerminalVisits())
     internal val terminalVisits = _terminalVisits.asStateFlow()
@@ -278,6 +280,13 @@ class MangoSshViewModel @JvmOverloads constructor(
     internal fun expandTerminalRows(id: String, expanded: Boolean) {
         if (sessions.value.any { it.id == id && it.canSwitchToTerminal() }) {
             _terminalVisits.update { it.expand(id, expanded) }
+        }
+    }
+
+    /** A null override resumes tracking this host's device-local default. */
+    internal fun setSessionPreset(id: String, preset: HostShortcutPreset?) {
+        if (sessions.value.any { it.id == id && it.canSwitchToTerminal() }) {
+            _terminalVisits.update { it.withPreset(id, preset) }
         }
     }
 
@@ -550,6 +559,12 @@ class MangoSshViewModel @JvmOverloads constructor(
                 clearSessionTerminalFontSize(event.sessionId)
             }
         }
+        viewModelScope.launch {
+            // Read both current snapshots together. A disconnect enters history before leaving the live list.
+            combine(sessions, endedTerminals) { _, _ -> Unit }.collect {
+                _terminalVisits.update { it.retainPresets(sessions.value, endedTerminals.value) }
+            }
+        }
         viewModelScope.launch { updateManager.initializeAfterUnlock(appLocked) }
     }
 
@@ -560,12 +575,24 @@ class MangoSshViewModel @JvmOverloads constructor(
     }
 
     /** The originating editor owns completion, including delayed reauthentication. */
-    fun saveHost(draft: ConnectionProfileDraft, operation: EditorSaveOperation = EditorSaveOperation()) {
+    internal fun saveHost(draft: ConnectionProfileDraft, preset: HostShortcutPreset, operation: EditorSaveOperation) {
         if (!operation.begin()) return
         fun persist() {
             if (!operation.pending) return
             if (!draft.isValid()) { operation.finish(uiText(R.string.vault_invalid)); return }
-            viewModelScope.launch { operation.finish(mutationError(vault.upsertProfile(draft.toProfile()))) }
+            val access = runtime.accessState
+            val generation = access.generation
+            viewModelScope.launch {
+                val profile = draft.toProfile()
+                val result = vault.upsertProfile(profile)
+                if (result.isSuccess) {
+                    terminalShortcutStore.setPreset(profile.id, preset) {
+                        !access.locked.value && access.generation == generation &&
+                            vault.snapshot.value.profiles.any { it.id == profile.id }
+                    }
+                }
+                operation.finish(mutationError(result))
+            }
         }
         if (authorizeSensitive(vault.snapshot.value.profiles.firstOrNull { it.id == draft.id }?.requireReauthentication,
                 onCancelled = operation::cancel) { persist() }) persist()
@@ -635,16 +662,8 @@ class MangoSshViewModel @JvmOverloads constructor(
         }
     }
 
-    internal fun setHostPreset(id: String, preset: HostShortcutPreset) {
-        val access = runtime.accessState
-        if (access.locked.value) return
-        val generation = access.generation
-        viewModelScope.launch {
-            terminalShortcutStore.setPreset(id, preset) {
-                !access.locked.value && access.generation == generation && vault.snapshot.value.profiles.any { it.id == id }
-            }
-        }
-    }
+    /** Seed the editor from the store even if its observable map is still loading. */
+    internal suspend fun hostPresetForEditor(id: String) = terminalShortcutStore.presetFor(id)
 
     fun setHostSortMode(mode: HostSortMode) {
         hostListPreferencesStore.setSortMode(mode)
@@ -675,10 +694,16 @@ class MangoSshViewModel @JvmOverloads constructor(
     }
 
     /** Starts the selected SSH or Mosh profile and returns its ephemeral session identifier. */
-    fun connect(profile: ConnectionProfile): String? {
-        if (!authorizeSensitive(profile.requireReauthentication) { connect(profile)?.let { _sessionNavigationRequest.value = SessionNavigationRequest.OpenSession(it) } }) return null
+    fun connect(profile: ConnectionProfile): String? = connect(profile, null)
+
+    private fun connect(profile: ConnectionProfile, preset: HostShortcutPreset?): String? {
+        if (!authorizeSensitive(profile.requireReauthentication) {
+                connect(profile, preset)?.let { _sessionNavigationRequest.value = SessionNavigationRequest.OpenSession(it) }
+            }) return null
         viewModelScope.launch { vault.recordProfileConnection(profile.id, System.currentTimeMillis()) }
-        return sessionController.connect(profile)
+        val id = sessionController.connect(profile)
+        if (preset != null) _terminalVisits.update { it.withPreset(id, preset) }
+        return id
     }
 
     fun disconnect(sessionId: String) {

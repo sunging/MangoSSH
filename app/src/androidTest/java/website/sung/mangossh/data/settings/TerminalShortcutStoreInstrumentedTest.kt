@@ -72,10 +72,12 @@ class TerminalShortcutStoreInstrumentedTest {
                 assertTrue(preferences.all.keys.none { it.contains(a) || it.contains(b) })
                 val reopened = TerminalShortcutStore(context)
                 assertEquals(custom, reopened.config.value)
+                assertEquals(HostShortcutPreset.SHELL, reopened.presetFor(a))
                 assertEquals(mapOf(a to HostShortcutPreset.SHELL, b to HostShortcutPreset.EDITOR), reopened.presetsFor(ids).first())
                 assertTrue(reopened.presetsFor(flowOf(emptyList())).first().isEmpty())
                 reopened.removeProfile(a)
                 reopened.setPreset(a, HostShortcutPreset.EDITOR) { false }
+                assertEquals(HostShortcutPreset.GLOBAL, reopened.presetFor(a))
                 assertEquals(mapOf(b to HostShortcutPreset.EDITOR), reopened.presetsFor(ids).first())
                 reopened.setPreset(b, HostShortcutPreset.GLOBAL)
                 assertTrue(reopened.presetsFor(ids).first().isEmpty())

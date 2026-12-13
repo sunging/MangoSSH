@@ -79,6 +79,14 @@ class TerminalShortcutStore(context: Context) {
             }
         }
 
+    /** Read a single host without waiting for a list subscription or pruning any other host. */
+    internal suspend fun presetFor(id: String): HostShortcutPreset = withContext(Dispatchers.IO) {
+        presetMutex.withLock {
+            val value = preferences.all[presetKey(id)]
+            HostShortcutPreset.entries.firstOrNull { it.name == value } ?: HostShortcutPreset.GLOBAL
+        }
+    }
+
     /** A delayed callback must not resurrect the override of a profile removed while it waited. */
     internal suspend fun setPreset(id: String, preset: HostShortcutPreset, allowed: () -> Boolean = { true }) =
         withContext(Dispatchers.IO) {

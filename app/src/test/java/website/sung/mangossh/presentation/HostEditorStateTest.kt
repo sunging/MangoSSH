@@ -17,6 +17,23 @@ class HostEditorStateTest {
         assertEquals(source.copy(label = "changed"), HostEditorDraft.from(source).copy(label = "changed").toProfileDraft().toProfile())
     }
 
+    @Test fun devicePresetAffectsDiscardChecksWithoutChangingTheVaultProfile() {
+        val source = host()
+        val controller = HostEditorController(HostEditorDraft.from(source))
+        assertEquals(HostShortcutPreset.GLOBAL, controller.draft.shortcutPreset)
+        controller.draft = controller.draft.copy(shortcutPreset = HostShortcutPreset.EDITOR)
+        assertEquals(source, controller.draft.toProfileDraft().toProfile())
+        controller.back { fail("A preset change must offer to discard") }
+        assertTrue(controller.confirmDiscard)
+
+        controller.confirmDiscard = false
+        controller.draft = controller.draft.copy(shortcutPreset = HostShortcutPreset.GLOBAL)
+        var dismissed = false
+        controller.back { dismissed = true }
+        assertTrue(dismissed)
+        assertFalse(controller.confirmDiscard)
+    }
+
     @Test fun hiddenMissingReferencesIdentifyTheirOwnPages() {
         val draft = HostEditorDraft.from(host()).copy(authentication = AuthenticationMethod.AUTOMATIC, authenticationId = "missing",
             jumpIds = listOf("missing"), startupSnippetId = "missing", agentPolicy = HostAgentPolicy(listOf("missing")), overrides = HostConnectionOverrides(1))

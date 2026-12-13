@@ -83,6 +83,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -321,7 +322,6 @@ fun MangoSshApp(
     val hostQuery by viewModel.hostQuery.collectAsStateWithLifecycle()
     val hostSortMode by viewModel.hostSortMode.collectAsStateWithLifecycle()
     val favoritesOnly by viewModel.favoritesOnly.collectAsStateWithLifecycle()
-    val hostPresets by viewModel.hostPresets.collectAsStateWithLifecycle()
     val hostsReorderable by viewModel.hostsReorderable.collectAsStateWithLifecycle()
     val keys by viewModel.keys.collectAsStateWithLifecycle()
     val authentications by viewModel.authentications.collectAsStateWithLifecycle()
@@ -615,9 +615,7 @@ fun MangoSshApp(
                                 onBrowseHostFiles = viewModel::openRemoteBrowserForProfile,
                                 hosts = visibleHosts,
                                 favoritesOnly = favoritesOnly,
-                                presets = hostPresets,
                                 onSetFavorite = viewModel::setHostFavorite,
-                                onSetPreset = viewModel::setHostPreset,
                                 hasAnyHost = hosts.isNotEmpty(),
                                 reorderable = hostsReorderable,
                                 sessions = sessions,
@@ -711,7 +709,12 @@ fun MangoSshApp(
 
     if (showHostEditor && (editingHostId == null || hosts.any { it.id == editingHostId })) {
         val connectionPreferences by viewModel.connectionPreferences.collectAsStateWithLifecycle()
-        HostEditorDialog(
+        val id = editingHostId
+        val initialPreset = produceState<HostShortcutPreset?>(null, id) {
+            value = id?.let { viewModel.hostPresetForEditor(it) } ?: HostShortcutPreset.GLOBAL
+        }.value
+        if (initialPreset != null) HostEditorDialog(
+            initialPreset = initialPreset,
             hosts = hosts,
             defaults = connectionPreferences,
             initialHost = hosts.firstOrNull { it.id == editingHostId },
@@ -777,8 +780,8 @@ private fun ActiveTerminalContent(
     val terminalBehavior by viewModel.terminalBehavior.collectAsStateWithLifecycle()
     val terminalShortcutConfig by viewModel.terminalShortcuts.collectAsStateWithLifecycle()
     val presets by viewModel.hostPresets.collectAsStateWithLifecycle()
-    val preset = presets[activeSession.profileId] ?: HostShortcutPreset.GLOBAL
-    val sessionShortcuts = remember(terminalShortcutConfig, preset) { preset.applyTo(terminalShortcutConfig) }
+    val hostPreset = if (QuickConnectIdentity.isTemporary(activeSession.profileId)) null
+        else presets[activeSession.profileId] ?: HostShortcutPreset.GLOBAL
     var showDiagnostics by remember(activeSession.id) { mutableStateOf(false) }
     var showWorkspaces by remember(activeSession.id) { mutableStateOf(false) }
     if (showDiagnostics) ConnectionDiagnosticsDialog({ viewModel.diagnostics(activeSession.id) }) { showDiagnostics = false }
@@ -860,7 +863,10 @@ private fun ActiveTerminalContent(
             terminalEmulator = terminalEmulator,
             appearance = terminalAppearance,
             behavior = terminalBehavior,
-            shortcutConfig = sessionShortcuts,
+            shortcutConfig = terminalShortcutConfig,
+            hostPreset = hostPreset,
+            sessionPreset = visits.presetOverrides[activeSession.id],
+            onSessionPresetChange = { viewModel.setSessionPreset(activeSession.id, it) },
             clipboardCopies = viewModel.terminalClipboardCopies,
             pasteGeneration = inputGeneration,
             resourceState = resourceStates[activeSession.id] ?: website.sung.mangossh.session.ServerResourceState(),

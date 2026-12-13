@@ -289,11 +289,18 @@ Use **Settings › Keys & shortcuts › Local keyboard shortcuts** to assign
 Ctrl+Shift+letter combinations. They start disabled. Ctrl+Shift+V stays
 available for paste, and unassigned combinations retain their usual behavior.
 
-From a host card's menu, open **Shortcut bar preset** to follow your global
+Choose **Edit** on a host card, then **Shortcut bar preset**. Follow your global
 custom keys or select **Standard terminal**, **Text editor** or **Interactive
-shell**. The override stays on this device and preserves global row and
-visibility settings. Removing a host, including by replacing the vault with a
-backup that omits the host, clears its local preset. In **Auto**, the bar folds
+shell**. Save the host to apply its default on this device. Removing the host,
+including by replacing the vault with a backup that omits it, clears its preset.
+
+In a terminal, choose **More › Shortcut bar preset** and tap **Apply** to change
+only that session. **Follow host settings** resumes the saved default.
+**Follow global settings** bypasses it and is the default for quick connections.
+A reconnect after a dropped connection keeps the session choice. Disconnecting
+or starting another session leaves the new session on its default.
+
+Presets leave row count and visibility unchanged. In **Auto**, the bar folds
 to one row when two rows
 would leave fewer than 12 terminal lines. **Keep two rows for this session**
 temporarily overrides that choice. Use **Resume automatic layout** to undo it.

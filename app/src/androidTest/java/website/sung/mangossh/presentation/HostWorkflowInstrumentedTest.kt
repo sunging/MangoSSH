@@ -99,11 +99,10 @@ class HostWorkflowInstrumentedTest {
         compose.runOnIdle { assertTrue(submissions.isEmpty()) }
     }
 
-    @Test fun favoriteMenuAndPresetDoNotConnectAndRemovingLastFavoriteLeavesAnExit() {
+    @Test fun favoriteMenuDoesNotConnectAndRemovingLastFavoriteLeavesAnExit() {
         var host by mutableStateOf(ConnectionProfile(label = UUID.randomUUID().toString(),
             hostname = UUID.randomUUID().toString() + ".invalid", username = UUID.randomUUID().toString()))
         var favorites by mutableStateOf(false)
-        var preset by mutableStateOf(HostShortcutPreset.GLOBAL)
         compose.setContent {
             MaterialTheme {
                 Column(Modifier.width(320.dp)) {
@@ -115,9 +114,8 @@ class HostWorkflowInstrumentedTest {
                         onEditHost = {}, onRemoveHost = {}, onConnectHost = { error("Unexpected connection") },
                         onBrowseHostFiles = {}, onOpenSession = {}, onDisconnectSession = {},
                         onReorderHosts = { error("Unexpected reorder") }, onMoveHost = { _, _ -> }, onMoveHostToTop = {},
-                        favoritesOnly = favorites, presets = mapOf(host.id to preset),
+                        favoritesOnly = favorites,
                         onSetFavorite = { id, value -> check(id == host.id); host = host.copy(favorite = value) },
-                        onSetPreset = { id, value -> check(id == host.id); preset = value },
                     )
                 }
             }
@@ -145,11 +143,8 @@ class HostWorkflowInstrumentedTest {
         compose.onNodeWithText(text(R.string.host_favorites_only)).performClick()
         openMenu()
         compose.onNodeWithText(text(R.string.common_move_down)).assertDoesNotExist()
-        compose.onNodeWithText(text(R.string.host_shortcut_preset)).performClick()
-        compose.onNodeWithTag("host-preset-EDITOR").performScrollTo().performClick()
-        compose.onNodeWithText(text(R.string.common_save)).performClick()
-        compose.runOnIdle { assertEquals(HostShortcutPreset.EDITOR, preset) }
-        openMenu()
+        compose.onNodeWithText(text(R.string.host_shortcut_preset)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.common_edit)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.host_unstar)).performClick()
         compose.onNodeWithText(text(R.string.host_favorites_empty)).assertIsDisplayed()
         compose.onNodeWithTag("host-clear-favorites-filter").performClick()

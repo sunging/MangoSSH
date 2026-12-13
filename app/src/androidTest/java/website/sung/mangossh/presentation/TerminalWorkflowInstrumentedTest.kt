@@ -12,6 +12,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -36,6 +37,7 @@ import org.junit.Rule
 import org.junit.Test
 import website.sung.mangossh.R
 import website.sung.mangossh.domain.ConnectionProtocol
+import website.sung.mangossh.domain.HostShortcutPreset
 import website.sung.mangossh.domain.TerminalAppearance
 import website.sung.mangossh.domain.TerminalBehavior
 import website.sung.mangossh.domain.TerminalLocalAction
@@ -54,6 +56,49 @@ class TerminalWorkflowInstrumentedTest {
     private var zoom by mutableStateOf<Int?>(null)
     private var expanded by mutableStateOf(false)
     private val selected = mutableListOf<String>()
+    private var sessionPreset by mutableStateOf<HostShortcutPreset?>(null)
+
+    @Test
+    fun presetsApplyImmediatelyAndCanReturnToTheHostOrBypassIt() {
+        mount(TerminalSessionPhase.OPEN, hostPreset = HostShortcutPreset.EDITOR)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val apply = compose.onNodeWithText(context.getString(R.string.session_preset_apply))
+        val editor = compose.onNodeWithTag("terminal_shortcut_button_preset-ESCAPE")
+        val shell = compose.onNodeWithTag("terminal_shortcut_button_preset-ctrl-R")
+        editor.assertExists()
+        menu("shortcut_preset")
+        compose.onNodeWithTag("host-preset-HOST").assertIsSelected()
+        compose.onNodeWithTag("host-preset-SHELL").performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.common_cancel)).performClick()
+        editor.assertExists()
+        menu("shortcut_preset")
+        compose.onNodeWithTag("host-preset-SHELL").performScrollTo().performClick()
+        apply.performClick()
+        shell.assertExists()
+        menu("shortcut_preset")
+        compose.onNodeWithTag("host-preset-GLOBAL").performScrollTo().performClick()
+        apply.performClick()
+        compose.runOnIdle { assertEquals(HostShortcutPreset.GLOBAL, sessionPreset) }
+        shell.assertDoesNotExist()
+        editor.assertDoesNotExist()
+        menu("shortcut_preset")
+        compose.onNodeWithTag("host-preset-HOST").performScrollTo().performClick()
+        apply.performClick()
+        editor.assertExists()
+        compose.runOnIdle { assertEquals(null, sessionPreset); assertTrue(sent.isEmpty()) }
+    }
+
+    @Test
+    fun temporaryConnectionsOfferTheGlobalLayoutAndBuiltInsWithoutAHostDefault() {
+        mount(TerminalSessionPhase.OPEN)
+        menu("shortcut_preset")
+        compose.onNodeWithTag("host-preset-HOST").assertDoesNotExist()
+        compose.onNodeWithTag("host-preset-GLOBAL").assertIsSelected()
+        compose.onNodeWithTag("host-preset-EDITOR").performScrollTo().performClick()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        compose.onNodeWithText(context.getString(R.string.session_preset_apply)).performClick()
+        compose.onNodeWithTag("terminal_shortcut_button_preset-ESCAPE").assertExists()
+    }
 
     @Test
     fun openingFindPreservesAnAlreadyWrappedLiveMatchThroughToolbarAndEditorResizes() {
@@ -174,7 +219,7 @@ class TerminalWorkflowInstrumentedTest {
         assertEquals(bar.layoutInfo.density.expectedShortcutHeightPx(rows), bar.size.height)
     }
 
-    private fun mount(phase: TerminalSessionPhase, automatic: Boolean = false) {
+    private fun mount(phase: TerminalSessionPhase, automatic: Boolean = false, hostPreset: HostShortcutPreset? = null) {
         val current = TerminalSessionState(
             "current", "fixture", "Current", "example.invalid", ConnectionProtocol.SSH, phase,
         )
@@ -205,6 +250,9 @@ class TerminalWorkflowInstrumentedTest {
                     onSwitchSession = { selected.add(it) },
                     expandedRows = expanded,
                     onExpandedRowsChange = { expanded = it },
+                    hostPreset = hostPreset,
+                    sessionPreset = sessionPreset,
+                    onSessionPresetChange = { sessionPreset = it },
                 )
             }
         }

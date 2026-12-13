@@ -22,7 +22,6 @@ import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Search
@@ -55,7 +54,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import website.sung.mangossh.R
 import website.sung.mangossh.data.vault.VaultStatus
-import website.sung.mangossh.domain.HostShortcutPreset
 import website.sung.mangossh.domain.ConnectionProfile
 import website.sung.mangossh.session.SessionKind
 import website.sung.mangossh.session.TerminalSessionPhase
@@ -87,9 +85,7 @@ internal fun HostsScreen(
     endedTerminals: List<website.sung.mangossh.session.EndedTerminalRecord> = emptyList(),
     onClearEnded: () -> Unit = {},
     favoritesOnly: Boolean = false,
-    presets: Map<String, HostShortcutPreset> = emptyMap(),
     onSetFavorite: (String, Boolean) -> Unit = { _, _ -> },
-    onSetPreset: (String, HostShortcutPreset) -> Unit = { _, _ -> },
     sessionAttention: Map<String, website.sung.mangossh.session.SessionAttention> = emptyMap(),
 ) {
     // Transfer-only and forwarding-only connections have no shell to open,
@@ -189,9 +185,7 @@ internal fun HostsScreen(
                 } else {
                     Modifier
                 },
-                preset = presets[host.id] ?: HostShortcutPreset.GLOBAL,
                 onSetFavorite = { onSetFavorite(host.id, it) },
-                onSetPreset = { onSetPreset(host.id, it) },
                 onConnect = { onConnectHost(host) },
                 onEdit = { onEditHost(host) },
                 onRemove = { onRemoveHost(host.id) },
@@ -314,9 +308,7 @@ private fun HostCard(
     reorderable: Boolean,
     isFirst: Boolean,
     isLast: Boolean,
-    preset: HostShortcutPreset,
     onSetFavorite: (Boolean) -> Unit,
-    onSetPreset: (HostShortcutPreset) -> Unit,
     onConnect: () -> Unit,
     onEdit: () -> Unit,
     onRemove: () -> Unit,
@@ -326,10 +318,6 @@ private fun HostCard(
     onMoveToTop: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var choosingPreset by remember(host.id) { mutableStateOf(false) }
-    if (choosingPreset) HostPresetDialog(host.label, preset,
-        onChoose = { choosingPreset = false; onSetPreset(it) },
-        onDismiss = { choosingPreset = false })
     var menuExpanded by remember { mutableStateOf(false) }
     Card(
         onClick = onConnect,
@@ -412,11 +400,6 @@ private fun HostCard(
                         text = { Text(stringResource(R.string.common_edit)) },
                         leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
                         onClick = { menuExpanded = false; onEdit() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.host_shortcut_preset)) },
-                        leadingIcon = { Icon(Icons.Outlined.Keyboard, contentDescription = null) },
-                        onClick = { menuExpanded = false; choosingPreset = true },
                     )
                     if (reorderable) {
                         DropdownMenuItem(

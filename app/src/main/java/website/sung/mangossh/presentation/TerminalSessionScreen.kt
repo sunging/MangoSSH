@@ -130,6 +130,7 @@ import website.sung.mangossh.session.TerminalClipboardCopy
 import website.sung.mangossh.session.TerminalSessionPhase
 import website.sung.mangossh.session.TerminalSessionState
 import website.sung.mangossh.session.ServerResourceState
+import website.sung.mangossh.domain.HostShortcutPreset
 import website.sung.mangossh.domain.TerminalAppearance
 import website.sung.mangossh.domain.TerminalBehavior
 import website.sung.mangossh.domain.TerminalFont
@@ -149,7 +150,7 @@ import website.sung.mangossh.ui.theme.terminalChromeColorScheme
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
-fun TerminalSessionScreen(
+internal fun TerminalSessionScreen(
     session: TerminalSessionState,
     terminalEmulator: TerminalEmulator,
     appearance: TerminalAppearance,
@@ -173,6 +174,9 @@ fun TerminalSessionScreen(
     expandedRows: Boolean = false,
     onExpandedRowsChange: (Boolean) -> Unit = {},
     hardwareKeyboardAttached: Boolean = LocalConfiguration.current.hasHardwareKeyboardAttached(),
+    hostPreset: HostShortcutPreset? = null,
+    sessionPreset: HostShortcutPreset? = null,
+    onSessionPresetChange: ((HostShortcutPreset?) -> Unit)? = null,
 ) {
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
@@ -232,6 +236,9 @@ fun TerminalSessionScreen(
     LaunchedEffect(recentSessions.isEmpty()) {
         if (recentSessions.isEmpty()) showRecent = false
     }
+    val preset = sessionPreset ?: hostPreset ?: HostShortcutPreset.GLOBAL
+    val sessionShortcuts = remember(shortcutConfig, preset) { preset.applyTo(shortcutConfig) }
+    var showPresets by rememberSaveable(session.id) { mutableStateOf(false) }
     var chromeMenuExpanded by remember(session.id) { mutableStateOf(false) }
     // A short window above the opening keyboard hides the title bar and merges shortcut
     // rows until the keyboard starts to close. Fixed layouts also fold in landscape.
@@ -679,6 +686,14 @@ fun TerminalSessionScreen(
                                         chromeMenuExpanded = false
                                     },
                                 )
+                                if (onSessionPresetChange != null && session.canSwitchToTerminal()) {
+                                    DropdownMenuItem(
+                                        modifier = Modifier.testTag("terminal_menu_shortcut_preset"),
+                                        text = { Text(stringResource(R.string.host_shortcut_preset)) },
+                                        leadingIcon = { Icon(Icons.Outlined.Keyboard, contentDescription = null) },
+                                        onClick = { chromeMenuExpanded = false; showPresets = true },
+                                    )
+                                }
                                 DropdownMenuItem(
                                     modifier = Modifier.testTag("terminal_menu_reset_zoom"),
                                     text = { Text(stringResource(R.string.terminal_reset_zoom)) },
@@ -831,10 +846,10 @@ fun TerminalSessionScreen(
                 }
 
                 if (showShortcutBar) {
-                    key(session.id, terminalEmulator) {
+                    key(session.id, terminalEmulator, preset) {
                         TerminalShortcutBar(
                             enabled = isOpen,
-                            config = shortcutConfig,
+                            config = sessionShortcuts,
                             activeModifiers = terminalModifierState.activeModifiers,
                             singleRow = singleRow,
                             onAction = { item ->
@@ -853,6 +868,19 @@ fun TerminalSessionScreen(
             }
         }
 
+        if (showPresets && onSessionPresetChange != null && session.canSwitchToTerminal()) {
+            SessionPresetDialog(
+                host = session.title,
+                hostDefault = hostPreset,
+                override = sessionPreset,
+                onChoose = {
+                    showPresets = false
+                    terminalModifierState.clearTransients()
+                    onSessionPresetChange(it)
+                },
+                onDismiss = { showPresets = false },
+            )
+        }
         if (showRecent && recentSessions.isNotEmpty()) {
             RecentTerminalsDialog(
                 sessions = recentSessions,
