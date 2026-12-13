@@ -17,8 +17,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -175,17 +177,8 @@ internal fun AuthenticationEditorDialog(authentication: AuthenticationSummary?, 
                         modifier = Modifier.testTag("authentication_clear_password"))
                     Text(stringResource(R.string.authentication_clear_password), Modifier.weight(1f).padding(top = 12.dp))
                 }
-                val none = stringResource(R.string.authentication_no_key)
-                HostEditorChoice(stringResource(R.string.ui_shared_private_key), selectedKey?.label ?: none, keyId,
-                    listOf(null) + choices.map { it.id }, { id -> choices.firstOrNull { it.id == id }?.label ?: none },
-                    { if (!preparing && !save.busy) keyId = it }, "authentication_key", searchable = true,
-                    error = keyId != null && selectedKey == null)
-                selectedKey?.let { key ->
-                    Text(key.algorithm, style = MaterialTheme.typography.bodySmall)
-                    if (key.fingerprint.isNotBlank()) Text(key.fingerprint, style = MaterialTheme.typography.bodySmall,
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
-                    if (key.requiresPassphrase) Text(stringResource(if (key.hasSavedPassphrase) R.string.ui_passphrase_saved_in_vault
-                        else R.string.ui_this_private_key_also_requires_its_passphrase), style = MaterialTheme.typography.bodySmall)
+                AuthenticationKeyChoice(keyId, selectedKey, choices) {
+                    if (!preparing && !save.busy) keyId = it
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton({ generate = true }, enabled = !save.busy && !preparing) { Text(stringResource(R.string.ui_generate_key)) }
@@ -211,6 +204,60 @@ internal fun AuthenticationEditorDialog(authentication: AuthenticationSummary?, 
     } }
     if (editKey && selectedKey != null) EditKeyDialog(selectedKey, { editKey = false }) { request ->
         editKey = false; prepare(AuthenticationKeyRequest.Edit(selectedKey.id, request))
+    }
+}
+
+@Composable
+private fun AuthenticationKeyChoice(
+    keyId: String?,
+    selectedKey: SshKeySummary?,
+    choices: List<SshKeySummary>,
+    onSelect: (String?) -> Unit,
+) {
+    val none = stringResource(R.string.authentication_no_key)
+    val missing = keyId != null && selectedKey == null
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column {
+            HostEditorChoice(
+                stringResource(R.string.ui_shared_private_key),
+                if (missing) stringResource(R.string.host_editor_missing_key) else selectedKey?.label ?: none,
+                keyId, listOf(null) + choices.map { it.id }, { id -> choices.firstOrNull { it.id == id }?.label ?: none },
+                onSelect, "authentication_key", searchable = true, error = missing,
+            )
+            if (selectedKey != null) {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    HorizontalDivider()
+                    val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(stringResource(R.string.authentication_key_type), Modifier.alignByBaseline(),
+                            style = MaterialTheme.typography.labelMedium, color = labelColor)
+                        Text(selectedKey.algorithm, Modifier.weight(1f).alignByBaseline(), textAlign = TextAlign.End,
+                            style = MaterialTheme.typography.bodyMedium)
+                    }
+                    val fingerprint = selectedKey.fingerprint.removePrefix("SHA256:")
+                    if (fingerprint.isNotBlank()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(stringResource(R.string.authentication_sha256_fingerprint),
+                                style = MaterialTheme.typography.labelMedium, color = labelColor)
+                            Text(fingerprint, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace)
+                        }
+                    }
+                    if (selectedKey.requiresPassphrase) {
+                        Text(stringResource(if (selectedKey.hasSavedPassphrase) R.string.ui_passphrase_saved_in_vault
+                            else R.string.ui_this_private_key_also_requires_its_passphrase),
+                            style = MaterialTheme.typography.bodySmall, color = labelColor)
+                    }
+                }
+            }
+        }
     }
 }
 

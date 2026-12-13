@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
@@ -22,6 +23,7 @@ import org.junit.Rule
 import org.junit.Test
 import website.sung.mangossh.R
 import website.sung.mangossh.data.vault.AuthenticationSummary
+import website.sung.mangossh.data.vault.SshKeySummary
 import website.sung.mangossh.data.vault.VaultStatus
 import website.sung.mangossh.domain.AuthenticationMethod
 import website.sung.mangossh.domain.ConnectionProfile
@@ -143,7 +145,7 @@ class AuthenticationInstrumentedTest {
     }
 
     @Test fun passwordAndPrivateKeyCanBeConfiguredTogetherAndTheKeyCanBeRemoved() {
-        val key = website.sung.mangossh.data.vault.SshKeySummary("key", "Test key", "ssh-ed25519", "")
+        val key = SshKeySummary("key", "Test key", "ssh-ed25519", "")
         var saved: AuthenticationEditRequest? = null
         compose.setContent { MaterialTheme {
             AuthenticationEditorDialog(authentications.first().copy(keyId = key.id, hasPassword = true), listOf(key),
@@ -156,6 +158,40 @@ class AuthenticationInstrumentedTest {
         compose.onNodeWithTag("authentication_key_option_0").performClick()
         compose.onNodeWithTag("authentication_save").performClick()
         compose.runOnIdle { assertNull(saved!!.keyId); assertNotNull(saved!!.password) }
+    }
+
+    @Test fun keyDetailsWrapTheFullFingerprintAndDisappearWhenCleared() {
+        val digest = "A".repeat(43)
+        val key = SshKeySummary("key", "Test key", "ssh-ed25519", "SHA256:$digest", requiresPassphrase = true)
+        compose.setContent { CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) { MaterialTheme {
+            AuthenticationEditorDialog(authentications.first().copy(keyId = key.id), listOf(key), AuthenticationEditorActions()) {}
+        } } }
+        val type = compose.onNodeWithText(context.getString(R.string.authentication_key_type))
+        val fingerprint = compose.onNodeWithText(context.getString(R.string.authentication_sha256_fingerprint))
+        type.assertExists()
+        compose.onNodeWithText(key.algorithm).assertExists()
+        fingerprint.assertExists()
+        compose.onNodeWithText("SHA256:", substring = true).assertDoesNotExist()
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(digest).performScrollTo().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        assertTrue(layout.lineCount > 1)
+        assertFalse(layout.hasVisualOverflow)
+        compose.onNodeWithText(context.getString(R.string.ui_this_private_key_also_requires_its_passphrase)).assertExists()
+        compose.onNodeWithTag("authentication_key").performScrollTo().performClick()
+        compose.onNodeWithTag("authentication_key_option_0").performClick()
+        type.assertDoesNotExist()
+        fingerprint.assertDoesNotExist()
+        compose.onNodeWithText(digest).assertDoesNotExist()
+    }
+
+    @Test fun missingKeyShowsAnErrorWithoutDetailsAndBlocksSaving() {
+        compose.setContent { MaterialTheme {
+            AuthenticationEditorDialog(authentications.first().copy(keyId = "missing"), emptyList(), AuthenticationEditorActions()) {}
+        } }
+        compose.onNodeWithTag("authentication_key").assertTextContains(context.getString(R.string.host_editor_missing_key))
+        compose.onNodeWithText(context.getString(R.string.authentication_key_type)).assertDoesNotExist()
+        compose.onNodeWithTag("authentication_save").assertIsNotEnabled()
     }
 
     @Test fun authenticationChoicesAreSearchableAndDefaultToPrompting() {
