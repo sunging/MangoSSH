@@ -67,6 +67,16 @@ class VaultRepository(context: Context, private val storage: AndroidKeystoreVaul
         snapshot.copy(profiles = profiles)
     }
 
+    /** Updates just the star on the latest record, preserving order and concurrent editor changes. */
+    internal suspend fun setFavorite(id: String, favorite: Boolean, allowed: () -> Boolean = { true }) =
+        mutate(allowed) { snapshot ->
+            val index = snapshot.profiles.indexOfFirst { it.id == id }
+            if (index < 0) return@mutate null
+            val profiles = snapshot.profiles.toMutableList()
+            profiles[index] = profiles[index].copy(favorite = favorite)
+            snapshot.copy(profiles = profiles)
+        }
+
     /** Saves the entire reviewed import atomically and validates all new references together. */
     suspend fun importProfiles(profiles: List<ConnectionProfile>, allowed: () -> Boolean = { true }) = mutate(allowed) { snapshot ->
         if (profiles.isEmpty()) return@mutate null
@@ -181,7 +191,8 @@ class VaultRepository(context: Context, private val storage: AndroidKeystoreVaul
         )
     }
 
-    suspend fun upsertPortForward(rule: PortForwardRule) = mutate { snapshot ->
+    /** A restart may write only while its original listener and approval are still current. */
+    suspend fun upsertPortForward(rule: PortForwardRule, allowed: () -> Boolean = { true }) = mutate(allowed) { snapshot ->
         snapshot.copy(portForwards = snapshot.portForwards.filterNot { it.id == rule.id }.plus(rule))
     }
 
@@ -250,8 +261,9 @@ class VaultRepository(context: Context, private val storage: AndroidKeystoreVaul
             if (_status.value !is VaultStatus.Ready) return@withLock VaultMutationResult.NotReady
             if (!allowed()) return@withLock VaultMutationResult.Invalid
             val updated = transform(_snapshot.value) ?: return@withLock VaultMutationResult.Invalid
+            val nextById = updated.profiles.associateBy { it.id }
             val removedOrIncompatible = _snapshot.value.profiles.filter { old ->
-                val next = updated.profiles.firstOrNull { it.id == old.id }
+                val next = nextById[old.id]
                 next == null || next.protocol != website.sung.mangossh.domain.ConnectionProtocol.SSH || next.jumpProfileIds.isNotEmpty()
             }.map { it.id }.toSet()
             val dependents = updated.profiles.filter { it.jumpProfileIds.any(removedOrIncompatible::contains) }.map { it.id }

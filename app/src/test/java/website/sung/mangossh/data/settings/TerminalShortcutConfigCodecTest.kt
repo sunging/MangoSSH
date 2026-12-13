@@ -14,6 +14,21 @@ import website.sung.mangossh.domain.TerminalSpecialKey
 
 class TerminalShortcutConfigCodecTest {
     @Test
+    fun autoCompactIsOptInAndNeverOverridesAnExplicitSingleRow() {
+        val automatic = TerminalShortcutConfig.defaults().copy(autoCompact = true)
+        val payload = JSONObject(TerminalShortcutConfigCodec.encode(automatic))
+        assertEquals(automatic, TerminalShortcutConfigCodec.decode(payload.toString()))
+        assertEquals(
+            automatic.copy(autoCompact = false),
+            TerminalShortcutConfigCodec.decode(payload.put("autoCompact", "true").toString()),
+        )
+        assertEquals(
+            automatic.copy(rowCount = 1, autoCompact = false),
+            TerminalShortcutConfigCodec.decode(payload.put("autoCompact", true).put("rowCount", 1).toString()),
+        )
+    }
+
+    @Test
     fun rowCountRoundTripsAndAbsentOrMalformedValuesDefaultToTwoRows() {
         for (rowCount in 1..2) {
             val config = TerminalShortcutConfig.defaults().copy(rowCount = rowCount)

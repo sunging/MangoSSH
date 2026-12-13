@@ -38,6 +38,25 @@ class HostPolicyCompatibilityTest {
         assertFalse(TmuxWorkspace(WorkspaceMode.CREATE_OR_ATTACH, name = "unsafe;name").isValid())
     }
 
+    @Test fun indexedGraphChecksEveryHopEvenAtTheEndOfALargeImport() {
+        val jumps = List(4) { host("jump-$it") }
+        val ids = jumps.map { it.id }
+        val leaves = List(496) { host("destination-$it").copy(jumpProfileIds = ids) }
+        val snapshot = VaultSnapshot(profiles = leaves + jumps)
+        BackupValidator.validate(snapshot)
+        val last = jumps.last()
+        for (profiles in listOf(
+            snapshot.profiles + last,
+            snapshot.profiles.dropLast(1),
+            snapshot.profiles.dropLast(1) + last.copy(protocol = ConnectionProtocol.MOSH),
+            snapshot.profiles.dropLast(1) + last.copy(jumpProfileIds = listOf(jumps.first().id)),
+            leaves.dropLast(1) + leaves.last().copy(jumpProfileIds = ids + ids.last()) + jumps,
+            leaves.dropLast(1) + leaves.last().copy(jumpProfileIds = listOf(ids[0], ids[0])) + jumps,
+        )) {
+            assertThrows(BackupException::class.java) { BackupValidator.validate(snapshot.copy(profiles = profiles)) }
+        }
+    }
+
     @Test fun nestedMissingAndCyclicJumpsAreRejected() {
         val a = host("a")
         val b = host("b")

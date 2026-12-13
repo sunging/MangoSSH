@@ -167,7 +167,9 @@ internal object BackupValidator {
         val keys = snapshot.keys.map { it.id }.toSet()
         val authentications = snapshot.authentications.map { it.id }.toSet()
         val snippets = snapshot.snippets.map { it.id }.toSet()
-        val profiles = snapshot.profiles.map { it.id }.toSet()
+        // Rebuild the index from this snapshot after checking uniqueness. Imported and edited
+        // snapshots receive the same graph validation, even when their sources differ.
+        val profiles = snapshot.profiles.associateBy { it.id }
         snapshot.profiles.forEach {
             valid(it.hostname.isNotBlank() && it.username.isNotBlank() && it.port in 1..65535)
             valid(isValidMoshServerCommand(it.moshServerCommand))
@@ -178,7 +180,11 @@ internal object BackupValidator {
             valid(it.workspace.mode == website.sung.mangossh.domain.WorkspaceMode.DISABLED || it.startupSnippetId == null)
             valid(it.jumpProfileIds.size <= 4 && it.jumpProfileIds.distinct().size == it.jumpProfileIds.size)
             valid(it.jumpProfileIds.isEmpty() || it.protocol == website.sung.mangossh.domain.ConnectionProtocol.SSH)
-            valid(it.jumpProfileIds.all { id -> id != it.id && snapshot.profiles.any { jump -> jump.id == id && jump.protocol == website.sung.mangossh.domain.ConnectionProtocol.SSH && jump.jumpProfileIds.isEmpty() } })
+            valid(it.jumpProfileIds.all { id ->
+                val jump = profiles[id]
+                id != it.id && jump?.protocol == website.sung.mangossh.domain.ConnectionProtocol.SSH &&
+                    jump.jumpProfileIds.isEmpty()
+            })
             valid(it.authenticationId == null || it.authenticationId in authentications)
             valid(it.startupSnippetId == null || it.startupSnippetId in snippets)
             valid(it.position >= 0 && it.connectionCount >= 0 && it.lastConnectedAtEpochMillis >= 0)

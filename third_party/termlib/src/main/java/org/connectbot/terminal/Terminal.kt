@@ -17,6 +17,7 @@
 // Modified by MangoSSH in 2026 to make pinch-to-zoom configurable and persist its font size.
 // Modified by MangoSSH in 2026 to route swipes and mouse wheels to local history or remote mouse tracking.
 // Modified by MangoSSH in 2026 to require a real preceding tap for word selection.
+// Modified by MangoSSH in 2026 to reveal local search hits and report measured row height.
 package org.connectbot.terminal
 
 import android.app.Activity
@@ -396,6 +397,9 @@ private const val DOUBLE_UNDERLINE_SPACING = 2f
  * @param onFontSizeCommit Invoked with the new font size when a pinch-to-zoom gesture ends and persists
  *                         its result. Pinch-to-zoom is otherwise a transient visual effect; this callback
  *                         is how a host observes and persists the committed outcome.
+ * @param searchState Optional in-memory query and match selection, scoped to this emulator.
+ * @param scrollToBottomRequest Increment to leave local history and follow the live screen.
+ * @param onCellHeightChanged Reports the renderer's measured, pixel-aligned cell height.
  * @param selectionMenuExtras Optional extra items appended (below a divider) to the styled
  *                            selection overflow menu, for host-app entries such as chrome
  *                            visibility toggles. Hosts should supply [DropdownMenuItem]s with a
@@ -438,6 +442,9 @@ fun Terminal(
     fontSizeOverride: TextUnit? = null,
     onFontSizeCommit: ((TextUnit) -> Unit)? = null,
     selectionMenuExtras: (@Composable ColumnScope.(dismiss: () -> Unit) -> Unit)? = null,
+    searchState: TerminalSearchState? = null,
+    scrollToBottomRequest: Int = 0,
+    onCellHeightChanged: ((Int) -> Unit)? = null,
 ) {
     if (LocalInspectionMode.current) {
         TerminalPreview(modifier, backgroundColor, foregroundColor)
@@ -463,6 +470,9 @@ fun Terminal(
         onSelectionControllerAvailable = onSelectionControllerAvailable,
         onHyperlinkClick = onHyperlinkClick,
         onComposeControllerAvailable = onComposeControllerAvailable,
+        searchState = searchState,
+        scrollToBottomRequest = scrollToBottomRequest,
+        onCellHeightChanged = onCellHeightChanged,
         onScrollControllerAvailable = null,
         onPasteRequest = onPasteRequest,
         onInterceptKey = onInterceptKey,
@@ -524,6 +534,9 @@ internal fun TerminalWithAccessibility(
     fontSizeOverride: TextUnit? = null,
     onFontSizeCommit: ((TextUnit) -> Unit)? = null,
     selectionMenuExtras: (@Composable ColumnScope.(dismiss: () -> Unit) -> Unit)? = null,
+    searchState: TerminalSearchState? = null,
+    scrollToBottomRequest: Int = 0,
+    onCellHeightChanged: ((Int) -> Unit)? = null,
 ) {
     if (terminalEmulator !is TerminalEmulatorImpl) {
         Box(
@@ -537,6 +550,7 @@ internal fun TerminalWithAccessibility(
     val terminalEmulator: TerminalEmulatorImpl = terminalEmulator
 
     // Remember updated callbacks to avoid stale lambdas inside pointerInput
+    val localSearch by rememberUpdatedState(searchState != null)
     val currentOnPageGesture by rememberUpdatedState(onPageGesture)
     val currentOnTerminalTap by rememberUpdatedState(onTerminalTap)
     val currentOnHyperlinkClick by rememberUpdatedState(onHyperlinkClick)
@@ -775,6 +789,10 @@ internal fun TerminalWithAccessibility(
         val metrics = textPaint.fontMetrics
         val height = ceil(metrics.descent - metrics.ascent)
         if (height <= 0f) 20f else height // Fallback for tests
+    }
+
+    LaunchedEffect(terminalEmulator, baseCharHeight) {
+        onCellHeightChanged?.invoke(baseCharHeight.toInt())
     }
 
     val baseCharBaseline = remember(textPaint) {
@@ -1027,6 +1045,21 @@ internal fun TerminalWithAccessibility(
         onScrollControllerAvailable?.invoke(scrollController)
     }
 
+    LaunchedEffect(screenState, scrollToBottomRequest) {
+        if (scrollToBottomRequest > 0) scrollController.scrollToBottom()
+    }
+    if (searchState != null) {
+        searchState.ObserveSearch(screenState)
+        LaunchedEffect(screenState, searchState, baseCharHeight) {
+            snapshotFlow { searchState.revealRevision to screenState.snapshot.rows }.collect {
+                searchState.selectionFor(screenState.snapshot)?.let { match ->
+                    screenState.reveal(match)
+                    scrollOffset.snapTo(screenState.scrollbackPosition * baseCharHeight)
+                }
+            }
+        }
+    }
+
     // Sync compose mode active state to ImeInputView so onCreateInputConnection returns the
     // correct outAttrs (and restartInput is called to apply the change).
     LaunchedEffect(composeMode.isActive, imeInputView) {
@@ -1238,7 +1271,7 @@ internal fun TerminalWithAccessibility(
                     launch(start = CoroutineStart.UNDISPATCHED) {
                         detectTerminalWheel(screenState) { snapshot, position, steps ->
                             scrollJob?.cancel()
-                            if (snapshot.mouseTrackingActive) {
+                            if (snapshot.mouseTrackingActive && !localSearch) {
                                 sendWheelSteps(snapshot, position, steps)
                             } else {
                                 screenState.scrollBy(steps)
@@ -1634,7 +1667,7 @@ internal fun TerminalWithAccessibility(
 
                                     GestureType.Scroll -> {
                                         val snapshot = screenState.snapshot
-                                        if (snapshot.mouseTrackingActive) {
+                                        if (snapshot.mouseTrackingActive && !localSearch) {
                                             // Preserve the touch location in wheel reports. Never
                                             // substitute arrow keys: they target the focused input
                                             // regardless of where the user actually swiped.
@@ -1761,7 +1794,7 @@ internal fun TerminalWithAccessibility(
                                 // release, and alternate-screen swipes without tracking
                                 // must neither send input nor reveal stale primary history.
                                 val canScrollLocalHistory =
-                                    !snapshot.mouseTrackingActive && !snapshot.alternateScreen
+                                    (!snapshot.mouseTrackingActive || localSearch) && !snapshot.alternateScreen
                                 if (canScrollLocalHistory) {
                                     // Apply fling animation
                                     val velocity = velocityTracker.calculateVelocity()
@@ -1930,6 +1963,10 @@ internal fun TerminalWithAccessibility(
 
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val snapshot = screenState.snapshot
+
+                    searchState?.selectionFor(snapshot)?.let { match ->
+                        drawTerminalMatch(match, screenState, textPaint, baseCharWidth, baseCharHeight)
+                    }
 
                     // Draw compose mode overlay
                     if (composeMode.isActive && screenState.scrollbackPosition == 0) {

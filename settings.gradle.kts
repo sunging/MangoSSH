@@ -8,8 +8,8 @@ pluginManagement {
                 includeGroupByRegex("androidx.*")
             }
         }
+        // The Plugin Portal publishes a different Compose marker POM than the one pinned from Central.
         mavenCentral()
-        gradlePluginPortal()
     }
 }
 // Use the JDK selected by the caller or IDE; never provision a different JVM.

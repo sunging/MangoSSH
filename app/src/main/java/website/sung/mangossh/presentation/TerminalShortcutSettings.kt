@@ -118,6 +118,7 @@ private fun ShortcutPreview(config: TerminalShortcutConfig) {
     TerminalShortcutBar(config = config)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TerminalShortcutEditorDialog(
     initial: TerminalShortcutConfig,
@@ -139,6 +140,7 @@ private fun TerminalShortcutEditorDialog(
             },
         ),
     ) { mutableStateListOf<TerminalShortcutItem>().apply { addAll(initial.items) } }
+    var autoCompact by rememberSaveable(initial) { mutableStateOf(initial.autoCompact) }
     var rowCount by rememberSaveable(initial) { mutableIntStateOf(initial.rowCount) }
     var editingIndex by rememberSaveable(initial) { mutableStateOf<Int?>(null) }
     var adding by rememberSaveable(initial) { mutableStateOf(false) }
@@ -156,17 +158,33 @@ private fun TerminalShortcutEditorDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(stringResource(R.string.terminal_shortcuts_rows), style = MaterialTheme.typography.labelLarge)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         (1..2).forEach { count ->
                             FilterChip(
-                                selected = rowCount == count,
-                                onClick = { rowCount = count },
+                                selected = !autoCompact && rowCount == count,
+                                onClick = { rowCount = count; autoCompact = false },
                                 label = { Text(stringResource(if (count == 1) R.string.terminal_shortcuts_one_row else R.string.terminal_shortcuts_two_rows)) },
                                 modifier = Modifier.testTag("terminal_shortcuts_rows_$count"),
                             )
                         }
+                        FilterChip(
+                            selected = autoCompact,
+                            onClick = { rowCount = 2; autoCompact = true },
+                            label = { Text(stringResource(R.string.terminal_rows_auto)) },
+                            modifier = Modifier.testTag("terminal_shortcuts_rows_auto"),
+                        )
                     }
-                    ShortcutPreview(TerminalShortcutConfig(draft.toList(), rowCount))
+                    if (autoCompact) {
+                        Text(
+                            pluralStringResource(
+                                R.plurals.terminal_rows_auto_hint,
+                                MIN_AUTO_TERMINAL_ROWS,
+                                MIN_AUTO_TERMINAL_ROWS,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    ShortcutPreview(TerminalShortcutConfig(draft.toList(), rowCount, autoCompact))
                     draft.forEachIndexed { index, item ->
                         ShortcutEditorRow(
                             item = item,
@@ -205,6 +223,7 @@ private fun TerminalShortcutEditorDialog(
                             draft.clear()
                             draft.addAll(TerminalShortcutConfig.defaults().items)
                             rowCount = 2
+                            autoCompact = false
                         },
                         modifier = Modifier.testTag("terminal_shortcuts_restore"),
                     ) {
@@ -219,7 +238,7 @@ private fun TerminalShortcutEditorDialog(
                         Text(stringResource(R.string.terminal_shortcuts_cancel))
                     }
                     Button(
-                        onClick = { onSave(TerminalShortcutConfig(draft.toList(), rowCount)) },
+                        onClick = { onSave(TerminalShortcutConfig(draft.toList(), rowCount, autoCompact)) },
                         modifier = Modifier.testTag("terminal_shortcuts_save"),
                     ) {
                         Text(stringResource(R.string.terminal_shortcuts_save))

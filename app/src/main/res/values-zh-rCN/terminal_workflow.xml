@@ -1,0 +1,22 @@
+<resources>
+    <string name="terminal_actions">终端操作</string>
+    <string name="terminal_find">在终端中查找</string>
+    <string name="terminal_find_hint">查找文本</string>
+    <string name="terminal_find_pending">查找中…</string>
+    <string name="terminal_find_position">%1$d / %2$d</string>
+    <string name="terminal_find_previous">上一处</string>
+    <string name="terminal_find_next">下一处</string>
+    <string name="terminal_find_close">关闭查找</string>
+    <string name="terminal_live_bottom">回到底部</string>
+    <string name="terminal_recent_sessions">最近会话</string>
+    <string name="terminal_switch_recent">切换到上次会话</string>
+    <string name="terminal_local_shortcuts">本地键盘快捷键</string>
+    <string name="terminal_local_unbound">关闭</string>
+    <string name="terminal_local_chord">Ctrl+Shift+%1$s</string>
+    <string name="terminal_rows_auto">自动</string>
+    <plurals name="terminal_rows_auto_hint">
+        <item quantity="other">若显示两排后终端不足 %1$d 行，则自动合为一排。</item>
+    </plurals>
+    <string name="terminal_show_both_rows">本次会话保持两排</string>
+    <string name="terminal_resume_auto_rows">恢复自动布局</string>
+</resources>

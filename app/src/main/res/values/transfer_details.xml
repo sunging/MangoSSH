@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transfer_preparing">Preparing…</string>
+    <string name="transfer_scanning">Scanning folder…</string>
+    <string name="transfer_awaiting_confirmation">Waiting for your confirmation</string>
+    <string name="transfer_uploading">Uploading…</string>
+    <string name="transfer_downloading">Downloading…</string>
+    <string name="transfer_file_skipped">Skipped</string>
+    <string name="transfer_restart">Restart from the beginning</string>
+    <string name="transfer_missing_document">Choose the local file or folder again to start a new transfer.</string>
+    <string name="transfer_reconnect_restart">Reconnect to the same verified host to restart from the beginning.</string>
+    <string name="transfer_incomplete_source">The source did not report a size or modification time. Restart to avoid mixing different versions.</string>
+    <string name="transfer_resume_directory">Resume checks the source again, keeps completed files and restarts the unfinished file.</string>
+    <string name="transfer_resume_file">Resume checks the source and temporary file before continuing from the saved offset.</string>
+    <string name="transfer_resume_queued">No data has been copied yet. Resume to continue preparing the transfer.</string>
+    <string name="transfer_check_before_retry">Check the destination first. Retry starts a new copy.</string>
+    <string name="transfer_retry_from_start">Retry starts from the beginning.</string>
+    <string name="transfer_speed">%1$s/s</string>
+    <string name="transfer_speed_eta">%1$s/s · About %2$s left to transfer</string>
+</resources>

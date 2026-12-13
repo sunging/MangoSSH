@@ -20,6 +20,14 @@ enum class HostSortMode {
     }
 }
 
+/** Only the home list uses this filter. Connection pickers always retain the full host graph. */
+internal fun List<ConnectionProfile>.visibleInHostList(query: String, favoritesOnly: Boolean): List<ConnectionProfile> =
+    filter { (!favoritesOnly || it.favorite) && it.matchesHostQuery(query) }
+
+/** A subset must never re-number hidden profiles. Check again when a drag or menu action commits. */
+internal fun HostSortMode.canReorder(query: String, favoritesOnly: Boolean): Boolean =
+    this == HostSortMode.MANUAL && query.isBlank() && !favoritesOnly
+
 /** Matches free-text search against the fields visible on a host card. */
 fun ConnectionProfile.matchesHostQuery(query: String): Boolean {
     if (query.isBlank()) return true

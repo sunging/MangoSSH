@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -38,7 +39,6 @@ internal fun ConnectionDiagnosticsDialog(load: () -> ConnectionDiagnostics?, onD
     val value = poll.first
     val nowNanos = poll.second
     val unknown = stringResource(R.string.diagnostics_unknown)
-    fun age(stamp: Long?): String = stamp?.let { ((nowNanos - it).coerceAtLeast(0) / 1_000_000_000L).toString() } ?: unknown
     AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.connection_diagnostics)) },
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.diagnostics_route_note))
@@ -48,9 +48,9 @@ internal fun ConnectionDiagnosticsDialog(load: () -> ConnectionDiagnostics?, onD
                 Text(stringResource(R.string.diagnostics_phase, current.phase.label()))
                 current.failure?.let { Text(it.toUiText().asString()) }
                 current.network?.let { Text(stringResource(R.string.diagnostics_network, it.label())) }
-                Text(stringResource(R.string.diagnostics_sent, age(current.sshLastSentNanos)))
-                Text(stringResource(R.string.diagnostics_received, age(current.sshLastReceivedNanos)))
-                Text(stringResource(R.string.diagnostics_confirmed, age(current.sshLastConfirmedNanos)))
+                Text(stringResource(R.string.diagnostics_sent, diagnosticsAge(current.sshLastSentNanos, nowNanos).label()))
+                Text(stringResource(R.string.diagnostics_received, diagnosticsAge(current.sshLastReceivedNanos, nowNanos).label()))
+                Text(stringResource(R.string.diagnostics_confirmed, diagnosticsAge(current.sshLastConfirmedNanos, nowNanos).label()))
                 Text(stringResource(R.string.diagnostics_mosh, current.moshRunning?.let { stringResource(if (it) R.string.ui_running else R.string.port_forward_stopped) } ?: unknown))
                 if (current.moshRunning != null) {
                     val companion = current.companion?.label()
@@ -63,6 +63,39 @@ internal fun ConnectionDiagnosticsDialog(load: () -> ConnectionDiagnostics?, onD
         dismissButton = { val current = value; if (current != null) TextButton(onClick = { scope.launch {
             clipboard.setClipEntry(ClipEntry(android.content.ClipData.newPlainText("MangoSSH diagnostics", current.export())))
         } }) { Text(stringResource(R.string.diagnostics_copy)) } })
+}
+
+/** Relative age bucket for human-readable connection diagnostics rows. */
+internal sealed interface DiagnosticsAge {
+    data object Unknown : DiagnosticsAge
+    data class Seconds(val seconds: Int) : DiagnosticsAge
+    data class MinutesSeconds(val minutes: Int, val seconds: Int) : DiagnosticsAge
+    data class HoursMinutes(val hours: Long, val minutes: Int) : DiagnosticsAge
+}
+
+/** Computes a non-negative relative age bucket from monotonic [System.nanoTime] timestamps. */
+internal fun diagnosticsAge(stampNanos: Long?, nowNanos: Long): DiagnosticsAge {
+    val stamp = stampNanos ?: return DiagnosticsAge.Unknown
+    val elapsedSeconds = (nowNanos - stamp).coerceAtLeast(0L) / 1_000_000_000L
+    return when {
+        elapsedSeconds < 60L -> DiagnosticsAge.Seconds(elapsedSeconds.toInt())
+        elapsedSeconds < 3_600L -> DiagnosticsAge.MinutesSeconds(
+            minutes = (elapsedSeconds / 60L).toInt(),
+            seconds = (elapsedSeconds % 60L).toInt(),
+        )
+        else -> DiagnosticsAge.HoursMinutes(
+            hours = elapsedSeconds / 3_600L,
+            minutes = ((elapsedSeconds % 3_600L) / 60L).toInt(),
+        )
+    }
+}
+
+@Composable
+private fun DiagnosticsAge.label(): String = when (this) {
+    DiagnosticsAge.Unknown -> stringResource(R.string.diagnostics_unknown)
+    is DiagnosticsAge.Seconds -> pluralStringResource(R.plurals.diagnostics_age_seconds, seconds, seconds)
+    is DiagnosticsAge.MinutesSeconds -> stringResource(R.string.diagnostics_age_minutes_seconds, minutes, seconds)
+    is DiagnosticsAge.HoursMinutes -> stringResource(R.string.diagnostics_age_hours_minutes, hours, minutes)
 }
 
 @Composable

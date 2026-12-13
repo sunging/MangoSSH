@@ -17,6 +17,7 @@ import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -26,6 +27,7 @@ import org.junit.Rule
 import org.junit.Test
 import website.sung.mangossh.data.settings.TerminalBehaviorStore
 import website.sung.mangossh.domain.TerminalAppearance
+import website.sung.mangossh.domain.TerminalLocalAction
 import website.sung.mangossh.domain.TerminalShortcutBarVisibility
 import website.sung.mangossh.domain.TerminalShortcutConfig
 
@@ -141,6 +143,48 @@ class TerminalChromeSettingsInstrumentedTest {
             assertFalse(initial.volumeKeysAdjustFontSize)
             preferences.edit().putString("volume_keys_font_size", "not_a_boolean").apply()
             assertFalse(TerminalBehaviorStore(context).current().volumeKeysAdjustFontSize)
+        }
+    }
+
+    @Test fun localShortcutRestoresRemoteHandlingAndExcludesConflicts() {
+        withTestPreferences { context, _ ->
+            val store = TerminalBehaviorStore(context)
+            assertTrue(store.current().localShortcuts.isEmpty())
+            compose.setContent {
+                val behavior by store.behavior.collectAsState()
+                MaterialTheme {
+                    ShortcutSettingsPage(
+                        state = ShortcutSettingsState(config = TerminalShortcutConfig.defaults(), behavior = behavior),
+                        callbacks = ShortcutSettingsCallbacks(
+                            onSaveShortcuts = {},
+                            onSetRightAltMode = {},
+                            onSetDelKeyMode = {},
+                            onSetCtrlEnterSendsLineFeed = {},
+                            onSetLocalShortcut = store::setLocalShortcut,
+                        ),
+                        modifier = Modifier.testTag("shortcut_settings_page"),
+                    )
+                }
+            }
+            val page = compose.onNodeWithTag("shortcut_settings_page")
+            val find = "settings_terminal_local_search"
+            val recent = "settings_terminal_local_recent"
+            page.performScrollToNode(hasTestTag(find))
+            compose.onNodeWithTag(find).performClick()
+            compose.onNodeWithTag("${find}_off").assertIsSelected()
+            compose.onNodeWithTag("${find}_V").assertDoesNotExist()
+            compose.onNodeWithTag("${find}_F").performScrollTo().performClick()
+            compose.runOnIdle {
+                assertEquals(mapOf(TerminalLocalAction.SEARCH to 'F'), TerminalBehaviorStore(context).current().localShortcuts)
+            }
+            page.performScrollToNode(hasTestTag(recent))
+            compose.onNodeWithTag(recent).performClick()
+            compose.onNodeWithTag("${recent}_F").assertDoesNotExist()
+            compose.onNodeWithTag("${recent}_off").performClick()
+            page.performScrollToNode(hasTestTag(find))
+            compose.onNodeWithTag(find).performClick()
+            compose.onNodeWithTag("${find}_off").performClick()
+            compose.runOnIdle { assertTrue(TerminalBehaviorStore(context).current().localShortcuts.isEmpty()) }
         }
     }
 

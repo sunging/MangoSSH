@@ -17,6 +17,7 @@ internal object TerminalShortcutConfigCodec {
         require(config.isValid()) { "Terminal shortcut configuration is invalid." }
         return JSONObject()
             .put("schemaVersion", SCHEMA_VERSION)
+            .put("autoCompact", config.autoCompact)
             .put("rowCount", config.rowCount)
             .put(
                 "items",
@@ -42,7 +43,7 @@ internal object TerminalShortcutConfigCodec {
         }
         val rowCount = (root.opt("rowCount") as? Number)?.toDouble()
             ?.takeIf { it == 1.0 || it == 2.0 }?.toInt() ?: 2
-        TerminalShortcutConfig(items, rowCount).normalized()
+        TerminalShortcutConfig(items, rowCount, autoCompact = root.opt("autoCompact") == true).normalized()
     }.getOrNull()
 
     private val legacyDefaultIds = listOf(

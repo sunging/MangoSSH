@@ -107,11 +107,13 @@ data class TerminalShortcutItem(
  * actions are intended for non-secret convenience input and must never be
  * logged by consumers.
  * [rowCount] selects a single scrolling row or the compact two-row keyboard layout.
+ * [autoCompact] opts a two-row layout into folding when the terminal has too few rows.
  */
 @Immutable
 data class TerminalShortcutConfig(
     val items: List<TerminalShortcutItem> = defaultItems(),
     val rowCount: Int = 2,
+    val autoCompact: Boolean = false,
 ) {
     /** Drops damaged, duplicate, or over-limit entries while preserving valid ordering. */
     fun normalized(): TerminalShortcutConfig {
@@ -125,7 +127,11 @@ data class TerminalShortcutConfig(
                 add(item)
             }
         }
-        return copy(items = accepted, rowCount = rowCount.takeIf { it in 1..2 } ?: 2)
+        return copy(
+            items = accepted,
+            rowCount = rowCount.takeIf { it in 1..2 } ?: 2,
+            autoCompact = autoCompact && rowCount == 2,
+        )
     }
 
     /** True when no normalization would alter the configuration. */

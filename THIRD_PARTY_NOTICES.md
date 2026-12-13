@@ -73,7 +73,7 @@ MangoSSH's terminal rendering is [ConnectBot termlib
 ## Tailscale tsnet
 
 MangoSSH builds an outbound-only gomobile bridge against
-[`tailscale.com` v1.106.3](https://github.com/tailscale/tailscale/tree/v1.106.3).
+[`tailscale.com` v1.106.5](https://github.com/tailscale/tailscale/tree/v1.106.5).
 Tailscale is distributed under the BSD 3-Clause license. Exact module versions
 and cryptographic `h1:` checksums are locked in `native/tsnetbridge/go.mod` and
 `native/tsnetbridge/go.sum`, pre-fetched into an offline `GOMODCACHE` by

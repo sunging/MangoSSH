@@ -10,9 +10,11 @@ import android.provider.DocumentsContract
 import androidx.activity.result.contract.ActivityResultContracts
 
 /** Creates documents with the available platform picker to keep suggested filenames intact. */
-internal class SystemDocumentContract(mimeType: String) : ActivityResultContracts.CreateDocument(mimeType) {
+internal class SystemDocumentContract(mimeType: String, private val localOnly: Boolean = false) : ActivityResultContracts.CreateDocument(mimeType) {
     override fun createIntent(context: Context, input: String): Intent =
-        super.createIntent(context, input).withDocumentSaveLocation().preferPlatformDocumentPicker(context)
+        super.createIntent(context, input).withDocumentSaveLocation().apply {
+            if (localOnly) putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+        }.preferPlatformDocumentPicker(context)
 }
 
 /**

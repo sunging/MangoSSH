@@ -28,7 +28,8 @@
         "third_party/termlib/native-patches/altscreen-resize-scrollback.patch",
         "third_party/termlib/native-patches/altscreen-resize-default-pen.patch",
         "third_party/termlib/native-patches/screen-resize-size-arithmetic.patch",
-        "third_party/termlib/native-patches/csi-final-argument.patch"
+        "third_party/termlib/native-patches/csi-final-argument.patch",
+        "third_party/termlib/native-patches/scrollback-soft-wrap.patch"
       ]
     },
     {
@@ -40,7 +41,9 @@
         "org/connectbot/terminal/AccessibilityOverlay.kt",
         "org/connectbot/terminal/ImeInputView.kt",
         "org/connectbot/terminal/KeyboardHandler.kt",
+        "org/connectbot/terminal/PackedCells.kt",
         "org/connectbot/terminal/Terminal.kt",
+        "org/connectbot/terminal/TerminalCallbacks.kt",
         "org/connectbot/terminal/TerminalDispatcher.kt",
         "org/connectbot/terminal/TerminalEmulator.kt",
         "org/connectbot/terminal/TerminalScreenState.kt",
@@ -48,7 +51,8 @@
       ],
       "localAdded": [
         "org/connectbot/terminal/ConptyDetector.kt",
-        "org/connectbot/terminal/MouseReport.kt"
+        "org/connectbot/terminal/MouseReport.kt",
+        "org/connectbot/terminal/TerminalSearch.kt"
       ],
       "localRemoved": []
     }

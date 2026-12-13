@@ -11,6 +11,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,11 +43,12 @@ import website.sung.mangossh.ui.components.MangoSettingsCard
 @Composable
 internal fun HostEditorDialog(hosts: List<ConnectionProfile>, defaults: ConnectionPreferences,
     initialHost: ConnectionProfile?, keys: List<SshKeySummary>, snippets: List<CommandSnippet>,
-    onDismiss: () -> Unit, onSave: (ConnectionProfileDraft, EditorSaveOperation) -> Unit,
-    prefill: ConnectionProfile? = null, authentications: List<AuthenticationSummary> = emptyList()) {
+    onDismiss: () -> Unit, onSave: (ConnectionProfileDraft, HostShortcutPreset, EditorSaveOperation) -> Unit,
+    prefill: ConnectionProfile? = null, authentications: List<AuthenticationSummary> = emptyList(),
+    initialPreset: HostShortcutPreset = HostShortcutPreset.GLOBAL) {
     val save = remember { EditorSaveOperation(onDismiss) }
     DisposableEffect(save) { onDispose { save.dispose() } }
-    val controller = rememberHostEditorController(initialHost, prefill)
+    val controller = rememberHostEditorController(initialHost, prefill, initialPreset)
     val tablet = LocalWindowInfo.current.containerDpSize.width >= 600.dp
     Dialog(onDismissRequest = { controller.back(onDismiss) }, properties = DialogProperties(
         usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false)) {
@@ -55,7 +57,9 @@ internal fun HostEditorDialog(hosts: List<ConnectionProfile>, defaults: Connecti
             Surface(Modifier.widthIn(max = if (tablet) 720.dp else androidx.compose.ui.unit.Dp.Infinity).fillMaxSize()
                 .testTag(if (tablet) "host_editor_tablet" else "host_editor_phone"),
                 shape = if (tablet) MaterialTheme.shapes.extraLarge else RectangleShape) {
-                HostEditorScreen(controller, hosts, defaults, keys, snippets, onDismiss, { onSave(it, save) }, saveOperation = save, authentications = authentications)
+                HostEditorScreen(controller, hosts, defaults, keys, snippets, onDismiss,
+                    onSave = { onSave(it, controller.draft.shortcutPreset, save) },
+                    saveOperation = save, authentications = authentications)
             }
         }
     }
@@ -104,6 +108,7 @@ internal fun HostEditorScreen(controller: HostEditorController, hosts: List<Conn
                                     HostEditorRow(page.title(), summary, {
                                         focus.clearFocus(); controller.page = page
                                     }, Modifier.testTag("host_editor_open_${page.name}"), problem)
+                                    if (page == HostEditorPage.STARTUP) HostEditorPresetRow(controller)
                                 }
                             }
                         } else {
@@ -156,6 +161,28 @@ internal fun HostEditorScreen(controller: HostEditorController, hosts: List<Conn
             confirmButton = { TextButton(onClick = { controller.draft = next; controller.pendingDraft = null },
                 modifier = Modifier.testTag("host_editor_confirm_change")) { Text(stringResource(R.string.common_ok)) } },
             dismissButton = { TextButton(onClick = { controller.pendingDraft = null }) { Text(stringResource(R.string.common_cancel)) } })
+    }
+}
+
+@Composable
+private fun HostEditorPresetRow(controller: HostEditorController) {
+    val draft = controller.draft
+    val focus = LocalFocusManager.current
+    var choosing by rememberSaveable(draft.id) { mutableStateOf(false) }
+    HostEditorRow(stringResource(R.string.host_shortcut_preset), draft.shortcutPreset.title(), {
+        focus.clearFocus()
+        choosing = true
+    }, Modifier.testTag("host_editor_shortcut_preset"))
+    if (choosing) {
+        HostPresetDialog(
+            host = draft.label.ifBlank { draft.hostname }.ifBlank { stringResource(R.string.ui_new_server) },
+            preset = draft.shortcutPreset,
+            onChoose = {
+                controller.draft = controller.draft.copy(shortcutPreset = it)
+                choosing = false
+            },
+            onDismiss = { choosing = false },
+        )
     }
 }
 

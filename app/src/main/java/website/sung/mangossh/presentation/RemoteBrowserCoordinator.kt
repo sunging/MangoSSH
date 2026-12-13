@@ -377,14 +377,31 @@ internal class RemoteBrowserCoordinator(
         browserJob = scope.launch { openHomeDirectory(transfer.sessionId, transfer.remotePath) }
     }
 
-    fun selectPath(path: String) {
-        _state.update { state ->
-            state?.copy(selectedPaths = if (path in state.selectedPaths) state.selectedPaths - path else state.selectedPaths + path)
+    /** Filtering never re-lists the directory and is cancelled by the next navigation or refresh. */
+    fun changeListing(source: RemoteBrowserUiState, options: RemoteListingOptions) {
+        if (access.locked.value || _state.value?.isCurrentListing(source) != true) return
+        val generation = access.generation
+        browserJob?.cancel()
+        browserJob = scope.launch {
+            val view = withContext(Dispatchers.Default) {
+                options.project(source.entries, System.currentTimeMillis() / 1000)
+            }
+            if (access.locked.value || access.generation != generation) return@launch
+            _state.update { current ->
+                if (current?.isCurrentListing(source) == true) current.withListingView(view) else current
+            }
         }
     }
 
-    fun selectAllPaths() {
-        _state.update { it?.copy(selectedPaths = it.entries.map { entry -> entry.path }.toSet()) }
+    fun selectPath(source: RemoteBrowserUiState, path: String) {
+        _state.update { state ->
+            if (state?.isCurrentListing(source) != true || state.visibleEntries.none { it.path == path }) state
+            else state.copy(selectedPaths = if (path in state.selectedPaths) state.selectedPaths - path else state.selectedPaths + path)
+        }
+    }
+
+    fun selectAllPaths(source: RemoteBrowserUiState) {
+        _state.update { it?.selectVisiblePaths(source) }
     }
 
     fun clearSelection() {
@@ -473,20 +490,21 @@ internal class RemoteBrowserCoordinator(
             if (state?.sessionId != sessionId) state else state.copy(
                 path = path, isLoading = true, errorMessage = null, selectedPaths = emptySet(),
                 entries = if (state.path == path) state.entries else emptyList(),
+                listingView = state.listingView.takeIf { state.path == path },
                 truncated = state.path == path && state.truncated,
             )
         }
         runCatching { sessionController.listRemoteDirectory(sessionId, path) }
             .forCurrentBrowserRead { cancelledDirectory(sessionId) }
             .onSuccess { listing ->
+                val options = _state.value?.takeIf { it.sessionId == sessionId && it.path == listing.path }
+                    ?.listingView?.options
+                val view = if (options == null) null else withContext(Dispatchers.Default) {
+                    options.project(listing.entries, System.currentTimeMillis() / 1000)
+                }
                 _state.update { state ->
-                    if (state?.sessionId != sessionId) state else state.copy(
-                        path = listing.path,
-                        entries = listing.entries,
-                        truncated = listing.truncated,
-                        isLoading = false,
-                        errorMessage = null,
-                    )
+                    if (state?.sessionId != sessionId || state.path != path) state
+                    else state.withLoadedListing(listing, view)
                 }
             }
             .onFailure { error ->

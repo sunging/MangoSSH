@@ -31,8 +31,11 @@ import website.sung.mangossh.data.vault.PortForwardRule
 import website.sung.mangossh.data.vault.PortForwardType
 import website.sung.mangossh.data.vault.VaultStatus
 import website.sung.mangossh.domain.ConnectionProfile
+import website.sung.mangossh.domain.HostShortcutPreset
 import website.sung.mangossh.domain.TmuxWorkspace
 import website.sung.mangossh.domain.WorkspaceMode
+import website.sung.mangossh.presentation.EditorSaveOperation
+import website.sung.mangossh.presentation.HostEditorDraft
 import website.sung.mangossh.presentation.MangoSshViewModel
 import website.sung.mangossh.presentation.uiText
 
@@ -99,7 +102,13 @@ class FdroidReviewInstrumentedTest {
                 assertTrue(controller.sessions.value.isEmpty())
                 assertTrue("The disposable endpoint must not already be trusted", fixtureTrust().isEmpty())
                 vault.upsertSnippet(CommandSnippet(prefix, "Disposable marker", marker))
-                vault.upsertProfile(profile)
+                val save = EditorSaveOperation()
+                withContext(Dispatchers.Main) {
+                    model.saveHost(HostEditorDraft.from(profile).toProfileDraft(), HostShortcutPreset.EDITOR, save)
+                }
+                awaitCondition("host editor save") { !save.busy }
+                assertNull(save.error)
+                assertEquals(HostShortcutPreset.EDITOR, model.hostPresetForEditor(prefix))
 
                 // First-use cancellation must leave trust untouched and retry must ask again.
                 val cancelled = connect()
@@ -120,6 +129,7 @@ class FdroidReviewInstrumentedTest {
                 controller.send(firstRetry, "$inputMarker\r".encodeToByteArray())
                 awaitCondition("reconnected terminal input") { hasMarker(firstRetry, inputMarker) }
                 assertFalse(hasMarker(firstRetry, marker))
+                withContext(Dispatchers.Main) { model.setSessionPreset(firstRetry, HostShortcutPreset.SHELL) }
                 controller.close(firstRetry)
                 ended(firstRetry)
 
@@ -132,6 +142,7 @@ class FdroidReviewInstrumentedTest {
                 changedBytes.fill(0)
                 vault.trustHostKey(changed)
                 val changedId = retry(firstRetry)
+                assertNull(model.terminalVisits.value.presetOverrides[changedId])
                 val changedPrompt = hostPrompt(changedId)
                 assertEquals(HostKeyPromptKind.CHANGED, changedPrompt.kind)
                 controller.respondToPrompt(changedPrompt.requestId, null)
@@ -151,6 +162,7 @@ class FdroidReviewInstrumentedTest {
                 val rejected = connect()
                 awaitCondition("authentication prompt") { controller.prompts.value.any { it.sessionId == rejected && it is SessionPrompt.Authentication } }
                 val auth = controller.prompts.value.filterIsInstance<SessionPrompt.Authentication>().single { it.sessionId == rejected }
+                withContext(Dispatchers.Main) { model.setSessionPreset(rejected, HostShortcutPreset.SHELL) }
                 controller.respondToPrompt(auth.requestId, listOf(UUID.randomUUID().toString(), "false"))
                 ended(rejected)
                 assertEquals(SessionEndMessageKind.AUTHENTICATION_FAILED,
@@ -159,6 +171,20 @@ class FdroidReviewInstrumentedTest {
                 vault.upsertProfile(profile)
                 val live = retry(rejected)
                 opened(live)
+                assertEquals(HostShortcutPreset.SHELL, model.terminalVisits.value.presetOverrides[live])
+                assertEquals(HostShortcutPreset.EDITOR, model.hostPresetForEditor(prefix))
+                val other = connect()
+                opened(other)
+                assertNull(model.terminalVisits.value.presetOverrides[other])
+                withContext(Dispatchers.Main) { model.setSessionPreset(other, HostShortcutPreset.GLOBAL) }
+                // Configuration changes recreate the activity while both sessions continue running.
+                scenario.recreate()
+                scenario.onActivity { model = ViewModelProvider(it)[MangoSshViewModel::class.java] }
+                assertEquals(HostShortcutPreset.GLOBAL, model.terminalVisits.value.presetOverrides[other])
+                assertEquals(HostShortcutPreset.SHELL, model.terminalVisits.value.presetOverrides[live])
+                controller.close(other)
+                ended(other)
+                awaitCondition("explicit close retires preset") { other !in model.terminalVisits.value.presetOverrides }
 
                 val listen = ServerSocket(0).use { it.localPort }
                 val rule = PortForwardRule(prefix, profile.id, PortForwardType.LOCAL, bindPort = listen,

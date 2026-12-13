@@ -30,6 +30,22 @@ class TerminalShortcutSettingsInstrumentedTest {
     val composeRule = createComposeRule()
 
     @Test
+    fun autoLayoutSurvivesSaveAndCanReturnToAFixedRowCount() {
+        var config by mutableStateOf(TerminalShortcutConfig(emptyList(), rowCount = 1))
+        composeRule.setContent {
+            MaterialTheme { TerminalShortcutSettingsCard(config = config, onSave = { config = it }) }
+        }
+        composeRule.onNodeWithTag("terminal_shortcuts_customize").performClick()
+        composeRule.onNodeWithTag("terminal_shortcuts_rows_auto").performScrollTo().performClick()
+        composeRule.onNodeWithTag("terminal_shortcuts_save").performClick()
+        composeRule.runOnIdle { assertEquals(TerminalShortcutConfig(emptyList(), 2, true), config) }
+        composeRule.onNodeWithTag("terminal_shortcuts_customize").performClick()
+        composeRule.onNodeWithTag("terminal_shortcuts_rows_2").performClick()
+        composeRule.onNodeWithTag("terminal_shortcuts_save").performClick()
+        composeRule.runOnIdle { assertEquals(TerminalShortcutConfig(emptyList(), 2, false), config) }
+    }
+
+    @Test
     fun rowSelectionIsDraftUntilSavedAndRestoresWithDefaults() {
         var config by mutableStateOf(TerminalShortcutConfig(emptyList()))
         composeRule.setContent {

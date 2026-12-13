@@ -20,8 +20,8 @@
     "linuxAmd64Sha256": "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
   },
   "tsnet": {
-    "tailscaleVersion": "v1.106.3",
-    "tailscaleCommit": "7e9999a533f50c39f18919e1879bc48cd963036c",
+    "tailscaleVersion": "v1.106.5",
+    "tailscaleCommit": "9427c4b5d01e9f0374794cfa58dd3afd987f617a",
     "gomobileVersion": "v0.0.0-20260709172247-6129f5bee9d5",
     "patchFile": "tools/patches/tailscale-tsnet-no-logtail.patch",
     "hashes": {

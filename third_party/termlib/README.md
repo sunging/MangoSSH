@@ -15,6 +15,16 @@ MangoSSH carries the following source modifications, kept additive to the
 upstream defaults so a future re-sync is a straightforward re-apply. Each
 modified file carries a `Modified by MangoSSH` header line.
 
+- TerminalSearch.kt, PackedCells.kt and Terminal.kt support local search over
+  immutable frames. Streaming matching spans soft wraps, excludes inactive
+  history and maps UTF-16 offsets to displayed columns. Only native padding
+  before a wrapped wide glyph is skipped. A neighboring damage probe refreshes
+  the previous row's break and late matches are checked against the retained
+  cells before scrolling or drawing. The host can request
+  the live bottom and observe actual terminal cell height for adaptive chrome.
+- TerminalEmulator.kt queues toolbar keys and text macros through the same
+  per-session FIFO as keyboard and IME input. The output callback verifies
+  the original session and generation again, including chunked writes.
 - `TerminalEmulator.kt`: `TerminalEmulatorFactory.create` and
   `TerminalEmulatorImpl` accept an optional `maxScrollbackLines` parameter
   (default `1000`, matching the upstream hardcoded limit) so MangoSSH's settings
@@ -87,6 +97,13 @@ modified file carries a `Modified by MangoSSH` header line.
 
 Upstream now logs through SLF4J. MangoSSH ships the no-output SLF4J provider,
 so none of these messages, which can include terminal state, are emitted.
+
+The ordered patch scrollback-soft-wrap.patch preserves non-reflowing primary
+and alternate line breaks on height-only resizes. The native push callback
+uses the outgoing break of each actual source row, including multi-row
+shrinks. TerminalCallbacks.kt and TerminalEmulator.kt return a distinct
+success value for an intact, soft-wrapped row on the final pop chunk. This
+allows restoring the next row's continuation when the viewport grows.
 
 JNI and libvterm sources are imported from that same commit under `src/main/cpp`
 and built by AGP/CMake with NDK r27d. The Maven AAR is no longer a native input.
