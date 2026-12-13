@@ -433,10 +433,31 @@ jobs:
         if: always()
         run: adb -s emulator-5554 emu kill || true
 
-      - name: Upload instrumented test report
-        if: always()
+      # Publish the merge gate's inventory before the larger diagnostic report.
+      # A timeout can leave a partial artifact. Retry each upload once under
+      # its own shard-specific name and let the second failure fail the job.
+      - name: Upload verified shard inventory
+        id: inventory
+        continue-on-error: true
         uses: actions/upload-artifact@v7
-        with:
+        with: &shard-inventory
+          name: MangoSSH-shard-${{ matrix.suite }}-${{ matrix.shard }}-${{ github.sha }}
+          path: build/device-shards/shard-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+      - name: Retry verified shard inventory upload
+        if: ${{ !cancelled() && steps.inventory.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with: *shard-inventory
+
+      - name: Upload instrumented test report
+        id: report
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with: &test-report
           name: MangoSSH-instrumented-test-report-${{ matrix.suite }}-${{ matrix.shard }}-${{ github.sha }}
           path: |
             build/device-diagnostics
@@ -446,14 +467,12 @@ jobs:
             third_party/termlib/build/outputs/androidTest-results/connected/**/TEST-*.xml
           if-no-files-found: warn
           retention-days: 14
+          overwrite: true
 
-      - name: Upload verified shard inventory
+      - name: Retry instrumented test report upload
+        if: ${{ !cancelled() && steps.report.outcome == 'failure' }}
         uses: actions/upload-artifact@v7
-        with:
-          name: MangoSSH-shard-${{ matrix.suite }}-${{ matrix.shard }}-${{ github.sha }}
-          path: build/device-shards/shard-${{ matrix.shard }}.json
-          if-no-files-found: error
-          retention-days: 14
+        with: *test-report
 
   instrumented-tests:
     # Keep both existing check names as aggregate merge gates.
