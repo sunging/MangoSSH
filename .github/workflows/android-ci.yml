@@ -53,6 +53,25 @@ jobs:
         with:
           cache-read-only: ${{ github.event_name != 'push' || (github.ref != 'refs/heads/main' && github.ref != 'refs/heads/develop') }}
 
+      # Hosted runners can hit Maven Central's shared-IP rate limit. Gradle's
+      # Maven mirror setting covers plugins, app dependencies and -p build-logic.
+      - &central-mirror
+        name: Use the Google Cloud mirror of Maven Central
+        run: |
+          mkdir -p "$HOME/.m2"
+          cat > "$HOME/.m2/settings.xml" <<'XML'
+          <settings>
+            <mirrors>
+              <mirror>
+                <id>google-maven-central</id>
+                <mirrorOf>central</mirrorOf>
+                <url>https://maven-central.storage-download.googleapis.com/maven2/</url>
+              </mirror>
+            </mirrors>
+          </settings>
+          XML
+          echo "GRADLE_OPTS=${GRADLE_OPTS:-} -Dorg.gradle.mirror.maven.settings=true" >> "$GITHUB_ENV"
+
       # Git preserves Windows checkout permissions, so restore the executable bit
       # required by the Linux runner before invoking the wrapper.
       - name: Make Gradle wrapper executable
@@ -180,6 +199,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           cache-read-only: true
+      - *central-mirror
       - run: chmod +x gradlew
       - uses: ./.github/actions/prepare-native
         with:
@@ -353,6 +373,8 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           cache-read-only: true
+
+      - *central-mirror
 
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
