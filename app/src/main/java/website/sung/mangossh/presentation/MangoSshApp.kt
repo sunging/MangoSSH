@@ -847,6 +847,7 @@ private fun ActiveTerminalContent(
     androidx.compose.runtime.key(activeSession.id) {
         TerminalSessionScreen(
             session = activeSession,
+            snippets = snippets,
             recentSessions = recent,
             onSwitchSession = { id ->
                 // Recheck immediately: a session can end while the picker is open.

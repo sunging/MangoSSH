@@ -24,7 +24,9 @@ keep on your own WebDAV server.
   connection for files, port forwards and server resource reports.
 - Jump hosts, SSH agent forwarding, and optional tmux workspaces that reattach
   on reconnect.
-- Snippets that run automatically when a shell opens.
+- Preview and insert saved snippets from **Terminal actions → Insert snippet**
+  in SSH and Mosh sessions, or configure a host to send one when the shell opens.
+  Manual insertion preserves existing line breaks without adding a newline.
 - Star favorite hosts and filter them without changing the manual order.
 - Live connection health, and sessions that stay up in the background.
 

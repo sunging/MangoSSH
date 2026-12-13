@@ -1,5 +1,18 @@
 <resources>
     <string name="terminal_actions">Terminal actions</string>
+    <string name="terminal_insert_snippet">Insert snippet</string>
+    <string name="terminal_snippet_insert">Insert</string>
+    <string name="terminal_snippet_insert_multiline">Insert multiple lines</string>
+    <string name="terminal_snippet_no_enter">Inserts text without pressing Enter.</string>
+    <string name="terminal_snippet_warning">This snippet contains line breaks. Commands may run immediately.</string>
+    <string name="terminal_snippet_shortened">Only the beginning is shown. Inserting sends the full snippet.</string>
+    <string name="terminal_snippet_empty">No snippets yet. Add one in Settings → Snippets.</string>
+    <string name="terminal_snippet_blocked">This snippet is empty or contains invalid text or unsupported control characters.</string>
+    <string name="terminal_snippet_too_large">This snippet is too large to insert. Split it into smaller snippets in Settings.</string>
+    <plurals name="terminal_snippet_lines">
+        <item quantity="one">%1$d line</item>
+        <item quantity="other">%1$d lines</item>
+    </plurals>
     <string name="terminal_find">Find in terminal</string>
     <string name="terminal_find_hint">Find text</string>
     <string name="terminal_find_pending">Searching…</string>

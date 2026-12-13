@@ -37,7 +37,7 @@ import website.sung.mangossh.data.vault.CommandSnippet
 import website.sung.mangossh.ui.components.MangoSectionHeader
 import website.sung.mangossh.ui.components.MangoSettingsCard
 
-/** Snippets detail page: post-connect commands that a host can run automatically. */
+/** Saved commands for manual terminal insertion and optional host startup. */
 @Composable
 internal fun SnippetSettingsPage(
     state: SnippetSettingsState,
@@ -55,14 +55,14 @@ internal fun SnippetSettingsPage(
     ) {
         item {
             MangoSectionHeader(
-                text = stringResource(R.string.ui_post_connect_snippets),
+                text = stringResource(R.string.settings_snippets_header),
                 modifier = Modifier.padding(start = 16.dp),
             )
         }
         item {
             MangoSettingsCard {
                 Text(
-                    stringResource(R.string.ui_a_snippet_selected_in_the_host_editor_is_sent_automatically_when_the_she),
+                    stringResource(R.string.settings_snippets_help),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

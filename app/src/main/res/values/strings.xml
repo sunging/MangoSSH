@@ -336,7 +336,7 @@
     <string name="common_start">Start</string>
     <string name="common_stop">Stop</string>
     <string name="common_submit">Submit</string>
-    <string name="ui_a_snippet_selected_in_the_host_editor_is_sent_automatically_when_the_she">A snippet selected in the host editor is sent automatically when the shell opens.</string>
+    <string name="settings_snippets_help">Choose Insert snippet from Terminal actions to preview and insert a snippet without adding a newline. To send one automatically when the shell opens, select it in the host editor.</string>
     <string name="ui_a_socks5_proxy_does_not_need_a_destination_host_or_port">A SOCKS5 proxy does not need a destination host or port.</string>
     <string name="ui_active_sessions">Active sessions</string>
     <string name="ui_add_an_ssh_mosh_or_tailnet_host_profile_keys_are_managed_and_shared_sepa">Add an SSH, Mosh, or Tailnet host profile. Keys are managed and shared separately once the secure vault is available.</string>
@@ -344,7 +344,7 @@
     <string name="ui_app_lock_sync_and_tailnet">Appearance, terminal, security, and more</string>
     <string name="ui_app_pin_is_enabled_unlocking_is_required_when_returning_to_the_foregroun">App PIN is enabled. Unlocking is required when returning to the foreground; the local vault remains encrypted by Android Keystore.</string>
     <string name="ui_app_protection">App protection</string>
-    <string name="ui_append_newline_automatically">Append newline automatically</string>
+    <string name="ui_append_newline_automatically">Append a newline on startup</string>
     <string name="ui_authenticating">Authenticating</string>
     <string name="ui_authentication">Authentication</string>
     <string name="ui_back_to_hosts">Back to hosts</string>
@@ -431,7 +431,7 @@
     <string name="ui_paused">Paused</string>
     <string name="ui_port">Port</string>
     <string name="ui_port_forwarding">Port forwarding</string>
-    <string name="ui_post_connect_snippets">Post-connect snippets</string>
+    <string name="settings_snippets_header">Saved commands and scripts</string>
     <string name="ui_previous_fingerprint">Previous fingerprint: </string>
     <string name="ui_private_key_passphrase_optional">Private-key passphrase (optional)</string>
     <string name="ui_protocol">Protocol</string>
@@ -510,7 +510,7 @@
     <string name="settings_category_backup_title">Backup &amp; sync</string>
     <string name="settings_category_backup_summary">Encrypted export, import, and WebDAV</string>
     <string name="settings_category_snippets_title">Snippets</string>
-    <string name="settings_category_snippets_summary">Post-connect commands</string>
+    <string name="settings_category_snippets_summary">Insert commands manually or send them on startup</string>
     <string name="settings_category_tsnet_title">Embedded Tailscale</string>
     <string name="settings_category_tsnet_summary">Userspace tsnet node enrollment</string>
     <string name="settings_category_connection_title">Connection</string>
