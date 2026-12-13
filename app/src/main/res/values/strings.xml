@@ -722,9 +722,15 @@
     <string name="diagnostics_route_note">The route is configured, not a measurement of the actual system VPN path. Native Mosh packet timing is unavailable.</string>
     <string name="diagnostics_route">Configured route: %1$s</string>
     <string name="diagnostics_phase">Current or final connection stage: %1$s</string>
-    <string name="diagnostics_sent">Last SSH send (seconds ago): %1$s</string>
-    <string name="diagnostics_received">Last SSH receive (seconds ago): %1$s</string>
-    <string name="diagnostics_confirmed">Last acknowledged SSH probe (seconds ago): %1$s</string>
+    <string name="diagnostics_sent">Last SSH send: %1$s</string>
+    <string name="diagnostics_received">Last SSH receive: %1$s</string>
+    <string name="diagnostics_confirmed">Last acknowledged SSH probe: %1$s</string>
+    <plurals name="diagnostics_age_seconds">
+        <item quantity="one">%1$d second ago</item>
+        <item quantity="other">%1$d seconds ago</item>
+    </plurals>
+    <string name="diagnostics_age_minutes_seconds">%1$dm %2$ds ago</string>
+    <string name="diagnostics_age_hours_minutes">%1$dh %2$dm ago</string>
     <string name="diagnostics_mosh">Mosh running: %1$s</string>
     <string name="diagnostics_companion">SSH companion: %1$s</string>
     <string name="diagnostics_network">Network: %1$s</string>

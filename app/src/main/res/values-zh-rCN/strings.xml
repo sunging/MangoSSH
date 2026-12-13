@@ -696,9 +696,14 @@
     <string name="diagnostics_route_note">路由为配置值，不表示已验证系统 VPN 实际路径；原生 Mosh 收发时刻暂不可测。</string>
     <string name="diagnostics_route">配置路由：%1$s</string>
     <string name="diagnostics_phase">当前或结束时的连接阶段：%1$s</string>
-    <string name="diagnostics_sent">最近 SSH 发送（秒前）：%1$s</string>
-    <string name="diagnostics_received">最近 SSH 接收（秒前）：%1$s</string>
-    <string name="diagnostics_confirmed">最近 SSH 探测应答（秒前）：%1$s</string>
+    <string name="diagnostics_sent">最近 SSH 发送：%1$s</string>
+    <string name="diagnostics_received">最近 SSH 接收：%1$s</string>
+    <string name="diagnostics_confirmed">最近 SSH 探测应答：%1$s</string>
+    <plurals name="diagnostics_age_seconds">
+        <item quantity="other">%1$d 秒前</item>
+    </plurals>
+    <string name="diagnostics_age_minutes_seconds">%1$d 分 %2$d 秒前</string>
+    <string name="diagnostics_age_hours_minutes">%1$d 小时 %2$d 分前</string>
     <string name="diagnostics_mosh">Mosh 运行状态：%1$s</string>
     <string name="diagnostics_companion">SSH 配套连接：%1$s</string>
     <string name="diagnostics_network">网络：%1$s</string>
