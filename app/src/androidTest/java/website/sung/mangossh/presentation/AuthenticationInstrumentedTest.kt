@@ -212,9 +212,17 @@ class AuthenticationInstrumentedTest {
             TsnetQuickConnectDialog(device, emptyList(), emptyList(), {}, result::set, {}, {}, authentications = authentications)
         } }
         compose.onNodeWithTag("embedded_tsnet_quick_connect_username").performTextInput("test")
-        compose.onNodeWithTag("embedded_tsnet_quick_connect_credential").performScrollTo().performClick()
-        compose.onNodeWithTag("embedded_tsnet_quick_connect_credential_option_2").performClick()
-        compose.onNodeWithTag("embedded_tsnet_quick_connect_confirm").performClick()
+        // The IME can still be moving both dialogs. Activate the tagged choices
+        // directly and verify the selection in the parent before submitting.
+        val tag = "embedded_tsnet_quick_connect_credential"
+        val credential = compose.onNodeWithTag(tag)
+        credential.performScrollTo().performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
+        compose.onNodeWithTag("${tag}_option_2").assertTextContains(authentications[1].label)
+            .performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
+        compose.onNodeWithTag("${tag}_options").assertDoesNotExist()
+        credential.assertTextContains(authentications[1].label)
+        compose.onNodeWithTag("embedded_tsnet_quick_connect_confirm").assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
         compose.waitUntil(5_000) { result.get() != null }
         val profile = requireNotNull(result.get())
         assertEquals("two", profile.authenticationId)
