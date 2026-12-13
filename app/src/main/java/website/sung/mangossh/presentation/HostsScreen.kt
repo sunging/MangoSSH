@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -24,17 +23,16 @@ import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Keyboard
-import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -49,6 +47,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -305,8 +305,8 @@ internal fun SecurityBanner(vaultStatus: VaultStatus) {
 }
 
 /**
- * The leading star changes only the favorite flag. Tapping the card connects, and the menu
- * groups per-host settings, file access and actions on the manual order.
+ * Tapping the card connects. The title star reports favorite status, and the menu
+ * controls favorites, per-host settings, file access and manual ordering.
  */
 @Composable
 private fun HostCard(
@@ -340,25 +340,29 @@ private fun HostCard(
             modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconToggleButton(checked = host.favorite, onCheckedChange = onSetFavorite,
-                modifier = Modifier.size(48.dp)) {
-                Icon(
-                    imageVector = if (host.favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                    contentDescription = stringResource(
-                        if (host.favorite) R.string.host_unstar else R.string.host_star, host.label,
-                    ),
-                    tint = if (host.favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                )
-            }
-            Spacer(Modifier.width(4.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    host.label,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        host.label,
+                        modifier = Modifier.weight(1f, fill = false),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (host.favorite) {
+                        val favoriteState = stringResource(R.string.host_favorite_state)
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp).semantics { stateDescription = favoriteState },
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
                 Text(
                     text = "${host.username}@${host.endpoint}",
                     style = MaterialTheme.typography.bodySmall,
@@ -389,6 +393,16 @@ private fun HostCard(
                     )
                 }
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(if (host.favorite) R.string.host_unstar else R.string.host_star)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (host.favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = { menuExpanded = false; onSetFavorite(!host.favorite) },
+                    )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.ui_files)) },
                         leadingIcon = { Icon(Icons.Outlined.Folder, contentDescription = null) },

@@ -70,7 +70,7 @@ class HostWorkflowInstrumentedTest {
     @Test fun favoriteUpdateDuringDragSurvivesAValidReorder() {
         beginSwap()
         compose.runOnIdle { hosts = listOf(first.copy(favorite = true), second) }
-        compose.onNodeWithContentDescription(context.getString(R.string.host_unstar, first.label)).assertIsDisplayed()
+        compose.onNode(hasText(first.label) and hasStateDescription(text(R.string.host_favorite_state))).assertIsDisplayed()
         compose.onRoot().performTouchInput { up() }
         compose.runOnIdle { assertEquals(listOf(listOf(second.id, first.id)), submissions) }
     }
@@ -92,14 +92,14 @@ class HostWorkflowInstrumentedTest {
         compose.runOnIdle { hosts = listOf(first.copy(favorite = true), second) }
         compose.waitForIdle()
         compose.onRoot().performTouchInput { cancel() }
-        compose.onNodeWithContentDescription(context.getString(R.string.host_unstar, first.label)).assertIsDisplayed()
+        compose.onNode(hasText(first.label) and hasStateDescription(text(R.string.host_favorite_state))).assertIsDisplayed()
         val a = compose.onNodeWithText(first.label).fetchSemanticsNode().boundsInRoot
         val b = compose.onNodeWithText(second.label).fetchSemanticsNode().boundsInRoot
         assertTrue(a.top < b.top)
         compose.runOnIdle { assertTrue(submissions.isEmpty()) }
     }
 
-    @Test fun starAndPresetDoNotConnectAndRemovingLastFavoriteLeavesAnExit() {
+    @Test fun favoriteMenuAndPresetDoNotConnectAndRemovingLastFavoriteLeavesAnExit() {
         var host by mutableStateOf(ConnectionProfile(label = UUID.randomUUID().toString(),
             hostname = UUID.randomUUID().toString() + ".invalid", username = UUID.randomUUID().toString()))
         var favorites by mutableStateOf(false)
@@ -122,20 +122,40 @@ class HostWorkflowInstrumentedTest {
                 }
             }
         }
-        fun action(id: Int) = compose.onNodeWithContentDescription(context.getString(id, host.label))
-        action(R.string.host_star).performClick()
+        fun openMenu() = compose.onNodeWithContentDescription(context.getString(R.string.ui_host_actions, host.label))
+            .performClick()
+        fun marker() = compose.onNode(hasStateDescription(text(R.string.host_favorite_state)), useUnmergedTree = true)
+        fun title() = compose.onNodeWithText(host.label, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        marker().assertDoesNotExist()
+        val unstarredTitle = title()
+        openMenu()
+        compose.onNodeWithText(text(R.string.host_star)).performClick()
         compose.runOnIdle { assertTrue(host.favorite) }
+        compose.onNodeWithText(text(R.string.host_star)).assertDoesNotExist()
+        marker().assertIsDisplayed().assertHasNoClickAction().assertWidthIsEqualTo(16.dp)
+        val star = marker().fetchSemanticsNode().boundsInRoot
+        val longTitle = title()
+        assertEquals(unstarredTitle.left, longTitle.left, 1f)
+        assertTrue(longTitle.right < star.left && star.right <= unstarredTitle.right + 1f)
+        compose.runOnIdle { host = host.copy(label = "Dev") }
+        val shortTitle = title()
+        val gap = marker().fetchSemanticsNode().boundsInRoot.left - shortTitle.right
+        assertEquals(with(compose.density) { 6.dp.toPx() }, gap, 1f)
         compose.onNodeWithContentDescription(text(R.string.ui_sort_hosts)).performClick()
         compose.onNodeWithText(text(R.string.host_favorites_only)).performClick()
-        action(R.string.ui_host_actions).performClick()
+        openMenu()
         compose.onNodeWithText(text(R.string.common_move_down)).assertDoesNotExist()
         compose.onNodeWithText(text(R.string.host_shortcut_preset)).performClick()
         compose.onNodeWithTag("host-preset-EDITOR").performScrollTo().performClick()
         compose.onNodeWithText(text(R.string.common_save)).performClick()
         compose.runOnIdle { assertEquals(HostShortcutPreset.EDITOR, preset) }
-        action(R.string.host_unstar).performClick()
+        openMenu()
+        compose.onNodeWithText(text(R.string.host_unstar)).performClick()
         compose.onNodeWithText(text(R.string.host_favorites_empty)).assertIsDisplayed()
         compose.onNodeWithTag("host-clear-favorites-filter").performClick()
-        action(R.string.host_star).assertIsDisplayed()
+        compose.onNodeWithText(host.label).assertIsDisplayed()
+        marker().assertDoesNotExist()
+        openMenu()
+        compose.onNodeWithText(text(R.string.host_star)).assertIsDisplayed()
     }
 }

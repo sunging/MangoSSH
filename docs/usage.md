@@ -4,7 +4,9 @@ Details of behavior that the [README](../README.md) only summarizes.
 
 ## Organizing and importing hosts
 
-Tap the star on a host card, then open **Sort hosts › Favorites only**.
+Open the host card’s **⋮** menu and choose **Add to favorites**. A star
+appears beside the host name. Choose **Remove from favorites** in the
+same menu to remove it. To see just your favorites, open **Sort hosts › Favorites only**.
 Search narrows the current list further. Clear the filter with the chip
 above the list. Manual reordering is available when you show all hosts
 in manual order. The stars travel with your encrypted profiles. Host pickers
