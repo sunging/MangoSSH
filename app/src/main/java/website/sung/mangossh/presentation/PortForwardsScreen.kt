@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -22,17 +23,24 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -256,9 +264,9 @@ internal fun PortForwardsScreen(
                     // Fixed slot, like the failure detail below: address and activity while
                     // running, the stop caveat after an unconfirmed remote stop.
                     val active = running?.takeIf { it.phase == PortForwardRuntimePhase.ACTIVE }
+                    ForwardBinding(active, onCopyAddress)
                     val infoText = when {
                         active != null -> listOfNotNull(
-                            active.boundAddress?.let { stringResource(R.string.port_forward_bound, it) },
                             stringResource(R.string.port_forward_connections, active.activeConnections, active.totalConnections),
                             active.lastActivityEpochMillis?.let { at ->
                                 stringResource(R.string.port_forward_last_activity,
@@ -316,18 +324,15 @@ internal fun PortForwardsScreen(
                                 }
                             },
                             enabled = running?.phase != PortForwardRuntimePhase.STOPPING && (running != null || canStart),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                         ) { Text(if (running == null) startText else stopText) }
-                        if (active != null && active.localClientAddress() != null) {
-                            OutlinedButton(onClick = { onCopyAddress(active) }) {
-                                Text(stringResource(R.string.forward_copy_address))
-                            }
-                        }
                         if (saved != null) {
                             OutlinedButton(
                                 onClick = {
                                     editingRuleId = rule.id
                                     showRuleEditor = true
                                 },
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                             ) { Text(stringResource(R.string.common_edit)) }
                             TextButton(onClick = { onRemoveRule(rule.id) }) { Text(stringResource(R.string.common_remove)) }
                         }
@@ -368,6 +373,36 @@ internal fun PortForwardsScreen(
                 },
                 onSaveAndRestart = onSaveAndRestart,
             )
+        }
+    }
+}
+
+/** Keep the row in place across listener transitions, even when there is no binding to show. */
+@Composable
+private fun ForwardBinding(active: PortForwardRuntimeState?, onCopyAddress: (PortForwardRuntimeState) -> Unit) {
+    val address = active?.boundAddress
+    Row(
+        modifier = if (address == null) Modifier.height(0.dp) else Modifier.padding(top = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = address?.let { stringResource(R.string.port_forward_bound, it) }.orEmpty(),
+            modifier = Modifier.weight(1f, fill = false),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        if (active != null && active.localClientAddress() != null) {
+            val label = stringResource(R.string.forward_copy_address)
+            TooltipBox(
+                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+                tooltip = { PlainTooltip { Text(label) } },
+                state = rememberTooltipState(),
+                focusable = false,
+            ) {
+                IconButton(onClick = { onCopyAddress(active) }) {
+                    Icon(Icons.Outlined.ContentCopy, contentDescription = label, modifier = Modifier.size(20.dp))
+                }
+            }
         }
     }
 }

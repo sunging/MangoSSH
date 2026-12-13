@@ -136,8 +136,9 @@ resolve on the destination side described above. Editing or switching types
 preserves addresses, and existing rules and backup files are unchanged.
 
 **Save** keeps existing clients connected. The page shows the actual
-listener, target and SSH connection alongside the saved settings. Use
-**Copy local address** for a running local or SOCKS5 listener.
+listener, target and SSH connection alongside the saved settings. Tap the
+**Copy local address** icon beside the listening address of a running local
+or SOCKS5 forward.
 
 Use **Save and restart** to replace a listener immediately. Confirming
 disconnects its clients after the save succeeds. If the new listener

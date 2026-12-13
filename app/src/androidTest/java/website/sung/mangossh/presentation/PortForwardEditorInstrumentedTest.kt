@@ -4,7 +4,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import website.sung.mangossh.R
@@ -148,8 +152,50 @@ class PortForwardEditorInstrumentedTest {
         showRunning(proxy, listOf(saved), runtime = live, sessions = { listOf(session) }, copy = { copied = it.localClientAddress() })
         compose.onNodeWithText(context.getString(R.string.port_forward_bound, live.boundAddress), substring = true).assertExists()
         compose.onNodeWithText(context.getString(R.string.port_forward_carrier_ssh), substring = true).assertExists()
-        compose.onNodeWithText(context.getString(R.string.forward_copy_address)).performScrollTo().performClick()
+        compose.onNodeWithContentDescription(context.getString(R.string.forward_copy_address)).performScrollTo().performClick()
         compose.runOnIdle { org.junit.Assert.assertEquals("[::1]:4567", copied) }
+    }
+
+    @Test fun phoneKeepsActionsTogetherAndCopiesTheLocalAddressBesideTheWildcardBinding() {
+        val rule = proxy.copy(bindHost = "0.0.0.0")
+        val live = PortForwardRuntimeState(rule.id, session.id, rule, PortForwardRuntimePhase.ACTIVE,
+            boundAddress = "0.0.0.0:1080", carrier = PortForwardCarrier.SSH_SESSION)
+        val forwards = mutableStateOf(listOf(live))
+        var copied: String? = null
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(360.dp, 720.dp)) then
+                DeviceConfigurationOverride.FontScale(1f)) {
+                MaterialTheme {
+                    PortForwardsScreen(
+                        hosts = listOf(example), rules = listOf(rule), activeForwards = forwards.value,
+                        sessions = listOf(session), onSaveRule = { _, _ -> }, onRemoveRule = {},
+                        onStartRule = { _, _ -> }, onStartOnNewConnection = { _, _ -> }, onStopRule = { _, _ -> },
+                        onCopyAddress = { copied = it.localClientAddress() },
+                    )
+                }
+            }
+        }
+        fun assertSingleRow(primary: Int) {
+            val actions = listOf(primary, R.string.common_edit, R.string.common_remove)
+                .map { compose.onNodeWithText(context.getString(it)) }
+            actions.last().performScrollTo()
+            assertEquals(1, actions.map { it.assertIsDisplayed().getUnclippedBoundsInRoot().top }.distinct().size)
+        }
+        assertSingleRow(R.string.common_stop)
+        val label = context.getString(R.string.forward_copy_address)
+        compose.onNodeWithText(label).assertDoesNotExist()
+        val copy = compose.onNodeWithContentDescription(label).performScrollTo().assertHasClickAction()
+        val icon = copy.getUnclippedBoundsInRoot()
+        val binding = compose.onNodeWithText(context.getString(R.string.port_forward_bound, live.boundAddress))
+            .getUnclippedBoundsInRoot()
+        assertTrue(binding.right <= icon.left && binding.top < icon.bottom && binding.bottom > icon.top)
+        copy.performClick()
+        compose.runOnIdle {
+            assertEquals("127.0.0.1:1080", copied)
+            forwards.value = emptyList()
+        }
+        copy.assertDoesNotExist()
+        assertSingleRow(R.string.common_start)
     }
 
     @Test fun remoteListenerHasNoLocalCopyAction() {
@@ -158,7 +204,7 @@ class PortForwardEditorInstrumentedTest {
             boundAddress = "127.0.0.1:1080", carrier = PortForwardCarrier.MOSH_COMPANION)
         showRunning(remote, listOf(remote), runtime = runtime)
         compose.onNodeWithText(context.getString(R.string.port_forward_carrier_mosh), substring = true).assertExists()
-        compose.onNodeWithText(context.getString(R.string.forward_copy_address)).assertDoesNotExist()
+        compose.onNodeWithContentDescription(context.getString(R.string.forward_copy_address)).assertDoesNotExist()
     }
 
     @Test fun backoffShowsTheScheduledTimeAndCancelsTheRightRule() {
@@ -170,7 +216,7 @@ class PortForwardEditorInstrumentedTest {
         val displayed = java.text.DateFormat.getTimeInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(at))
         compose.onNodeWithText(context.getString(R.string.forward_next_retry, displayed)).assertExists()
         compose.onNodeWithText(context.getString(R.string.ui_own_connection), substring = true).assertExists()
-        compose.onNodeWithText(context.getString(R.string.forward_copy_address)).assertDoesNotExist()
+        compose.onNodeWithContentDescription(context.getString(R.string.forward_copy_address)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.forward_cancel_retry)).performScrollTo().performClick()
         compose.runOnIdle { org.junit.Assert.assertEquals(session.id to proxy.id, stopped) }
     }
