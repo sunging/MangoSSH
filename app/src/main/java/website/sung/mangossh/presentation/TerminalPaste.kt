@@ -1,19 +1,24 @@
 package website.sung.mangossh.presentation
 
 import website.sung.mangossh.domain.TerminalPasteConfirmationMode
+import website.sung.mangossh.session.TERMINAL_INPUT_BUFFER_BYTES
 
-/** An immutable clipboard snapshot. Confirmation and delivery use precisely this text. */
+// The remote application can enable bracketed paste between preview and dispatch.
+private const val BRACKETED_PASTE_BYTES = 12 // ESC [ 200 ~ and ESC [ 201 ~
+
+/** Clipboard and snippet previews share the exact text that will be sent to the terminal. */
 internal class TerminalPasteSnapshot private constructor(
     val text: String,
     val utf8Bytes: Int,
-    private val isMultilineOrLarge: Boolean,
+    val hasLineEnding: Boolean,
 ) {
+    val fitsInputBuffer: Boolean get() = utf8Bytes <= TERMINAL_INPUT_BUFFER_BYTES - BRACKETED_PASTE_BYTES
     val previewWasShortened: Boolean get() = text.length > PREVIEW_LIMIT
     fun preview(): String = plainTerminalPreview(text)
 
     fun requiresConfirmation(mode: TerminalPasteConfirmationMode): Boolean = when (mode) {
         TerminalPasteConfirmationMode.ALWAYS -> true
-        TerminalPasteConfirmationMode.MULTILINE_OR_LARGE -> isMultilineOrLarge
+        TerminalPasteConfirmationMode.MULTILINE_OR_LARGE -> hasLineEnding || utf8Bytes > 4_096
         TerminalPasteConfirmationMode.NEVER -> false
     }
 
@@ -22,7 +27,7 @@ internal class TerminalPasteSnapshot private constructor(
          * Blocks control characters that can act as keystrokes or disrupt bracketed paste.
          * Tab and line endings are retained. Invalid UTF-16 cannot be sent losslessly.
          */
-        fun fromClipboard(text: String): TerminalPasteSnapshot? {
+        fun fromText(text: String): TerminalPasteSnapshot? {
             var utf8Bytes = 0
             var hasLineEnding = false
             var offset = 0
@@ -41,7 +46,7 @@ internal class TerminalPasteSnapshot private constructor(
                 }
                 offset += Character.charCount(codePoint)
             }
-            return TerminalPasteSnapshot(text, utf8Bytes, hasLineEnding || utf8Bytes > 4_096)
+            return TerminalPasteSnapshot(text, utf8Bytes, hasLineEnding)
         }
     }
 }

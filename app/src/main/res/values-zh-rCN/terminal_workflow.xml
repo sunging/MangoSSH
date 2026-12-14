@@ -1,5 +1,17 @@
 <resources>
     <string name="terminal_actions">终端操作</string>
+    <string name="terminal_insert_snippet">插入代码片段</string>
+    <string name="terminal_snippet_insert">插入</string>
+    <string name="terminal_snippet_insert_multiline">插入多行</string>
+    <string name="terminal_snippet_no_enter">只插入文本，不追加回车。</string>
+    <string name="terminal_snippet_warning">片段含有换行，命令可能立即执行。</string>
+    <string name="terminal_snippet_shortened">预览仅显示开头，插入时将发送完整片段。</string>
+    <string name="terminal_snippet_empty">还没有代码片段。请前往「设置 → 代码片段」添加。</string>
+    <string name="terminal_snippet_blocked">无法插入。片段为空，或含有无效文本或不支持的控制字符。</string>
+    <string name="terminal_snippet_too_large">片段太大，无法插入。请在设置中将它拆分为多个较小的片段。</string>
+    <plurals name="terminal_snippet_lines">
+        <item quantity="other">%1$d 行</item>
+    </plurals>
     <string name="terminal_find">在终端中查找</string>
     <string name="terminal_find_hint">查找文本</string>
     <string name="terminal_find_pending">查找中…</string>

@@ -317,7 +317,7 @@
     <string name="common_start">启动</string>
     <string name="common_stop">停止</string>
     <string name="common_submit">提交</string>
-    <string name="ui_a_snippet_selected_in_the_host_editor_is_sent_automatically_when_the_she">在主机编辑页选择片段后，会在 shell 打开时自动发送。</string>
+    <string name="settings_snippets_help">在「终端操作」中选择「插入代码片段」，即可预览并手动插入，不额外添加换行。要在 Shell 打开时自动发送，请在主机编辑页选择片段。</string>
     <string name="ui_a_socks5_proxy_does_not_need_a_destination_host_or_port">SOCKS5 代理不需要目标主机和端口。</string>
     <string name="ui_active_sessions">活动会话</string>
     <string name="ui_add_an_ssh_mosh_or_tailnet_host_profile_keys_are_managed_and_shared_sepa">添加 SSH、Mosh 或 Tailnet 主机配置。密钥会在安全保险库启用后独立管理和共享。</string>
@@ -325,7 +325,7 @@
     <string name="ui_app_lock_sync_and_tailnet">外观、终端、安全性等</string>
     <string name="ui_app_pin_is_enabled_unlocking_is_required_when_returning_to_the_foregroun">应用 PIN 已启用。返回前台时需要解锁；本地保险库仍由 Android Keystore 加密。</string>
     <string name="ui_app_protection">应用保护</string>
-    <string name="ui_append_newline_automatically">自动附加换行</string>
+    <string name="ui_append_newline_automatically">启动时自动附加换行</string>
     <string name="ui_authenticating">认证中</string>
     <string name="ui_authentication">认证方式</string>
     <string name="ui_back_to_hosts">返回主机列表</string>
@@ -411,7 +411,7 @@
     <string name="ui_paused">已暂停</string>
     <string name="ui_port">端口</string>
     <string name="ui_port_forwarding">端口转发</string>
-    <string name="ui_post_connect_snippets">连接后代码片段</string>
+    <string name="settings_snippets_header">已保存的命令和脚本</string>
     <string name="ui_previous_fingerprint">原指纹：</string>
     <string name="ui_private_key_passphrase_optional">私钥口令（可选）</string>
     <string name="ui_protocol">协议</string>
@@ -490,7 +490,7 @@
     <string name="settings_category_backup_title">备份与同步</string>
     <string name="settings_category_backup_summary">加密导出、导入和 WebDAV</string>
     <string name="settings_category_snippets_title">代码片段</string>
-    <string name="settings_category_snippets_summary">连接后自动执行的命令</string>
+    <string name="settings_category_snippets_summary">手动插入命令或在连接后自动发送</string>
     <string name="settings_category_tsnet_title">内嵌 Tailscale</string>
     <string name="settings_category_tsnet_summary">用户态 tsnet 节点注册</string>
     <string name="settings_category_connection_title">连接</string>

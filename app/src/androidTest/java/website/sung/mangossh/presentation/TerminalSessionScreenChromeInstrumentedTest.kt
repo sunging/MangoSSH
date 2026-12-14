@@ -8,6 +8,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -15,7 +16,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -31,8 +36,10 @@ import org.connectbot.terminal.TerminalEmulator
 import org.connectbot.terminal.TerminalEmulatorFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import website.sung.mangossh.data.vault.CommandSnippet
 import website.sung.mangossh.domain.ConnectionProtocol
 import website.sung.mangossh.domain.TerminalAppearance
 import website.sung.mangossh.domain.TerminalBehavior
@@ -44,10 +51,9 @@ import website.sung.mangossh.session.TerminalSessionState
 import org.connectbot.terminal.R as TerminalR
 
 /**
- * Covers the terminal screen's chrome visibility controls: the immersive toggle, the title
- * bar's long-press menu, and the same two toggles reachable from the terminal's text-selection
- * overflow menu — the escape hatch that stays reachable even once the title bar itself is
- * hidden. Pointer-repeat and layout behavior of the shortcut bar itself is covered by
+ * Covers terminal chrome, zoom and manual snippet insertion. The text-selection overflow
+ * keeps menu actions accessible even when the title bar is hidden.
+ * Pointer-repeat and layout behavior of the shortcut bar itself is covered by
  * [TerminalShortcutBarInstrumentedTest].
  */
 class TerminalSessionScreenChromeInstrumentedTest {
@@ -55,6 +61,7 @@ class TerminalSessionScreenChromeInstrumentedTest {
     private var sessionFontSizeSp by mutableStateOf<Int?>(null)
     private var baseFontSizeSp by mutableIntStateOf(TerminalAppearance.DEFAULT_FONT_SIZE_SP)
     private var phaseState by mutableStateOf(TerminalSessionPhase.CONNECTING)
+    private var generation by mutableLongStateOf(0L)
     @Volatile private var columns = 0
     private val sent = StringBuffer()
     private lateinit var terminal: TerminalEmulator
@@ -75,6 +82,95 @@ class TerminalSessionScreenChromeInstrumentedTest {
         mount()
         composeRule.onNodeWithTag("terminal_title_bar").assertExists()
         composeRule.onNodeWithTag("terminal_shortcut_bar").assertExists()
+    }
+
+    @Test
+    fun snippetsPrecedeWorkspacesAndDiagnosticsEvenWhenEmpty() {
+        mount(TerminalSessionPhase.OPEN)
+        composeRule.onNodeWithTag("terminal_actions").performClick()
+        fun top(tag: String) = composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.top
+        val workspaces = top("terminal_menu_workspaces")
+        assertTrue(top("terminal_menu_snippets") < workspaces)
+        assertTrue(workspaces < top("terminal_menu_diagnostics"))
+        composeRule.onNodeWithTag("terminal_menu_snippets").performClick()
+        composeRule.onNodeWithTag("terminal_snippet_empty").assertExists()
+        composeRule.onNodeWithTag("terminal_snippet_insert").assertIsNotEnabled()
+    }
+
+    @Test
+    fun changingSelectionInsertsOnlyTheLastSingleLine() {
+        val first = CommandSnippet("one", "Example", "first\nsecond")
+        val last = CommandSnippet("two", "Other", "  echo ok  ", appendNewline = true)
+        mount(TerminalSessionPhase.OPEN, snippets = listOf(first, last))
+        composeRule.onNodeWithTag("terminal_actions").performClick()
+        composeRule.onNodeWithTag("terminal_menu_snippets").performClick()
+        composeRule.onNodeWithTag("terminal_snippet_item_0").performClick()
+        composeRule.onNodeWithTag("terminal_snippet_item_1").performClick()
+        composeRule.onNodeWithTag("terminal_snippet_warning").assertDoesNotExist()
+        composeRule.onNodeWithTag("terminal_snippet_preview").assertTextEquals(last.script)
+        composeRule.onNodeWithTag("terminal_snippet_insert").performClick()
+        assertTerminalOutput(last.script)
+    }
+
+    @Test
+    fun insertPastesOnlyThePreviewedScriptWithoutAnExtraNewline() {
+        val snippet = CommandSnippet("one", "Example", "first\nsecond", appendNewline = true)
+        val others = List(6) { CommandSnippet("other-$it", "Other $it", "other") }
+        mount(TerminalSessionPhase.OPEN, snippets = listOf(snippet) + others)
+        terminal.writeInput("\u001b[?2004h".encodeToByteArray())
+        openChromeMenu()
+        composeRule.onNodeWithTag("terminal_menu_snippets").performClick()
+        composeRule.onNodeWithTag("terminal_snippet_picker").assertExists()
+        composeRule.onNodeWithTag("terminal_snippet_insert").assertIsNotEnabled()
+        composeRule.onNodeWithTag("terminal_snippet_item_0").performClick()
+        composeRule.onNodeWithTag("terminal_snippet_preview").assertIsDisplayed().assertTextEquals(snippet.script)
+        composeRule.onNodeWithTag("terminal_snippet_warning").assertIsDisplayed()
+        assertEquals("", sent.toString())
+
+        composeRule.onNodeWithTag("terminal_snippet_insert").assertIsEnabled().performClick()
+        composeRule.onNodeWithTag("terminal_snippet_picker").assertDoesNotExist()
+        assertTerminalOutput("\u001b[200~${snippet.script}\u001b[201~")
+    }
+
+    @Test
+    fun selectionMenuBlocksUnsafeSnippetsAndCancelsATrailingNewlinePreview() {
+        val blocked = CommandSnippet("one", "Control", "text\u001b[201~")
+        val trailing = CommandSnippet("two", "Trailing", "last\n")
+        mount(TerminalSessionPhase.OPEN, snippets = listOf(blocked, trailing))
+        composeRule.onNodeWithTag("terminal_immersive_toggle").performClick()
+        openSelectionMenu()
+        composeRule.onNodeWithTag("terminal_selection_menu_snippets").performClick()
+        composeRule.onNodeWithTag("terminal_snippet_item_0").performClick()
+        composeRule.onNodeWithTag("terminal_snippet_blocked").assertExists()
+        composeRule.onNodeWithTag("terminal_snippet_insert").assertIsNotEnabled()
+        composeRule.onNodeWithTag("terminal_snippet_item_1").performClick()
+        composeRule.onNodeWithTag("terminal_snippet_warning").assertExists()
+        composeRule.onNodeWithTag("terminal_snippet_insert").assertIsEnabled()
+        composeRule.onNodeWithTag("terminal_snippet_cancel").performClick()
+        composeRule.onNodeWithTag("terminal_snippet_picker").assertDoesNotExist()
+        assertTerminalOutput("")
+    }
+
+    @Test
+    fun generationChangeAndDisconnectEachDismissTheSnippetPicker() {
+        mount(TerminalSessionPhase.OPEN, snippets = listOf(CommandSnippet("one", "Example", "first")))
+        fun preview() {
+            openChromeMenu()
+            composeRule.onNodeWithTag("terminal_menu_snippets").performClick()
+            composeRule.onNodeWithTag("terminal_snippet_item_0").performClick()
+            composeRule.onNodeWithTag("terminal_snippet_insert").assertIsEnabled()
+            composeRule.onNodeWithTag("terminal_snippet_warning").assertDoesNotExist()
+        }
+        preview()
+        composeRule.runOnIdle { generation++ }
+        composeRule.onNodeWithTag("terminal_snippet_picker").assertDoesNotExist()
+        preview()
+        composeRule.runOnIdle { phaseState = TerminalSessionPhase.CLOSED }
+        composeRule.onNodeWithTag("terminal_snippet_picker").assertDoesNotExist()
+        openChromeMenu()
+        composeRule.onNodeWithTag("terminal_menu_diagnostics").assertExists()
+        composeRule.onNodeWithTag("terminal_menu_snippets").assertDoesNotExist()
+        assertTerminalOutput("")
     }
 
     @Test
@@ -484,6 +580,13 @@ class TerminalSessionScreenChromeInstrumentedTest {
         composeRule.onNodeWithTag("terminal_immersive_toggle").performTouchInput { longClick() }
     }
 
+    private fun assertTerminalOutput(expected: String) {
+        // A marker in the same FIFO waits for queued paste callbacks, including unexpected ones.
+        terminal.dispatchCharacter(0, '#'.code)
+        composeRule.waitUntil(5_000) { sent.endsWith("#") }
+        assertEquals(expected + "#", sent.toString())
+    }
+
     private fun openSelectionMenu() {
         composeRule.onNodeWithTag("terminal_surface").performTouchInput { longClick() }
         composeRule.waitForIdle()
@@ -497,6 +600,7 @@ class TerminalSessionScreenChromeInstrumentedTest {
         phase: TerminalSessionPhase = TerminalSessionPhase.CONNECTING,
         behavior: TerminalBehavior = TerminalBehavior(),
         hardwareKeyboardAttached: Boolean = false,
+        snippets: List<CommandSnippet> = emptyList(),
     ) {
         phaseState = phase
         behaviorState = behavior
@@ -529,7 +633,8 @@ class TerminalSessionScreenChromeInstrumentedTest {
                         behavior = behaviorState,
                         shortcutConfig = TerminalShortcutConfig.defaults(),
                         clipboardCopies = remember(instanceKey) { MutableSharedFlow<TerminalClipboardCopy>() },
-                        pasteGeneration = { 0L },
+                        pasteGeneration = { generation },
+                        snippets = snippets,
                         resourceState = website.sung.mangossh.session.ServerResourceState(),
                         onResourceMonitoringChange = {},
                         onRequestResources = {},

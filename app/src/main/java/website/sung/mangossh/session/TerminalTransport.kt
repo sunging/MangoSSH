@@ -7,13 +7,15 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
+internal const val TERMINAL_INPUT_BUFFER_BYTES = 1024 * 1024
+
 /** One FIFO writer; admission is synchronous and the budget includes the in-flight write. */
 internal class TerminalTransport(
     scope: CoroutineScope,
     private val output: OutputStream,
     private val onFailure: (Throwable) -> Unit,
     private val onOverflow: () -> Unit,
-    private val maxBytes: Int = 1024 * 1024,
+    private val maxBytes: Int = TERMINAL_INPUT_BUFFER_BYTES,
 ) {
     private val lock = Any()
     private val queue = ArrayDeque<ByteArray>()

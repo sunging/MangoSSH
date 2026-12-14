@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import website.sung.mangossh.domain.TerminalPasteConfirmationMode
+import website.sung.mangossh.session.TERMINAL_INPUT_BUFFER_BYTES
 
 class TerminalPasteTest {
     @Test fun requiresConfirmationAtAnyLineEndingOrMoreThan4096Utf8Bytes() {
@@ -32,7 +33,7 @@ class TerminalPasteTest {
 
     @Test fun rejectsEscapeAndOtherControlBytesInExplicitPaste() {
         listOf('\u001b', '\u0000', '\u0008', '\u007f', '\u009b', '\ud800').forEach {
-            assertNull(TerminalPasteSnapshot.fromClipboard("ordinary text" + it))
+            assertNull(TerminalPasteSnapshot.fromText("ordinary text" + it))
         }
     }
 
@@ -58,5 +59,23 @@ class TerminalPasteTest {
         assertNull(TerminalPasteTarget(open = false) { 15 }.currentGeneration())
     }
 
-    private fun snapshot(text: String) = requireNotNull(TerminalPasteSnapshot.fromClipboard(text))
+    @Test fun snippetWarningsIncludeTrailingAndOffscreenLineEndingsButNotLongSingleLines() {
+        val longLine = "a".repeat(4_097)
+        assertFalse(snapshot(longLine).hasLineEnding)
+        for (ending in listOf("\r", "\n", "\r\n")) {
+            val script = longLine + ending
+            val pending = snapshot(script)
+            assertTrue(pending.hasLineEnding)
+            assertTrue(pending.previewWasShortened)
+            assertEquals(script, pending.text)
+        }
+    }
+
+    @Test fun snippetLimitAccountsForUtf8AndBothBracketedPasteMarkers() {
+        val script = "\u00e9".repeat((TERMINAL_INPUT_BUFFER_BYTES - 12) / 2)
+        assertTrue(snapshot(script).fitsInputBuffer)
+        assertFalse(snapshot(script + "a").fitsInputBuffer)
+    }
+
+    private fun snapshot(text: String) = requireNotNull(TerminalPasteSnapshot.fromText(text))
 }

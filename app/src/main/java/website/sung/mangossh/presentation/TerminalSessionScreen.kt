@@ -126,6 +126,7 @@ import org.connectbot.terminal.Terminal
 import org.connectbot.terminal.TerminalSearchState
 import org.connectbot.terminal.TerminalEmulator
 import website.sung.mangossh.R
+import website.sung.mangossh.data.vault.CommandSnippet
 import website.sung.mangossh.session.TerminalClipboardCopy
 import website.sung.mangossh.session.TerminalSessionPhase
 import website.sung.mangossh.session.TerminalSessionState
@@ -177,6 +178,7 @@ internal fun TerminalSessionScreen(
     hostPreset: HostShortcutPreset? = null,
     sessionPreset: HostShortcutPreset? = null,
     onSessionPresetChange: ((HostShortcutPreset?) -> Unit)? = null,
+    snippets: List<CommandSnippet> = emptyList(),
 ) {
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
@@ -282,12 +284,18 @@ internal fun TerminalSessionScreen(
     }
     var pendingPaste by remember(pasteTarget) { mutableStateOf<PendingTerminalPaste?>(null) }
     var blockedPasteGeneration by remember(pasteTarget) { mutableStateOf<Long?>(null) }
+    var snippetGeneration by remember(pasteTarget) { mutableStateOf<Long?>(null) }
     var readingClipboard by remember(pasteTarget) { mutableStateOf(false) }
+    val openSnippets: () -> Unit = {
+        if (!readingClipboard && pendingPaste == null && blockedPasteGeneration == null) {
+            snippetGeneration = pasteTarget.currentGeneration()
+        }
+    }
     val pasteFromClipboard: () -> Unit = paste@{
         val generation = pasteTarget.currentGeneration() ?: return@paste
         if (pendingPaste?.generation != generation) pendingPaste = null
         if (blockedPasteGeneration != generation) blockedPasteGeneration = null
-        if (readingClipboard || pendingPaste != null || blockedPasteGeneration != null) return@paste
+        if (readingClipboard || pendingPaste != null || blockedPasteGeneration != null || snippetGeneration != null) return@paste
         val confirmationMode = behavior.pasteConfirmationMode
         readingClipboard = true
         scope.launch {
@@ -297,7 +305,7 @@ internal fun TerminalSessionScreen(
                 val clip = clipboard.getClipEntry()?.clipData
                 val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
                 if (text.isNullOrEmpty() || !pasteTarget.isCurrent(generation)) return@launch
-                val snapshot = TerminalPasteSnapshot.fromClipboard(text)
+                val snapshot = TerminalPasteSnapshot.fromText(text)
                 when {
                     snapshot == null -> blockedPasteGeneration = generation
                     snapshot.requiresConfirmation(confirmationMode) -> {
@@ -648,20 +656,27 @@ internal fun TerminalSessionScreen(
                             }
                             TerminalChromeMenu(
                                 expanded = chromeMenuExpanded,
+                                availableHeightPx = contentHeightPx - titleHeightPx,
                                 onDismissRequest = { chromeMenuExpanded = false },
                             ) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.connection_diagnostics)) },
-                                    leadingIcon = { Icon(Icons.Outlined.MonitorHeart, contentDescription = null) },
-                                    onClick = { chromeMenuExpanded = false; onDiagnostics() },
-                                )
                                 if (isOpen) {
+                                    TerminalSnippetMenuItem("terminal_menu") {
+                                        chromeMenuExpanded = false
+                                        openSnippets()
+                                    }
                                     DropdownMenuItem(
+                                        modifier = Modifier.testTag("terminal_menu_workspaces"),
                                         text = { Text(stringResource(R.string.host_policy_workspace)) },
                                         leadingIcon = { Icon(Icons.Outlined.Workspaces, contentDescription = null) },
                                         onClick = { chromeMenuExpanded = false; onWorkspaces() },
                                     )
                                 }
+                                DropdownMenuItem(
+                                    modifier = Modifier.testTag("terminal_menu_diagnostics"),
+                                    text = { Text(stringResource(R.string.connection_diagnostics)) },
+                                    leadingIcon = { Icon(Icons.Outlined.MonitorHeart, contentDescription = null) },
+                                    onClick = { chromeMenuExpanded = false; onDiagnostics() },
+                                )
                                 if (session.phase == TerminalSessionPhase.CLOSED) {
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.terminal_reconnect)) },
@@ -787,6 +802,12 @@ internal fun TerminalSessionScreen(
                             // A reachable way back once the title bar is hidden: this menu
                             // does not depend on any chrome being visible.
                             selectionMenuExtras = { dismiss ->
+                                if (isOpen && !searching) {
+                                    TerminalSnippetMenuItem("terminal_selection_menu") {
+                                        dismiss()
+                                        openSnippets()
+                                    }
+                                }
                                 ChromeVisibilityMenuItems(
                                     titleBarShown = showTopBar,
                                     shortcutBarShown = showShortcutBar,
@@ -906,10 +927,28 @@ internal fun TerminalSessionScreen(
 
         val pending = pendingPaste
         val blocked = blockedPasteGeneration
-        val currentGeneration = if (pending != null || blocked != null) pasteTarget.currentGeneration() else null
+        val picking = snippetGeneration
+        val currentGeneration = if (pending != null || blocked != null || picking != null) pasteTarget.currentGeneration() else null
         SideEffect {
             if (pendingPaste === pending && pending?.generation != currentGeneration) pendingPaste = null
             if (blockedPasteGeneration == blocked && blocked != currentGeneration) blockedPasteGeneration = null
+            if (snippetGeneration == picking && picking != currentGeneration) snippetGeneration = null
+        }
+        if (picking != null && picking == currentGeneration) {
+            TerminalSnippetDialog(
+                session = session,
+                snippets = snippets,
+                onDismiss = { snippetGeneration = null },
+                onInsert = { snapshot ->
+                    if (snippetGeneration == picking) {
+                        snippetGeneration = null
+                        if (pasteTarget.isCurrent(picking)) {
+                            terminalModifierState.clearTransients()
+                            terminalEmulator.pasteText(snapshot.text) { pasteTarget.isCurrent(picking) }
+                        }
+                    }
+                },
+            )
         }
         pending?.takeIf { it.generation == currentGeneration }?.let { request ->
             TerminalPasteConfirmation(
@@ -955,6 +994,17 @@ internal fun TerminalSessionScreen(
 private class PendingTerminalPaste(val generation: Long, val snapshot: TerminalPasteSnapshot)
 
 @Composable
+internal fun terminalPasteDestination(session: TerminalSessionState): String {
+    val endpoint = session.username?.let { "$it@${session.endpoint}" } ?: session.endpoint
+    return stringResource(
+        R.string.terminal_paste_target,
+        session.protocol.label,
+        plainTerminalPreview(endpoint, singleLine = true),
+        plainTerminalPreview(session.title, singleLine = true),
+    )
+}
+
+@Composable
 private fun TerminalPasteConfirmation(
     session: TerminalSessionState,
     snapshot: TerminalPasteSnapshot,
@@ -962,7 +1012,6 @@ private fun TerminalPasteConfirmation(
     onConfirm: () -> Unit,
 ) {
     val preview = remember(snapshot) { snapshot.preview() }
-    val endpoint = session.username?.let { "$it@${session.endpoint}" } ?: session.endpoint
     AlertDialog(
         modifier = Modifier.testTag("terminal_paste_confirmation"),
         onDismissRequest = onDismiss,
@@ -970,12 +1019,7 @@ private fun TerminalPasteConfirmation(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    stringResource(
-                        R.string.terminal_paste_target,
-                        session.protocol.label,
-                        plainTerminalPreview(endpoint, singleLine = true),
-                        plainTerminalPreview(session.title, singleLine = true),
-                    ),
+                    terminalPasteDestination(session),
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1014,11 +1058,16 @@ private fun TerminalPasteConfirmation(
 @Composable
 private fun TerminalChromeMenu(
     expanded: Boolean,
+    availableHeightPx: Int,
     onDismissRequest: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    // Leave room for the menu's bottom margin above the IME. Otherwise a tall popup
+    // can be pinned to the top of the display, underneath the status bar on older phones.
+    val maxHeight = with(LocalDensity.current) { availableHeightPx.toDp() - 48.dp }
     DropdownMenu(
         expanded = expanded,
+        modifier = Modifier.heightIn(max = maxHeight.coerceAtLeast(48.dp)),
         onDismissRequest = onDismissRequest,
         shape = MaterialTheme.shapes.large,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
