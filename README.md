@@ -7,47 +7,56 @@ profiles and keys stay in an encrypted vault, with encrypted backups you can
 keep on your own WebDAV server.
 
 <p>
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1-hosts.png" width="200" alt="Host list">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2-terminal.png" width="200" alt="Terminal session">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3-host-editor.png" width="200" alt="Host editor">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4-files.png" width="200" alt="SFTP file browser">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/5-forwarding.png" width="200" alt="Port forwarding">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/6-settings.png" width="200" alt="Settings">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/7-authentication.png" width="200" alt="Reusable authentication entries">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/8-resources.png" width="200" alt="Live server resources">
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1-hosts.png" width="200" alt="Host list with starred favorites">
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2-terminal.png" width="200" alt="Search matches in terminal output">
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3-host-editor.png" width="200" alt="Host editor with an interactive shell shortcut preset">
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4-files.png" width="200" alt="Filtered SFTP directory sorted by modification time">
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/5-forwarding.png" width="200" alt="Port forwarding rules and listener addresses">
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/6-snippets.png" width="200" alt="Saved snippet preview and terminal shortcut bar">
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/7-drafts.png" width="200" alt="Local drafts for remote text files">
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/8-resources.png" width="200" alt="Live server resource usage">
 </p>
 
 ## Features
 
-**Sessions**
-- SSH and native Mosh terminals. Mosh keeps an authenticated SSH companion
-  connection for files, port forwards and server resource reports.
-- Jump hosts, SSH agent forwarding, and optional tmux workspaces that reattach
-  on reconnect.
-- Snippets that run automatically when a shell opens.
-- Live connection health, and sessions that stay up in the background.
+**Hosts and sessions**
+- Star hosts from the host menu. Search your favorites without changing
+  the manual order of the host list.
+- Open SSH or native Mosh terminals. Mosh keeps an authenticated SSH connection
+  for files, port forwards and server resource reports.
+- Connect through jump hosts, forward an SSH agent or reattach to a tmux
+  workspace on reconnect.
+- Use **Terminal actions → Insert snippet** to preview and insert a saved
+  command in SSH or Mosh. MangoSSH inserts the text without pressing
+  Enter. **Line breaks in the snippet can run commands immediately.** You
+  can also choose a startup snippet in the host editor.
+- Monitor connection health and keep sessions running in the background.
 
 **Authentication and security**
 - Password, private-key, and keyboard-interactive authentication, with
-  one-time password prompts. Reusable authentications can combine a private key and password;
-  SSH tries private key, password, then manual interactive authentication.
+  one-time password prompts. Reusable authentication entries can combine
+  a private key and password. SSH tries the key first, then the password,
+  then prompts for interactive answers.
 - Explicit host-key confirmation and a clear warning when a saved key changes.
 - Generate, import, and export RSA, ECDSA, and Ed25519 keys.
 - Profiles, reusable authentication entries, keys, and host fingerprints are kept in an encrypted local vault.
 - App lock with PIN or biometrics and a configurable auto-lock delay.
 
 **Files**
-- Browse hosts over SFTP; upload and download single files or whole folders.
+- Browse SFTP directories, filter and sort loaded entries, and transfer files or folders.
 - Open remote files in other apps, or stream video and audio to a player
   with seeking and no full download.
-- Pause, resume, cancel, and retry transfers. A transfer interrupted by a lost
-  connection can continue after you reconnect to the same verified host.
-- Edit small text files in place, with a diff preview before saving and
-  encrypted drafts.
+- Follow transfer speed, estimated time, verification and the final write.
+  Resume eligible transfers after reconnecting to the same verified host.
+- Review changes before saving remote text files. In **Local drafts**, preview
+  encrypted drafts and reopen them in a matching session. You can save a
+  plaintext copy even after removing the host.
 
 **Port forwarding**
-- Local, remote, and SOCKS5 rules. A rule reuses an open session for the same
-  host, or opens its own connection so no terminal needs to stay open.
+- Run local, remote and SOCKS5 rules over an existing connection or a
+  dedicated one, even with the terminal closed.
+- Compare saved and running settings, copy a local listener address, cancel
+  a scheduled retry or save and restart a rule.
 
 **Networking**
 - Per-profile route: direct, the system Tailscale VPN, or an embedded,
@@ -56,16 +65,21 @@ keep on your own WebDAV server.
 **Terminal**
 - Bundled Cascadia Mono PL, JetBrains Mono NL, and Fira Code fonts.
 - Mango Dark, Dracula, Nord, and Solarized themes, or custom colors.
-- Configurable shortcut bar, scrollback, pinch-to-zoom, and immersive mode.
+- Search the screen and scrollback locally. Switch between recent sessions.
+- Choose a shortcut bar preset for a host or just the current session.
+  Let the bar fold to one row when space is tight.
+- Zoom with a pinch, keyboard shortcuts, Ctrl+mouse wheel or optional volume
+  keys. Start in immersive mode or hide the title and shortcut bars separately.
 
 **Backup and more**
-- Encrypted file and WebDAV backups with a preview before merging, local
-  recovery points, and remote history.
+- Preview and merge encrypted file or WebDAV backups, including favorites
+  and snippets. Restore from local recovery points or remote history.
+  Shortcut presets and drafts stay on this device.
 - Import hosts from an OpenSSH `config` file.
 - English and Simplified Chinese; two-pane layout on tablets.
 
-See [Using MangoSSH](docs/usage.md) for details of forwarding, transfers,
-terminal appearance and network routes.
+See [Using MangoSSH](docs/usage.md) and [Remote file management](docs/file-management.md)
+for step-by-step instructions.
 
 ## Install
 
@@ -119,8 +133,10 @@ Windows. After setup, build the GitHub debug APK with
 
 ## Documentation
 
-- [Using MangoSSH](docs/usage.md): forwarding, transfers, terminal appearance,
-  language, network routes, and in-app updates
+- [Using MangoSSH](docs/usage.md) covers hosts, terminal controls, forwarding,
+  authentication, network routes and updates.
+- [Remote file management](docs/file-management.md) covers SFTP filters,
+  transfer recovery and file operations.
 - [Backup and restore](docs/backup-and-restore.md): merge rules, recovery
   points, version compatibility, WebDAV requirements
 - [Embedded tsnet](docs/embedded-tsnet.md): scope, pinned toolchain, security

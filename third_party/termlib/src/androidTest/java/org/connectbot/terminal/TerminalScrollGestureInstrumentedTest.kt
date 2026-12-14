@@ -9,11 +9,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.sp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.ceil
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -107,6 +110,131 @@ class TerminalScrollGestureInstrumentedTest {
             assertTrue("Disabled tracking must not fall back to keys", output.isEmpty())
             assertEquals(0, scrollController.scrollbackPosition)
         }
+    }
+
+    @Test
+    fun mouseWheelScrollsLocalHistoryInBothDirectionsAndClampsAtEdges() {
+        mountTerminal()
+        seedHistory()
+        setModes(alternate = false, mouse = false)
+
+        wheel(-1f)
+        assertEquals(3, scrollController.scrollbackPosition)
+        composeRule.onNodeWithTag(TERMINAL_TAG).performMouseInput { scroll(Offset(1f, 0f)) }
+        composeRule.waitForIdle()
+        assertEquals(3, scrollController.scrollbackPosition)
+        wheel(-2f)
+        assertEquals(9, scrollController.scrollbackPosition)
+        wheel(1f)
+        assertEquals(6, scrollController.scrollbackPosition)
+        wheel(10f)
+        assertEquals(0, scrollController.scrollbackPosition)
+        composeRule.runOnIdle { scrollController.scrollBy(scrollController.maxScrollback - 1) }
+        wheel(-1f)
+        assertEquals(scrollController.maxScrollback, scrollController.scrollbackPosition)
+        assertTrue(output.isEmpty())
+    }
+
+    @Test
+    fun mouseWheelReportsWholeTicksAtPointerOnEitherScreenAndIgnoresUntrackedAlternate() {
+        mountTerminal()
+        seedHistory()
+        for (alternate in listOf(false, true)) {
+            setModes(alternate, mouse = true)
+            wheel(-0.5f)
+            wheel(-0.5f)
+            wheel(1f, col = 7, row = 5)
+            composeRule.waitUntil(2_000) { output.size >= 2 }
+            val reports = output.toList()
+            assertEquals(2, reports.size)
+            assertArrayEquals(MouseReport.wheel(true, 4, 3), reports[0])
+            assertArrayEquals(MouseReport.wheel(false, 5, 7), reports[1])
+            assertEquals(0, scrollController.scrollbackPosition)
+        }
+
+        setModes(alternate = true, mouse = false)
+        wheel(-2f)
+        wheel(1f)
+        composeRule.runOnIdle { emulator.dispatchCharacter(0, 'x'.code) }
+        composeRule.waitUntil(2_000) { output.isNotEmpty() }
+        assertEquals("x", output.single().decodeToString())
+        assertEquals(0, scrollController.scrollbackPosition)
+    }
+
+    @Test
+    fun fractionalWheelInputDoesNotLeakBetweenLocalHistoryAndMouseTracking() {
+        mountTerminal()
+        seedHistory()
+        setModes(alternate = false, mouse = false)
+        wheel(-0.25f)
+        assertEquals(0, scrollController.scrollbackPosition)
+        wheel(-0.25f)
+        assertEquals(1, scrollController.scrollbackPosition)
+
+        setModes(alternate = false, mouse = true)
+        wheel(-0.5f)
+        wheel(1.5f)
+        composeRule.waitUntil(2_000) { output.isNotEmpty() }
+        assertArrayEquals(MouseReport.wheel(false, 4, 3), output.single())
+        assertEquals(1, scrollController.scrollbackPosition)
+    }
+
+    @Test
+    fun wheelTakesOverFromTouchInertiaWithoutStartingAnotherFling() {
+        mountTerminal()
+        seedHistory()
+        composeRule.mainClock.autoAdvance = false
+        val terminal = composeRule.onNodeWithTag(TERMINAL_TAG)
+        terminal.performTouchInput { swipe(cell(3, 2), cell(3, 9), durationMillis = 120) }
+        val released = scrollController.scrollbackPosition
+        composeRule.mainClock.advanceTimeBy(64)
+        val flinging = scrollController.scrollbackPosition
+        assertTrue(flinging > released)
+        terminal.performMouseInput {
+            moveTo(cell(3, 4), delayMillis = 0)
+            scroll(1f)
+        }
+        composeRule.mainClock.advanceTimeBy(1_000)
+        assertEquals(flinging - 3, scrollController.scrollbackPosition)
+    }
+
+    @Test
+    fun scrollWhileMouseButtonIsDownStillMovesLocalHistory() {
+        mountTerminal()
+        seedHistory()
+        composeRule.onNodeWithTag(TERMINAL_TAG).performMouseInput {
+            moveTo(cell(3, 4))
+            press()
+            scroll(-1f)
+            release()
+        }
+        composeRule.waitForIdle()
+        assertEquals(3, scrollController.scrollbackPosition)
+        assertTrue(output.isEmpty())
+    }
+
+    @Test
+    fun changingScreensWithoutScrollingDropsPartialTicksAndLargeBurstsAreBounded() {
+        mountTerminal()
+        setModes(alternate = false, mouse = true)
+        wheel(-0.5f)
+        setModes(alternate = true, mouse = false)
+        setModes(alternate = false, mouse = true)
+        wheel(-0.5f)
+        wheel(100f)
+        composeRule.runOnIdle { emulator.dispatchCharacter(0, 'x'.code) }
+        composeRule.waitUntil(2_000) { output.peek() != null && output.last().decodeToString() == "x" }
+        assertEquals(9, output.size)
+        output.take(8).forEach { assertArrayEquals(MouseReport.wheel(false, 4, 3), it) }
+    }
+
+    /** Compose deltas are negative for wheel up. No press or drag precedes the wheel event. */
+    private fun wheel(delta: Float, col: Int = 3, row: Int = 4) {
+        composeRule.onNodeWithTag(TERMINAL_TAG).performMouseInput {
+            moveTo(cell(col, row))
+            scroll(delta)
+        }
+        composeRule.waitForIdle()
     }
 
     private fun mountTerminal() {

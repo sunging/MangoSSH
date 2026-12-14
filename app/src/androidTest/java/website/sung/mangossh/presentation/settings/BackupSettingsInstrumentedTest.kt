@@ -36,6 +36,8 @@ import org.junit.Rule
 import org.junit.Test
 import website.sung.mangossh.R
 import website.sung.mangossh.data.vault.*
+import website.sung.mangossh.presentation.EditorSaveOperation
+import website.sung.mangossh.presentation.uiText
 import java.util.UUID
 import java.util.Locale
 
@@ -183,6 +185,43 @@ class BackupSettingsInstrumentedTest {
         compose.onNodeWithText(text(R.string.authentication_clear_password)).assertDoesNotExist()
         submit()
         compose.runOnIdle { assertEquals(listOf(null, "", null), edits) }
+    }
+
+    @Test fun webDavEditRetainsItsDraftUntilItsOwnSaveSucceeds() {
+        val saved = WebDavSummary("https://${UUID.randomUUID()}.invalid", UUID.randomUUID().toString(), hasPassword = true)
+        val destination = "${saved.endpoint}/archive"
+        lateinit var pending: EditorSaveOperation
+        var attempts = 0
+        compose.setContent { MaterialTheme {
+            BackupSettingsPage(BackupSettingsState(VaultStatus.Ready, saved), callbacks().copy(
+                onSaveWebDav = { endpoint, _, _, _, save ->
+                    assertTrue(endpoint == destination)
+                    assertTrue(save.begin())
+                    pending = save
+                    attempts++
+                },
+            ))
+        } }
+        compose.onNodeWithText(text(R.string.backup_edit_webdav)).performScrollTo().performClick()
+        compose.onAllNodes(hasSetTextAction())[0].performTextReplacement(destination)
+        for (failure in listOf(R.string.editor_save_cancelled, R.string.editor_save_busy, R.string.vault_write_failed)) {
+            compose.onNodeWithText(text(R.string.common_save)).performClick()
+            compose.onNodeWithText(text(R.string.vault_saving)).assertIsNotEnabled()
+            compose.onNodeWithText(text(R.string.common_cancel)).assertIsNotEnabled()
+            compose.runOnIdle { pending.finish(uiText(failure)) }
+            compose.onNodeWithText(text(failure)).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(destination).assertExists()
+        }
+        compose.onNodeWithText(text(R.string.common_save)).performClick()
+        compose.runOnIdle { pending.finish(null); assertEquals(4, attempts) }
+        compose.onNode(isDialog()).assertDoesNotExist()
+    }
+
+    @Test fun partialPasswordSaveNamesTheFailedStep() {
+        val state = BackupOperationState(completed = true, failure = BackupFailure.PARTIAL, passwordNotSaved = true)
+        compose.setContent { MaterialTheme { BackupSettingsPage(BackupSettingsState(VaultStatus.Ready, null, state), callbacks()) } }
+        compose.onNodeWithText(text(R.string.backup_password_not_saved)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.backup_error_partial)).assertDoesNotExist()
     }
 
     @Test fun removalConfirmationIsDisabledIfAnOperationStarts() {

@@ -1,0 +1,6 @@
+<resources>
+    <string name="ssh_review_expand">检查主机设置</string>
+    <string name="ssh_review_collapse">收起主机设置</string>
+    <string name="ssh_review_imported">本次导入 · %1$s</string>
+    <string name="ssh_review_saved">已保存 · %1$s</string>
+</resources>

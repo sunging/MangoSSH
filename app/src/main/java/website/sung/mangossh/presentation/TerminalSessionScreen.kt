@@ -7,11 +7,14 @@ import android.content.res.Configuration
 import android.graphics.Typeface
 import android.os.Build
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -40,12 +43,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.FullscreenExit
+import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.KeyboardHide
+import androidx.compose.material.icons.outlined.MonitorHeart
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.WebAsset
+import androidx.compose.material.icons.outlined.WebAssetOff
+import androidx.compose.material.icons.outlined.Workspaces
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -70,14 +83,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isAltPressed
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalConfiguration
@@ -99,16 +123,21 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import org.connectbot.terminal.Terminal
+import org.connectbot.terminal.TerminalSearchState
 import org.connectbot.terminal.TerminalEmulator
 import website.sung.mangossh.R
+import website.sung.mangossh.data.vault.CommandSnippet
 import website.sung.mangossh.session.TerminalClipboardCopy
 import website.sung.mangossh.session.TerminalSessionPhase
 import website.sung.mangossh.session.TerminalSessionState
 import website.sung.mangossh.session.ServerResourceState
+import website.sung.mangossh.domain.HostShortcutPreset
 import website.sung.mangossh.domain.TerminalAppearance
 import website.sung.mangossh.domain.TerminalBehavior
 import website.sung.mangossh.domain.TerminalFont
+import website.sung.mangossh.domain.TerminalLocalAction
 import website.sung.mangossh.domain.TerminalShortcutAction
+import website.sung.mangossh.domain.TerminalShortcutBarVisibility
 import website.sung.mangossh.domain.TerminalShortcutConfig
 import website.sung.mangossh.domain.TerminalSpecialKey
 import website.sung.mangossh.ui.theme.terminalChromeColorScheme
@@ -122,7 +151,7 @@ import website.sung.mangossh.ui.theme.terminalChromeColorScheme
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
-fun TerminalSessionScreen(
+internal fun TerminalSessionScreen(
     session: TerminalSessionState,
     terminalEmulator: TerminalEmulator,
     appearance: TerminalAppearance,
@@ -141,6 +170,15 @@ fun TerminalSessionScreen(
     onWorkspaces: () -> Unit = {},
     onDiagnostics: () -> Unit = {},
     attention: website.sung.mangossh.session.SessionAttention = website.sung.mangossh.session.SessionAttention.NONE,
+    recentSessions: List<TerminalSessionState> = emptyList(),
+    onSwitchSession: (String) -> Unit = {},
+    expandedRows: Boolean = false,
+    onExpandedRowsChange: (Boolean) -> Unit = {},
+    hardwareKeyboardAttached: Boolean = LocalConfiguration.current.hasHardwareKeyboardAttached(),
+    hostPreset: HostShortcutPreset? = null,
+    sessionPreset: HostShortcutPreset? = null,
+    onSessionPresetChange: ((HostShortcutPreset?) -> Unit)? = null,
+    snippets: List<CommandSnippet> = emptyList(),
 ) {
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
@@ -149,8 +187,9 @@ fun TerminalSessionScreen(
     val activity = LocalActivity.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
+    val screenFocusRequester = remember(session.id) { FocusRequester() }
     val terminalFocusRequester = remember(session.id) { FocusRequester() }
-    val terminalModifierState = remember(session.id) { TerminalModifierState() }
+    val terminalModifierState = remember(session.id, terminalEmulator) { TerminalModifierState() }
     val isOpen = session.phase == TerminalSessionPhase.OPEN
     val isImeVisible = WindowInsets.isImeVisible
     val colorScheme = appearance.colorScheme
@@ -160,27 +199,70 @@ fun TerminalSessionScreen(
     var showSoftKeyboard by remember(session.id) { mutableStateOf(isOpen) }
     var keyboardShowRequest by remember(session.id) { mutableIntStateOf(0) }
     var showResourceReport by remember(session.id) { mutableStateOf(false) }
+    // An OSC 8 destination can differ from its label. Freeze the actual target for this terminal only.
+    var linkTarget by remember(session.id, terminalEmulator) { mutableStateOf<String?>(null) }
 
-    // Chrome visibility: immersive hides both bars and the system bars at once; the two
-    // per-element toggles are independent of it so a user can, say, keep the shortcut bar
-    // while hiding just the title bar. They are reachable from two long-press menus: the
-    // title bar's own fullscreen button, and the terminal's text-selection overflow menu —
-    // the latter stays reachable even after the title bar itself is hidden, so it doubles
-    // as the way back.
-    var immersive by rememberSaveable(session.id) { mutableStateOf(false) }
+    // Immersive hides both bars. Independent toggles are also available in the text-selection
+    // menu, which remains reachable even after the title bar has been hidden.
+    var immersive by rememberSaveable(session.id) { mutableStateOf(behavior.startInImmersiveMode) }
     var topBarVisible by rememberSaveable(session.id) { mutableStateOf(true) }
-    var shortcutBarVisible by rememberSaveable(session.id) { mutableStateOf(true) }
+    var shortcutBarVisible by rememberSaveable(session.id) {
+        mutableStateOf(behavior.shortcutBarVisibility.initiallyVisible(hardwareKeyboardAttached))
+    }
+    var lastHardwareKeyboardAttached by rememberSaveable(session.id) {
+        mutableStateOf(hardwareKeyboardAttached)
+    }
+    LaunchedEffect(hardwareKeyboardAttached, behavior.shortcutBarVisibility) {
+        if (hardwareKeyboardAttached != lastHardwareKeyboardAttached) {
+            lastHardwareKeyboardAttached = hardwareKeyboardAttached
+            if (behavior.shortcutBarVisibility == TerminalShortcutBarVisibility.HIDE_WITH_PHYSICAL_KEYBOARD) {
+                shortcutBarVisible = !hardwareKeyboardAttached
+            }
+        }
+    }
+    // Never save terminal output or search text to a Bundle. A different emulator has its own frame.
+    var search by remember(session.id, terminalEmulator) { mutableStateOf<TerminalSearchState?>(null) }
+    var bottomRequest by remember(session.id, terminalEmulator) { mutableIntStateOf(0) }
+    var showRecent by remember(session.id) { mutableStateOf(false) }
+    val searching = search != null
+    val openSearch: () -> Unit = {
+        terminalModifierState.clearTransients()
+        if (isOpen) showSoftKeyboard = isImeVisible
+        search = TerminalSearchState()
+    }
+    val returnToBottom: () -> Unit = {
+        search = null
+        bottomRequest++
+    }
+    BackHandler(enabled = searching) { search = null }
+    LaunchedEffect(recentSessions.isEmpty()) {
+        if (recentSessions.isEmpty()) showRecent = false
+    }
+    val preset = sessionPreset ?: hostPreset ?: HostShortcutPreset.GLOBAL
+    val sessionShortcuts = remember(shortcutConfig, preset) { preset.applyTo(shortcutConfig) }
+    var showPresets by rememberSaveable(session.id) { mutableStateOf(false) }
     var chromeMenuExpanded by remember(session.id) { mutableStateOf(false) }
     // A short window above the opening keyboard hides the title bar and merges shortcut
-    // rows until the keyboard starts to close. Landscape always uses a single shortcut
-    // row to leave more height for the terminal, regardless of keyboard visibility.
+    // rows until the keyboard starts to close. Fixed layouts also fold in landscape.
+    // Auto mode uses actual remaining height in both orientations.
     val density = LocalDensity.current
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val keyboardHeight = with(density) { WindowInsets.imeAnimationTarget.getBottom(density).toDp() }
     val compactForKeyboard = keyboardHeight > 0.dp &&
         LocalWindowInfo.current.containerDpSize.height - keyboardHeight < COMPACT_KEYBOARD_MIN_HEIGHT
-    val showTopBar = topBarVisible && !immersive && !compactForKeyboard
-    val showShortcutBar = shortcutBarVisible && !immersive
+    val showTopBar = topBarVisible && !immersive && !compactForKeyboard && !searching
+    val showShortcutBar = shortcutBarVisible && !immersive && !searching
+    var contentHeightPx by remember { mutableIntStateOf(0) }
+    var titleHeightPx by remember { mutableIntStateOf(0) }
+    var cellHeightPx by remember(terminalEmulator) { mutableIntStateOf(0) }
+    val singleRow = compactTerminalRows(
+        autoCompact = shortcutConfig.autoCompact,
+        expanded = expandedRows,
+        legacyCompact = isLandscape || compactForKeyboard,
+        availablePx = contentHeightPx - if (showTopBar) titleHeightPx else 0,
+        twoRowBarPx = density.twoRowShortcutHeightPx(),
+        cellHeightPx = cellHeightPx,
+    )
 
     // The floating exit-immersive button fades to a low alpha after a few idle seconds so
     // it doesn't linger over live terminal output, but stays tappable at any alpha.
@@ -202,12 +284,18 @@ fun TerminalSessionScreen(
     }
     var pendingPaste by remember(pasteTarget) { mutableStateOf<PendingTerminalPaste?>(null) }
     var blockedPasteGeneration by remember(pasteTarget) { mutableStateOf<Long?>(null) }
+    var snippetGeneration by remember(pasteTarget) { mutableStateOf<Long?>(null) }
     var readingClipboard by remember(pasteTarget) { mutableStateOf(false) }
+    val openSnippets: () -> Unit = {
+        if (!readingClipboard && pendingPaste == null && blockedPasteGeneration == null) {
+            snippetGeneration = pasteTarget.currentGeneration()
+        }
+    }
     val pasteFromClipboard: () -> Unit = paste@{
         val generation = pasteTarget.currentGeneration() ?: return@paste
         if (pendingPaste?.generation != generation) pendingPaste = null
         if (blockedPasteGeneration != generation) blockedPasteGeneration = null
-        if (readingClipboard || pendingPaste != null || blockedPasteGeneration != null) return@paste
+        if (readingClipboard || pendingPaste != null || blockedPasteGeneration != null || snippetGeneration != null) return@paste
         val confirmationMode = behavior.pasteConfirmationMode
         readingClipboard = true
         scope.launch {
@@ -217,7 +305,7 @@ fun TerminalSessionScreen(
                 val clip = clipboard.getClipEntry()?.clipData
                 val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
                 if (text.isNullOrEmpty() || !pasteTarget.isCurrent(generation)) return@launch
-                val snapshot = TerminalPasteSnapshot.fromClipboard(text)
+                val snapshot = TerminalPasteSnapshot.fromText(text)
                 when {
                     snapshot == null -> blockedPasteGeneration = generation
                     snapshot.requiresConfirmation(confirmationMode) -> {
@@ -230,8 +318,57 @@ fun TerminalSessionScreen(
             }
         }
     }
-    val handlePasteKey: (KeyEvent) -> Boolean = { event ->
+    // The ViewModel clears the override on disconnect. Send the resolved size to termlib
+    // explicitly, since a null override leaves its last committed pinch size in place.
+    val effectiveFontSizeSp = sessionFontSizeSp ?: appearance.fontSizeSp
+    // Repeated key and wheel events can arrive before the host echoes the new size.
+    var latestFontSizeSp by remember(session.id, effectiveFontSizeSp) {
+        mutableIntStateOf(effectiveFontSizeSp)
+    }
+    fun commitZoom(next: Int) {
+        if (next != latestFontSizeSp) {
+            latestFontSizeSp = next
+            onSessionFontSizeChange(next)
+        }
+    }
+    val applyZoomSteps by rememberUpdatedState<(Int) -> Unit> { steps ->
+        commitZoom(stepSessionFontSize(latestFontSizeSp, steps))
+    }
+    val wheelZoomAccumulator = remember(session.id) { TerminalWheelZoomAccumulator() }
+
+    val handleHostKey: (KeyEvent) -> Boolean = hostKey@{ event ->
         val nativeEvent = event.nativeKeyEvent
+        if (searching) return@hostKey false
+        val local = terminalLocalAction(behavior.localShortcuts, nativeEvent.keyCode, nativeEvent.metaState) {
+            nativeEvent.getUnicodeChar(0)
+        }
+        if (local != null) {
+            if (event.type == KeyEventType.KeyDown && nativeEvent.repeatCount == 0 && !nativeEvent.isCanceled) {
+                when (local) {
+                    TerminalLocalAction.SEARCH -> openSearch()
+                    TerminalLocalAction.BOTTOM -> returnToBottom()
+                    TerminalLocalAction.RECENT -> recentSessions.firstOrNull()?.let { onSwitchSession(it.id) }
+                }
+            }
+            return@hostKey true
+        }
+        // Zoom inspects physical KeyEvent modifiers only (ignoring shortcut-bar sticky modifiers)
+        // and works regardless of session phase. Consuming both KeyDown and KeyUp keeps volume
+        // keys from triggering the system volume overlay when enabled.
+        val zoomAction = terminalZoomActionForKey(
+            event = nativeEvent,
+            volumeKeysZoom = behavior.volumeKeysAdjustFontSize,
+            rightAltMode = behavior.rightAltMode,
+        )
+        if (zoomAction != null) {
+            if (
+                event.type == KeyEventType.KeyDown &&
+                (nativeEvent.flags and android.view.KeyEvent.FLAG_CANCELED) == 0
+            ) {
+                commitZoom(nextSessionFontSize(latestFontSizeSp, appearance.fontSizeSp, zoomAction))
+            }
+            return@hostKey true
+        }
         val handled = isOpen && isTerminalPasteShortcut(
             nativeKeyCode = nativeEvent.keyCode,
             ctrl = event.isCtrlPressed,
@@ -260,7 +397,16 @@ fun TerminalSessionScreen(
         if (!isOpen) terminalModifierState.clearTransients()
     }
 
-    DisposableEffect(session.id) {
+    // While the session is not open, Terminal mounts no focus target of its own.
+    // Keep focus on the screen root so keyboard and opt-in volume-key zoom still work
+    // while connecting or reviewing output after disconnect.
+    LaunchedEffect(session.id, isOpen, searching) {
+        if (!isOpen && !searching) {
+            runCatching { screenFocusRequester.requestFocus() }
+        }
+    }
+
+    DisposableEffect(terminalModifierState) {
         onDispose(terminalModifierState::clearTransients)
     }
 
@@ -291,13 +437,18 @@ fun TerminalSessionScreen(
     // change under an open keyboard (leaving immersive mode, rotating). Resize mode stops
     // the pan; with edge-to-edge it only dispatches insets. Restored for the other screens,
     // which still rely on the pan to keep their text fields visible.
-    DisposableEffect(activity) {
+    DisposableEffect(activity, isOpen) {
         val window = activity?.window
         val previousMode = window?.attributes?.softInputMode
         if (window != null && previousMode != null) {
+            // A newly focused, unspecified window may hide the previous IME during rotation.
+            // Let the terminal editor own visibility while respecting an explicit window policy.
+            val mode = if (isOpen && (previousMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE) ==
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED
+            ) previousMode or WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED else previousMode
             @Suppress("DEPRECATION")
             window.setSoftInputMode(
-                (previousMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or
+                (mode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or
                     WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
             )
         }
@@ -356,6 +507,7 @@ fun TerminalSessionScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .testTag("terminal_session_screen")
                     // ime and navigationBars overlap at the bottom of the window; padding
                     // for both separately would double-count that overlap whenever the
                     // keyboard is open. union() takes the larger of the two instead.
@@ -373,28 +525,42 @@ fun TerminalSessionScreen(
                             base.windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
                         }
                     }
+                    .onSizeChanged { contentHeightPx = it.height }
+                    .onPreviewKeyEvent { event ->
+                        if (!searching || event.key != Key.Escape) return@onPreviewKeyEvent false
+                        if (event.type == KeyEventType.KeyDown) search = null
+                        true
+                    }
                     // Catch an Esc that bubbled up unconsumed because focus was on the top bar
                     // or the shortcut chips rather than the terminal, before the platform can
                     // turn it into Back/Menu/Home. Down dispatches the key; both edges are
                     // consumed so no fallback is synthesized.
                     .onKeyEvent { event ->
-                        if (consumesUnhandledEscape(event.nativeKeyEvent.keyCode, isOpen)) {
+                        if (consumesUnhandledEscape(event.nativeKeyEvent.keyCode, isOpen && !searching)) {
                             if (event.type == KeyEventType.KeyDown) {
                                 dispatchTerminalShortcut(
                                     action = TerminalShortcutAction.SpecialKey(TerminalSpecialKey.ESCAPE),
                                     modifierState = terminalModifierState,
                                     terminalEmulator = terminalEmulator,
+                                    behavior = behavior,
+                                    target = pasteTarget,
                                     onPaste = pasteFromClipboard,
                                 )
                             }
                             true
-                        } else handlePasteKey(event)
-                    },
+                        } else handleHostKey(event)
+                    }
+                    .focusRequester(screenFocusRequester)
+                    .focusable(),
             ) {
+                search?.let { active ->
+                    TerminalFindBar(search = active, onBottom = returnToBottom, onClose = { search = null })
+                }
                 if (showTopBar) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .onSizeChanged { titleHeightPx = it.height }
                             .testTag("terminal_title_bar")
                             // The background is drawn outside the inset padding so it extends
                             // into the status bar, making the bar read as one continuous
@@ -460,40 +626,68 @@ fun TerminalSessionScreen(
                                 modifier = Modifier.size(20.dp),
                             )
                         }
+                        // Keep long-press for users who already know it. The adjacent menu also
+                        // exposes search, session switching and layout choices with a single tap.
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("terminal_immersive_toggle")
+                                .clip(CircleShape)
+                                .combinedClickable(
+                                    onClick = { immersive = !immersive },
+                                    onLongClick = { chromeMenuExpanded = true },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (immersive) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
+                                contentDescription = stringResource(
+                                    if (immersive) R.string.terminal_exit_immersive_mode else R.string.terminal_enter_immersive_mode,
+                                ),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                         Box {
-                            // IconButton has no onLongClick, so this button is a plain clickable
-                            // Box instead: a tap toggles immersive mode, a long press opens a
-                            // menu to show/hide the title and shortcut bars independently, or
-                            // reset a pinch-to-zoom result. The same two bar toggles are also
-                            // reachable from the terminal's text-selection menu (see the
-                            // Terminal() call below), which stays reachable even once this bar
-                            // is hidden.
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .testTag("terminal_immersive_toggle")
-                                    .clip(CircleShape)
-                                    .combinedClickable(
-                                        onClick = { immersive = !immersive },
-                                        onLongClick = { chromeMenuExpanded = true },
-                                    ),
-                                contentAlignment = Alignment.Center,
+                            IconButton(
+                                onClick = { chromeMenuExpanded = true },
+                                modifier = Modifier.size(40.dp).testTag("terminal_actions"),
                             ) {
-                                Icon(
-                                    imageVector = if (immersive) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
-                                    contentDescription = stringResource(
-                                        if (immersive) R.string.terminal_exit_immersive_mode else R.string.terminal_enter_immersive_mode,
-                                    ),
-                                    modifier = Modifier.size(20.dp),
-                                )
+                                Icon(Icons.Outlined.MoreVert, stringResource(R.string.terminal_actions), Modifier.size(20.dp))
                             }
-                            DropdownMenu(
+                            TerminalChromeMenu(
                                 expanded = chromeMenuExpanded,
+                                availableHeightPx = contentHeightPx - titleHeightPx,
                                 onDismissRequest = { chromeMenuExpanded = false },
                             ) {
-                                DropdownMenuItem(text = { Text(stringResource(R.string.connection_diagnostics)) }, onClick = { chromeMenuExpanded = false; onDiagnostics() })
-                                if (isOpen) DropdownMenuItem(text = { Text(stringResource(R.string.host_policy_workspace)) }, onClick = { chromeMenuExpanded = false; onWorkspaces() })
-                                if (session.phase == TerminalSessionPhase.CLOSED) DropdownMenuItem(text = { Text(stringResource(R.string.terminal_reconnect)) }, onClick = { chromeMenuExpanded = false; onReconnect() })
+                                if (isOpen) {
+                                    TerminalSnippetMenuItem("terminal_menu") {
+                                        chromeMenuExpanded = false
+                                        openSnippets()
+                                    }
+                                    DropdownMenuItem(
+                                        modifier = Modifier.testTag("terminal_menu_workspaces"),
+                                        text = { Text(stringResource(R.string.host_policy_workspace)) },
+                                        leadingIcon = { Icon(Icons.Outlined.Workspaces, contentDescription = null) },
+                                        onClick = { chromeMenuExpanded = false; onWorkspaces() },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    modifier = Modifier.testTag("terminal_menu_diagnostics"),
+                                    text = { Text(stringResource(R.string.connection_diagnostics)) },
+                                    leadingIcon = { Icon(Icons.Outlined.MonitorHeart, contentDescription = null) },
+                                    onClick = { chromeMenuExpanded = false; onDiagnostics() },
+                                )
+                                if (session.phase == TerminalSessionPhase.CLOSED) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.terminal_reconnect)) },
+                                        leadingIcon = { Icon(Icons.Outlined.Refresh, contentDescription = null) },
+                                        onClick = { chromeMenuExpanded = false; onReconnect() },
+                                    )
+                                }
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(vertical = 4.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                )
                                 ChromeVisibilityMenuItems(
                                     titleBarShown = showTopBar,
                                     shortcutBarShown = showShortcutBar,
@@ -507,13 +701,33 @@ fun TerminalSessionScreen(
                                         chromeMenuExpanded = false
                                     },
                                 )
+                                if (onSessionPresetChange != null && session.canSwitchToTerminal()) {
+                                    DropdownMenuItem(
+                                        modifier = Modifier.testTag("terminal_menu_shortcut_preset"),
+                                        text = { Text(stringResource(R.string.host_shortcut_preset)) },
+                                        leadingIcon = { Icon(Icons.Outlined.Keyboard, contentDescription = null) },
+                                        onClick = { chromeMenuExpanded = false; showPresets = true },
+                                    )
+                                }
                                 DropdownMenuItem(
                                     modifier = Modifier.testTag("terminal_menu_reset_zoom"),
                                     text = { Text(stringResource(R.string.terminal_reset_zoom)) },
+                                    leadingIcon = { Icon(Icons.Outlined.FormatSize, contentDescription = null) },
                                     onClick = {
                                         onSessionFontSizeChange(appearance.fontSizeSp)
                                         chromeMenuExpanded = false
                                     },
+                                )
+                                TerminalWorkflowMenuItems(
+                                    prefix = "terminal_menu",
+                                    hasOtherSessions = recentSessions.isNotEmpty(),
+                                    autoCompact = shortcutConfig.autoCompact && showShortcutBar,
+                                    expanded = expandedRows,
+                                    onSearch = openSearch,
+                                    onBottom = returnToBottom,
+                                    onRecent = { showRecent = true },
+                                    onToggleRows = { onExpandedRowsChange(!expandedRows) },
+                                    dismiss = { chromeMenuExpanded = false },
                                 )
                             }
                         }
@@ -526,7 +740,28 @@ fun TerminalSessionScreen(
                         .fillMaxWidth()
                         // In landscape a side notch/cutout sits inside the terminal area
                         // itself (there is no title bar there to absorb it); keep text off it.
-                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                        // Keyed on session.id alone so zoom commits never restart pointer tracking mid-scroll.
+                        .pointerInput(session.id) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    if (event.type == PointerEventType.Scroll) {
+                                        val ctrlOnly = event.keyboardModifiers.isCtrlPressed &&
+                                            !event.keyboardModifiers.isAltPressed &&
+                                            !event.keyboardModifiers.isMetaPressed
+                                        if (ctrlOnly) {
+                                            val deltaY = event.changes.fold(0f) { acc, change -> acc + change.scrollDelta.y }
+                                            val steps = wheelZoomAccumulator.consume(deltaY)
+                                            if (steps != 0) applyZoomSteps(steps)
+                                            event.changes.forEach { it.consume() }
+                                        } else {
+                                            wheelZoomAccumulator.reset()
+                                        }
+                                    }
+                                }
+                            }
+                        },
                 ) {
                     key(appearance.font, appearance.fontSizeSp) {
                         Terminal(
@@ -534,33 +769,45 @@ fun TerminalSessionScreen(
                             modifier = Modifier.fillMaxSize().testTag("terminal_surface"),
                             typeface = terminalTypeface,
                             initialFontSize = appearance.fontSizeSp.sp,
+                            minFontSize = TERMINAL_SESSION_MIN_FONT_SIZE_SP.sp,
+                            maxFontSize = TERMINAL_SESSION_MAX_FONT_SIZE_SP.sp,
                             backgroundColor = Color(colorScheme.defaultBackgroundArgb),
                             // termlib uses this rendering argument for its cursor; text colors
                             // continue to come from the emulator's configured default palette.
                             foregroundColor = Color(colorScheme.cursorArgb),
                             selectionBackgroundColor = Color(colorScheme.selectionBackgroundArgb),
                             selectionForegroundColor = Color(colorScheme.selectionForegroundArgb),
-                            keyboardEnabled = isOpen,
+                            keyboardEnabled = isOpen && !searching,
+                            searchState = search,
+                            scrollToBottomRequest = bottomRequest,
+                            onCellHeightChanged = { cellHeightPx = it },
                             showSoftKeyboard = showSoftKeyboard,
                             focusRequester = terminalFocusRequester,
                             modifierManager = terminalModifierState,
                             onTerminalTap = {
-                                if (isOpen && !isImeVisible) {
+                                if (isOpen && !searching && !isImeVisible) {
                                     terminalFocusRequester.requestFocus()
                                     keyboardShowRequest += 1
                                 }
                             },
-                            onPasteRequest = pasteFromClipboard,
-                            onInterceptKey = handlePasteKey,
+                            onHyperlinkClick = { linkTarget = it },
+                            onPasteRequest = pasteFromClipboard.takeUnless { searching },
+                            onInterceptKey = handleHostKey,
                             rightAltMode = behavior.rightAltMode.toTermlib(),
                             delKeyMode = behavior.delKeyMode.toTermlib(),
                             ctrlEnterSendsLineFeed = behavior.ctrlEnterSendsLineFeed,
                             maxZoomScale = behavior.maxPinchZoomScale,
-                            fontSizeOverride = sessionFontSizeSp?.sp,
+                            fontSizeOverride = effectiveFontSizeSp.sp,
                             onFontSizeCommit = { onSessionFontSizeChange(it.value.roundToInt()) },
                             // A reachable way back once the title bar is hidden: this menu
                             // does not depend on any chrome being visible.
                             selectionMenuExtras = { dismiss ->
+                                if (isOpen && !searching) {
+                                    TerminalSnippetMenuItem("terminal_selection_menu") {
+                                        dismiss()
+                                        openSnippets()
+                                    }
+                                }
                                 ChromeVisibilityMenuItems(
                                     titleBarShown = showTopBar,
                                     shortcutBarShown = showShortcutBar,
@@ -575,6 +822,17 @@ fun TerminalSessionScreen(
                                         shortcutBarVisible = shown
                                         dismiss()
                                     },
+                                )
+                                TerminalWorkflowMenuItems(
+                                    prefix = "terminal_selection_menu",
+                                    hasOtherSessions = recentSessions.isNotEmpty(),
+                                    autoCompact = shortcutConfig.autoCompact && showShortcutBar,
+                                    expanded = expandedRows,
+                                    onSearch = openSearch,
+                                    onBottom = returnToBottom,
+                                    onRecent = { showRecent = true },
+                                    onToggleRows = { onExpandedRowsChange(!expandedRows) },
+                                    dismiss = dismiss,
                                 )
                             },
                         )
@@ -609,19 +867,19 @@ fun TerminalSessionScreen(
                 }
 
                 if (showShortcutBar) {
-                    key(session.id, terminalEmulator) {
+                    key(session.id, terminalEmulator, preset) {
                         TerminalShortcutBar(
                             enabled = isOpen,
-                            config = shortcutConfig,
+                            config = sessionShortcuts,
                             activeModifiers = terminalModifierState.activeModifiers,
-                            singleRow = isLandscape || compactForKeyboard,
+                            singleRow = singleRow,
                             onAction = { item ->
-                                dispatchTerminalShortcut(item.action, terminalModifierState, terminalEmulator, pasteFromClipboard)
+                                dispatchTerminalShortcut(item.action, terminalModifierState, terminalEmulator, behavior, pasteTarget, pasteFromClipboard)
                             },
                             onStartRepeat = { item ->
                                 val repeatedAction = captureTerminalShortcutRepeat(item.action, terminalModifierState)
                                 val dispatch: () -> Unit = {
-                                    dispatchTerminalShortcut(repeatedAction, terminalModifierState, terminalEmulator, pasteFromClipboard)
+                                    dispatchTerminalShortcut(repeatedAction, terminalModifierState, terminalEmulator, behavior, pasteTarget, pasteFromClipboard)
                                 }
                                 dispatch
                             },
@@ -631,12 +889,66 @@ fun TerminalSessionScreen(
             }
         }
 
+        if (showPresets && onSessionPresetChange != null && session.canSwitchToTerminal()) {
+            SessionPresetDialog(
+                host = session.title,
+                hostDefault = hostPreset,
+                override = sessionPreset,
+                onChoose = {
+                    showPresets = false
+                    terminalModifierState.clearTransients()
+                    onSessionPresetChange(it)
+                },
+                onDismiss = { showPresets = false },
+            )
+        }
+        if (showRecent && recentSessions.isNotEmpty()) {
+            RecentTerminalsDialog(
+                sessions = recentSessions,
+                onSelect = { id ->
+                    showRecent = false
+                    onSwitchSession(id)
+                },
+                onDismiss = { showRecent = false },
+            )
+        }
+        linkTarget?.let { target ->
+            TerminalHyperlinkDialog(
+                target = target,
+                onDismiss = { linkTarget = null },
+                onCopy = {
+                    linkTarget = null
+                    scope.launch {
+                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(null, target)))
+                    }
+                },
+            )
+        }
+
         val pending = pendingPaste
         val blocked = blockedPasteGeneration
-        val currentGeneration = if (pending != null || blocked != null) pasteTarget.currentGeneration() else null
+        val picking = snippetGeneration
+        val currentGeneration = if (pending != null || blocked != null || picking != null) pasteTarget.currentGeneration() else null
         SideEffect {
             if (pendingPaste === pending && pending?.generation != currentGeneration) pendingPaste = null
             if (blockedPasteGeneration == blocked && blocked != currentGeneration) blockedPasteGeneration = null
+            if (snippetGeneration == picking && picking != currentGeneration) snippetGeneration = null
+        }
+        if (picking != null && picking == currentGeneration) {
+            TerminalSnippetDialog(
+                session = session,
+                snippets = snippets,
+                onDismiss = { snippetGeneration = null },
+                onInsert = { snapshot ->
+                    if (snippetGeneration == picking) {
+                        snippetGeneration = null
+                        if (pasteTarget.isCurrent(picking)) {
+                            terminalModifierState.clearTransients()
+                            terminalEmulator.pasteText(snapshot.text) { pasteTarget.isCurrent(picking) }
+                        }
+                    }
+                },
+            )
         }
         pending?.takeIf { it.generation == currentGeneration }?.let { request ->
             TerminalPasteConfirmation(
@@ -682,6 +994,17 @@ fun TerminalSessionScreen(
 private class PendingTerminalPaste(val generation: Long, val snapshot: TerminalPasteSnapshot)
 
 @Composable
+internal fun terminalPasteDestination(session: TerminalSessionState): String {
+    val endpoint = session.username?.let { "$it@${session.endpoint}" } ?: session.endpoint
+    return stringResource(
+        R.string.terminal_paste_target,
+        session.protocol.label,
+        plainTerminalPreview(endpoint, singleLine = true),
+        plainTerminalPreview(session.title, singleLine = true),
+    )
+}
+
+@Composable
 private fun TerminalPasteConfirmation(
     session: TerminalSessionState,
     snapshot: TerminalPasteSnapshot,
@@ -689,7 +1012,6 @@ private fun TerminalPasteConfirmation(
     onConfirm: () -> Unit,
 ) {
     val preview = remember(snapshot) { snapshot.preview() }
-    val endpoint = session.username?.let { "$it@${session.endpoint}" } ?: session.endpoint
     AlertDialog(
         modifier = Modifier.testTag("terminal_paste_confirmation"),
         onDismissRequest = onDismiss,
@@ -697,12 +1019,7 @@ private fun TerminalPasteConfirmation(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    stringResource(
-                        R.string.terminal_paste_target,
-                        session.protocol.label,
-                        plainTerminalPreview(endpoint, singleLine = true),
-                        plainTerminalPreview(session.title, singleLine = true),
-                    ),
+                    terminalPasteDestination(session),
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -732,6 +1049,35 @@ private fun TerminalPasteConfirmation(
 }
 
 /**
+ * Styled dropdown menu for terminal chrome actions.
+ *
+ * Mirrors the shape, surface container, border, and elevation of `termlib`'s
+ * selection overflow menu so both terminal long-press menus share the same
+ * visual appearance under the terminal-derived theme.
+ */
+@Composable
+private fun TerminalChromeMenu(
+    expanded: Boolean,
+    availableHeightPx: Int,
+    onDismissRequest: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    // Leave room for the menu's bottom margin above the IME. Otherwise a tall popup
+    // can be pinned to the top of the display, underneath the status bar on older phones.
+    val maxHeight = with(LocalDensity.current) { availableHeightPx.toDp() - 48.dp }
+    DropdownMenu(
+        expanded = expanded,
+        modifier = Modifier.heightIn(max = maxHeight.coerceAtLeast(48.dp)),
+        onDismissRequest = onDismissRequest,
+        shape = MaterialTheme.shapes.large,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 6.dp,
+        content = content,
+    )
+}
+
+/**
  * The two bar-visibility toggles shared between the title bar's long-press menu and the
  * terminal's text-selection overflow menu. [tagPrefix] keeps each caller's testTags distinct
  * (`"${tagPrefix}_toggle_title_bar"` / `"${tagPrefix}_toggle_shortcut_bar"`). Labels reflect
@@ -755,6 +1101,12 @@ private fun ColumnScope.ChromeVisibilityMenuItems(
                 ),
             )
         },
+        leadingIcon = {
+            Icon(
+                imageVector = if (titleBarShown) Icons.Outlined.WebAssetOff else Icons.Outlined.WebAsset,
+                contentDescription = null,
+            )
+        },
         onClick = { onSetTitleBarShown(!titleBarShown) },
     )
     DropdownMenuItem(
@@ -766,9 +1118,20 @@ private fun ColumnScope.ChromeVisibilityMenuItems(
                 ),
             )
         },
+        leadingIcon = {
+            Icon(
+                imageVector = if (shortcutBarShown) Icons.Outlined.KeyboardHide else Icons.Outlined.Keyboard,
+                contentDescription = null,
+            )
+        },
         onClick = { onSetShortcutBarShown(!shortcutBarShown) },
     )
 }
+
+/** Reports whether a physical QWERTY keyboard is currently attached and exposed. */
+internal fun Configuration.hasHardwareKeyboardAttached(): Boolean =
+    keyboard == Configuration.KEYBOARD_QWERTY &&
+        hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
 
 /** Maps a bundled appearance option to its packaged Android font resource. */
 internal fun TerminalFont.fontResourceId(): Int = when (this) {

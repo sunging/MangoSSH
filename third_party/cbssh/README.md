@@ -11,9 +11,13 @@ GitHub source ZIP SHA-256:
 
 The `sshlib/src/main` and `protocol/src/main` source trees are imported here
 as `src/main` and `protocol/src/main`. The Apache 2.0 license is retained.
-`upstream-api.txt` is upstream's `sshlib/api.txt` at the pinned revision.
+`upstream-api.txt` is upstream's `sshlib/api.txt` at the pinned revision, and
+`upstream.json` tracks all locally modified, added, and removed files relative
+to that commit (`python3 tools/native/vendor_audit.py verify cbssh` and
+`python3 tools/native/vendor_audit.py diff cbssh`).
 Build configuration is integrated with MangoSSH's JDK 17 build and dependency
-repositories. Generated Kaitai Java files are build output, never source input.
+catalog (`gradle/libs.versions.toml`). Generated Kaitai Java files are build
+output, never source input.
 
 MangoSSH uses a no-output SLF4J provider. Applications must not enable upstream
 diagnostic logging: it may contain authentication or remote protocol data.

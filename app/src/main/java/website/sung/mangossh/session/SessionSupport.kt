@@ -41,6 +41,8 @@ private const val MAX_REMOTE_BANNER_CHARS = 2_048
 
 /** Maps internal transport or auth exceptions to fixed localized error messages without raw peer details. */
 internal fun Throwable.toSafeSessionMessage(context: Context): String = when (this) {
+    is website.sung.mangossh.session.tsnet.TsnetReadinessTimeoutException ->
+        context.appString(if (awaitingApproval) R.string.tsnet_approval_pending else R.string.tsnet_start_timeout)
     is LocalNetworkPermissionDeniedException -> context.appString(R.string.local_network_permission_denied)
     is java.net.BindException -> context.appString(R.string.port_forward_bind_failed)
     is SshFailure -> context.appString(

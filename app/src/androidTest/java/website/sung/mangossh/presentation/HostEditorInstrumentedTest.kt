@@ -101,6 +101,46 @@ class HostEditorInstrumentedTest {
         compose.runOnIdle { assertEquals(20, saved?.overrides?.connectTimeoutSeconds) }
     }
 
+    @Test fun existingHostPresetCanBeCancelledOrDiscardedWithoutSaving() {
+        var dismissed = false
+        compose.setContent { MaterialTheme {
+            HostEditorDialog(emptyList(), ConnectionPreferences(), host(), keys, snippets,
+                onDismiss = { dismissed = true },
+                onSave = { _, _, _ -> fail("Discard must not save the preset") },
+                initialPreset = HostShortcutPreset.EDITOR)
+        } }
+        val row = compose.onNodeWithTag("host_editor_shortcut_preset")
+        row.performScrollTo().assertTextContains(text(R.string.host_preset_editor)).performClick()
+        compose.onNodeWithTag("host-preset-EDITOR").assertIsSelected()
+        compose.onNodeWithTag("host-preset-GLOBAL").performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.common_cancel)).performClick()
+        row.assertTextContains(text(R.string.host_preset_editor)).performClick()
+        compose.onNodeWithTag("host-preset-GLOBAL").performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.common_ok)).performClick()
+        row.assertTextContains(text(R.string.host_preset_global))
+        back()
+        compose.runOnIdle { assertFalse(dismissed) }
+        compose.onNodeWithTag("host_editor_discard").performClick()
+        compose.runOnIdle { assertTrue(dismissed) }
+    }
+
+    @Test fun newHostStartsWithGlobalAndSavesPresetOnlyWithTheProfile() {
+        var saved: HostShortcutPreset? = null
+        compose.setContent { MaterialTheme {
+            HostEditorDialog(emptyList(), ConnectionPreferences(), null, keys, snippets,
+                onDismiss = {}, prefill = host(),
+                onSave = { draft, preset, _ -> assertNull(draft.id); saved = preset })
+        } }
+        val row = compose.onNodeWithTag("host_editor_shortcut_preset")
+        row.performScrollTo().assertTextContains(text(R.string.host_preset_global)).performClick()
+        compose.onNodeWithTag("host-preset-EDITOR").performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.common_ok)).performClick()
+        row.assertTextContains(text(R.string.host_preset_editor))
+        compose.runOnIdle { assertNull(saved) }
+        compose.onNodeWithTag("host_editor_save").performClick()
+        compose.runOnIdle { assertEquals(HostShortcutPreset.EDITOR, saved) }
+    }
+
     @Test fun simpleChoicesStayInlineWhileLongListsRemainSearchable() {
         val controller = HostEditorController(HostEditorDraft.from(host()).copy(authentication = AuthenticationMethod.AUTOMATIC, authenticationId = "key"))
         show(controller)
@@ -137,7 +177,7 @@ class HostEditorInstrumentedTest {
         } } }
         // Seed the unsaved draft without requesting text-input focus. IME-driven
         // bring-into-view can otherwise move the scroll after it has been recorded.
-        compose.runOnIdle { controller.draft = controller.draft.copy(label = "Updated") }
+        compose.runOnIdle { controller.draft = controller.draft.copy(label = "Updated", shortcutPreset = HostShortcutPreset.EDITOR) }
         compose.onNodeWithTag("host_editor_open_ADVANCED").performScrollTo()
         val scroll = compose.onNodeWithTag("host_editor_scroll_MAIN").fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
         // Exercise saved navigation state independently of a moving IME's
@@ -149,6 +189,7 @@ class HostEditorInstrumentedTest {
         compose.onNodeWithTag("host_editor_timeout").performScrollTo().assertIsDisplayed()
         compose.runOnIdle { assertEquals("Updated", controller.draft.label) }
         back()
+        compose.onNodeWithTag("host_editor_shortcut_preset").assertTextContains(text(R.string.host_preset_editor))
         val restoredScroll = compose.onNodeWithTag("host_editor_scroll_MAIN").fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
         assertEquals(scroll, restoredScroll, 1f)
         back()
@@ -343,7 +384,7 @@ class HostEditorInstrumentedTest {
 
     @Test fun phoneDialogDoesNotAutofocusAndKeepsSaveAccessibleAfterTyping() {
         compose.setContent { MaterialTheme {
-            HostEditorDialog(emptyList(), ConnectionPreferences(), host(), keys, snippets, {}, { _, _ -> })
+            HostEditorDialog(emptyList(), ConnectionPreferences(), host(), keys, snippets, {}, { _, _, _ -> })
         } }
         compose.onNodeWithTag("host_editor_label").assertIsNotFocused()
         compose.onNodeWithTag("host_editor_label").performClick().performTextInput(" updated")
@@ -356,7 +397,7 @@ class HostEditorInstrumentedTest {
     @Test fun dialogBackDispatcherReturnsToMain() {
         var dismissed = false
         compose.setContent { MaterialTheme {
-            HostEditorDialog(emptyList(), ConnectionPreferences(), host(), keys, snippets, { dismissed = true }, { _, _ -> })
+            HostEditorDialog(emptyList(), ConnectionPreferences(), host(), keys, snippets, { dismissed = true }, { _, _, _ -> })
         } }
         open(HostEditorPage.ADVANCED)
         // Dispatch through the Dialog window's Back owner. API 33+ does not route system Back as KEYCODE_BACK.

@@ -11,9 +11,11 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=tools/lib/linux-host.sh
 source "$PROJECT_DIR/tools/lib/linux-host.sh"
+# shellcheck source=tools/lib/toolchains.sh
+source "$PROJECT_DIR/tools/lib/toolchains.sh"
 mangossh_require_linux_x86_64
 mangossh_require_commands awk cmake install mkdir ninja
-NDK_REVISION="27.3.13750724"
+NDK_REVISION="$MANGOSSH_NDK_REVISION"
 NDK_HOME="${ANDROID_NDK_HOME:-$PROJECT_DIR/.tools/android-ndk-linux/$NDK_REVISION}"
 SOURCE_DIR="$PROJECT_DIR/app/src/main/cpp"
 BUILD_ROOT="${BUILD_ROOT:-$PROJECT_DIR/build/native/pty-standalone}"
@@ -58,7 +60,7 @@ for abi in $ABIS; do
     cmake -S "$SOURCE_DIR" -B "$build_dir" -G Ninja \
         -DCMAKE_TOOLCHAIN_FILE="$NDK_HOME/build/cmake/android.toolchain.cmake" \
         -DANDROID_ABI="$abi" \
-        -DANDROID_PLATFORM=android-26 \
+        -DANDROID_PLATFORM="android-$MANGOSSH_ANDROID_API" \
         -DCMAKE_BUILD_TYPE=Release
     cmake --build "$build_dir" --parallel
     require_16k_load_alignment "$build_dir/libmangossh_pty.so"

@@ -27,7 +27,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import tsnetbridge.StatusListener
 import website.sung.mangossh.core.MangoLog
@@ -63,6 +62,9 @@ internal class TsnetEnrollmentRequiredException : Exception()
 /** Fixed failure used when an enrolled TSNET node fails to start. */
 internal class TsnetStartFailedException : java.io.IOException()
 
+/** A local readiness deadline is a failed connection, while caller cancellation remains cancellation. */
+internal class TsnetReadinessTimeoutException(val awaitingApproval: Boolean) : Exception()
+
 /** Fixed failure used when logout is attempted while TSNET sessions are live. */
 internal class TsnetSessionsActiveException : Exception()
 
@@ -90,6 +92,7 @@ internal class EmbeddedTsnetManager(
     ),
     private val foregroundStarter: (Context) -> Unit = SessionForegroundService::start,
     private val appForegroundState: AppForegroundState = AppForegroundState.fixed(true),
+    private val readinessTimeoutMillis: Long = START_TIMEOUT_MILLIS,
 ) {
     private val appContext = context.applicationContext
     private val mutex = Mutex()
@@ -282,19 +285,23 @@ internal class EmbeddedTsnetManager(
         val generation = mutex.withLock {
             if (loggingOut || logoutCleanupPending) throw TsnetEnrollmentRequiredException()
             pendingRequests[requestId] = retired
+            // A browse-only runtime can gain a pending session without changing its phase.
+            updateForegroundLocked()
             if (backend == null && !runtimeStarting) reserveRuntimeLocked() else null
         }
         try {
             if (generation != null) startRuntime(generation, null)
             val ready = kotlinx.coroutines.coroutineScope {
                 val waiting = async {
-                    withTimeout(START_TIMEOUT_MILLIS) {
+                    withTimeoutOrNull(readinessTimeoutMillis) {
                         status.first {
                             it.phase == EmbeddedTsnetPhase.ACTIVE ||
                                 (it.phase == EmbeddedTsnetPhase.WAITING_FOR_LOGIN && it.authKeyAllowed) ||
                                 it.phase == EmbeddedTsnetPhase.FAILED
                         }
-                    }
+                    } ?: throw TsnetReadinessTimeoutException(
+                        awaitingApproval = status.value.phase == EmbeddedTsnetPhase.WAITING_FOR_APPROVAL,
+                    )
                 }
                 try {
                     kotlinx.coroutines.selects.select {
@@ -334,6 +341,8 @@ internal class EmbeddedTsnetManager(
             val toClose = withContext(NonCancellable) {
                 mutex.withLock {
                     pendingRequests.remove(requestId)
+                    // Browsing can keep the node alive after the last session request leaves.
+                    updateForegroundLocked()
                     detachIfIdleLocked()
                 }
             }
@@ -744,6 +753,12 @@ internal class EmbeddedTsnetManager(
             loggingOut = loggingOut,
             logoutCleanupPending = logoutCleanupPending,
         )
+        updateForegroundLocked()
+    }
+
+    /** Ownership changes can require or release the service independently of backend status. */
+    private fun updateForegroundLocked() {
+        val phase = _status.value.phase
         val converging = phase == EmbeddedTsnetPhase.STARTING ||
             phase == EmbeddedTsnetPhase.WAITING_FOR_LOGIN ||
             phase == EmbeddedTsnetPhase.WAITING_FOR_APPROVAL

@@ -13,13 +13,18 @@ import website.sung.mangossh.R
 import website.sung.mangossh.domain.TerminalBehavior
 import website.sung.mangossh.domain.TerminalDelKeyMode
 import website.sung.mangossh.domain.TerminalRightAltMode
+import website.sung.mangossh.domain.TerminalLocalAction
+import website.sung.mangossh.domain.TerminalShortcutBarVisibility
 import website.sung.mangossh.presentation.TerminalShortcutSettingsCard
 import website.sung.mangossh.ui.components.MangoPreferenceGroup
 import website.sung.mangossh.ui.components.MangoSectionHeader
 import website.sung.mangossh.ui.components.SettingsChoiceRow
 import website.sung.mangossh.ui.components.SettingsSwitchRow
 
-/** Keys & shortcuts detail page: the shortcut bar editor, plus right-Alt, backspace-key and Ctrl+Enter input modes. */
+/**
+ * Keys & shortcuts detail page: the shortcut bar editor and visibility policy, plus right-Alt,
+ * backspace-key, Ctrl+Enter, and volume-key text zoom input modes.
+ */
 @Composable
 internal fun ShortcutSettingsPage(
     state: ShortcutSettingsState,
@@ -44,6 +49,20 @@ internal fun ShortcutSettingsPage(
             )
         }
         item {
+            MangoPreferenceGroup(modifier = Modifier.testTag("terminal_shortcut_bar_visibility_card")) {
+                SettingsChoiceRow(
+                    label = stringResource(R.string.settings_shortcuts_bar_visibility_title),
+                    options = TerminalShortcutBarVisibility.entries,
+                    selected = state.behavior.shortcutBarVisibility,
+                    optionLabel = { it.label() },
+                    onSelect = callbacks.onSetShortcutBarVisibility,
+                    supportingText = stringResource(R.string.settings_shortcuts_bar_visibility_summary),
+                    optionTestTag = { "settings_shortcut_bar_visibility_${it.preferenceValue}" },
+                    modifier = Modifier.testTag("settings_shortcut_bar_visibility_control"),
+                )
+            }
+        }
+        item {
             MangoSectionHeader(
                 text = stringResource(R.string.settings_shortcuts_input_modes_title),
                 modifier = Modifier.padding(start = 16.dp),
@@ -51,6 +70,41 @@ internal fun ShortcutSettingsPage(
         }
         item {
             TerminalInputModesCard(behavior = state.behavior, callbacks = callbacks)
+        }
+        item {
+            MangoSectionHeader(
+                text = stringResource(R.string.terminal_local_shortcuts),
+                modifier = Modifier.padding(start = 16.dp),
+            )
+        }
+        item {
+            MangoPreferenceGroup {
+                val bindings = state.behavior.localShortcuts
+                TerminalLocalAction.entries.forEach { action ->
+                    val current = bindings[action]
+                    val tag = "settings_terminal_local_" + action.preferenceValue
+                    SettingsChoiceRow(
+                        label = stringResource(
+                            when (action) {
+                                TerminalLocalAction.SEARCH -> R.string.terminal_find
+                                TerminalLocalAction.BOTTOM -> R.string.terminal_live_bottom
+                                TerminalLocalAction.RECENT -> R.string.terminal_switch_recent
+                            },
+                        ),
+                        options = listOf<Char?>(null) + TerminalLocalAction.letters.filter {
+                            it == current || it !in bindings.values
+                        },
+                        selected = current,
+                        optionLabel = { letter ->
+                            if (letter == null) stringResource(R.string.terminal_local_unbound)
+                            else stringResource(R.string.terminal_local_chord, letter.toString())
+                        },
+                        onSelect = { letter -> callbacks.onSetLocalShortcut(action, letter) },
+                        optionTestTag = { tag + "_" + (it ?: "off") },
+                        modifier = Modifier.testTag(tag),
+                    )
+                }
+            }
         }
     }
 }
@@ -88,6 +142,13 @@ private fun TerminalInputModesCard(
             onCheckedChange = callbacks.onSetCtrlEnterSendsLineFeed,
             modifier = Modifier.testTag("settings_ctrl_enter_line_feed_switch"),
         )
+        SettingsSwitchRow(
+            title = stringResource(R.string.settings_shortcuts_volume_zoom_title),
+            summary = stringResource(R.string.settings_shortcuts_volume_zoom_summary),
+            checked = behavior.volumeKeysAdjustFontSize,
+            onCheckedChange = callbacks.onSetVolumeKeysAdjustFontSize,
+            modifier = Modifier.testTag("settings_volume_keys_font_size_switch"),
+        )
     }
 }
 
@@ -104,5 +165,15 @@ private fun TerminalDelKeyMode.label(): String = stringResource(
     when (this) {
         TerminalDelKeyMode.DELETE -> R.string.settings_shortcuts_del_key_delete
         TerminalDelKeyMode.BACKSPACE -> R.string.settings_shortcuts_del_key_backspace
+    },
+)
+
+@Composable
+private fun TerminalShortcutBarVisibility.label(): String = stringResource(
+    when (this) {
+        TerminalShortcutBarVisibility.SHOW -> R.string.settings_shortcuts_bar_visibility_show
+        TerminalShortcutBarVisibility.HIDE_WITH_PHYSICAL_KEYBOARD ->
+            R.string.settings_shortcuts_bar_visibility_hide_with_physical_keyboard
+        TerminalShortcutBarVisibility.HIDE -> R.string.settings_shortcuts_bar_visibility_hide
     },
 )

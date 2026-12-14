@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "name": "cbssh",
+  "version": "0.6.9",
+  "repository": "https://github.com/connectbot/cbssh.git",
+  "commit": "16ee6084d4a6d86652b4d5abad11f8bd044c4b0b",
+  "checkout": ".tools/cbssh-source",
+  "license": {
+    "source": "LICENSE",
+    "destination": "third_party/cbssh/LICENSE"
+  },
+  "extraLicenseChecks": [
+    {
+      "source": "third_party/cbssh/LICENSE",
+      "destination": "app/src/main/assets/licenses/Apache-2.0-cbssh.txt",
+      "fromUpstream": "LICENSE"
+    },
+    {
+      "source": "third_party/cbssh/src/main/resources/META-INF/LICENSE-bouncycastle.md",
+      "destination": "app/src/main/assets/licenses/MIT-BouncyCastle.txt"
+    }
+  ],
+  "trees": [
+    {
+      "name": "sshlib",
+      "mode": "tracked-overlay",
+      "source": "sshlib/src/main",
+      "destination": "third_party/cbssh/src/main",
+      "localModified": [
+        "kotlin/org/connectbot/sshlib/AuthHandler.kt",
+        "kotlin/org/connectbot/sshlib/PortForwarder.kt",
+        "kotlin/org/connectbot/sshlib/SftpClient.kt",
+        "kotlin/org/connectbot/sshlib/SshClient.kt",
+        "kotlin/org/connectbot/sshlib/SshCryptoPolicy.kt",
+        "kotlin/org/connectbot/sshlib/SshKeys.kt",
+        "kotlin/org/connectbot/sshlib/SshSession.kt",
+        "kotlin/org/connectbot/sshlib/client/AgentChannel.kt",
+        "kotlin/org/connectbot/sshlib/client/AgentProtocolHandler.kt",
+        "kotlin/org/connectbot/sshlib/client/DataForwarder.kt",
+        "kotlin/org/connectbot/sshlib/client/DynamicPortForwarder.kt",
+        "kotlin/org/connectbot/sshlib/client/ForwardingChannel.kt",
+        "kotlin/org/connectbot/sshlib/client/LocalPortForwarder.kt",
+        "kotlin/org/connectbot/sshlib/client/RemotePortForwarder.kt",
+        "kotlin/org/connectbot/sshlib/client/SessionChannel.kt",
+        "kotlin/org/connectbot/sshlib/client/Socks5Handler.kt",
+        "kotlin/org/connectbot/sshlib/client/SshConnection.kt",
+        "kotlin/org/connectbot/sshlib/client/sftp/SftpClientImpl.kt",
+        "kotlin/org/connectbot/sshlib/client/sftp/SftpDispatcher.kt",
+        "kotlin/org/connectbot/sshlib/client/sftp/SftpPacketIO.kt",
+        "kotlin/org/connectbot/sshlib/crypto/Algorithms.kt",
+        "kotlin/org/connectbot/sshlib/crypto/Base64Compat.kt",
+        "kotlin/org/connectbot/sshlib/crypto/ChaCha20Poly1305Cipher.kt",
+        "kotlin/org/connectbot/sshlib/crypto/DiffieHellmanGroupExchange.kt",
+        "kotlin/org/connectbot/sshlib/crypto/Ed25519SignatureAlgorithm.kt",
+        "kotlin/org/connectbot/sshlib/crypto/KeyDecryption.kt",
+        "kotlin/org/connectbot/sshlib/crypto/KeyEncryption.kt",
+        "kotlin/org/connectbot/sshlib/crypto/OpenSshKeyWriter.kt",
+        "kotlin/org/connectbot/sshlib/crypto/PemKeyReader.kt",
+        "kotlin/org/connectbot/sshlib/crypto/PemKeyWriter.kt",
+        "kotlin/org/connectbot/sshlib/transport/ForwardingChannelTransport.kt",
+        "kotlin/org/connectbot/sshlib/transport/KtorTcpTransport.kt",
+        "kotlin/org/connectbot/sshlib/transport/PacketIO.kt"
+      ],
+      "localAdded": [
+        "kotlin/org/connectbot/sshlib/client/ForwardConnections.kt",
+        "resources/META-INF/proguard/cbssh.pro"
+      ],
+      "localRemoved": [
+        "kotlin/org/connectbot/sshlib/crypto/Pkcs8Encryption.kt",
+        "kotlin/org/connectbot/sshlib/crypto/TripleDesCbcCipher.kt"
+      ]
+    },
+    {
+      "name": "protocol",
+      "mode": "tracked-overlay",
+      "source": "protocol/src/main",
+      "destination": "third_party/cbssh/protocol/src/main",
+      "localModified": [
+        "resources/kaitai/ssh_agent_identities_answer.ksy",
+        "resources/kaitai/ssh_msg_channel_request.ksy",
+        "resources/kaitai/ssh_msg_global_request.ksy"
+      ],
+      "localAdded": [
+        "resources/kaitai/global_request_keepalive.ksy"
+      ],
+      "localRemoved": []
+    }
+  ]
+}

@@ -2,16 +2,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
+# shellcheck source=tools/lib/toolchains.sh
+source "$PROJECT_DIR/tools/lib/toolchains.sh"
 if [[ "${MANGOSSH_WINDOWS_HOST:-}" == 1 ]]; then
     if [[ -n "${MANGOSSH_LINUX_JAVA_HOME:-}" ]]; then
         export JAVA_HOME="$MANGOSSH_LINUX_JAVA_HOME"
     elif command -v javac >/dev/null 2>&1; then
         export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
     else
-        echo 'Set MANGOSSH_LINUX_JAVA_HOME to a Linux JDK 17.' >&2; exit 1
+        echo "Set MANGOSSH_LINUX_JAVA_HOME to a Linux JDK $MANGOSSH_JAVA_MAJOR." >&2; exit 1
     fi
     export ANDROID_HOME="${MANGOSSH_LINUX_SDK_HOME:-$PROJECT_DIR/.tools/android-sdk}"
-    export ANDROID_NDK_HOME="${MANGOSSH_LINUX_NDK_HOME:-$PROJECT_DIR/.tools/android-ndk-linux/27.3.13750724}"
+    export ANDROID_NDK_HOME="${MANGOSSH_LINUX_NDK_HOME:-$PROJECT_DIR/.tools/android-ndk-linux/$MANGOSSH_NDK_REVISION}"
 fi
 export ANDROID_SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 if [[ -z "${MANGOSSH_NATIVE_STATE:-}" ]]; then

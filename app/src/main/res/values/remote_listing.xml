@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="listing_filter_sort">Filter and sort</string>
+    <string name="listing_name_contains">Name contains</string>
+    <string name="listing_any">Any</string>
+    <string name="listing_file">Files</string>
+    <string name="listing_folder">Folders</string>
+    <string name="listing_symlink">Symbolic links</string>
+    <string name="listing_other">Other</string>
+    <string name="listing_unknown">Not reported</string>
+    <string name="listing_size">Size</string>
+    <string name="listing_size_small">Under 1 MiB</string>
+    <string name="listing_size_medium">1 to under 10 MiB</string>
+    <string name="listing_size_large">10 to under 100 MiB</string>
+    <string name="listing_size_huge">100 MiB or more</string>
+    <string name="listing_modified">Last modified</string>
+    <string name="listing_day">Last 24 hours</string>
+    <string name="listing_week">Last 7 days</string>
+    <string name="listing_month">Last 30 days</string>
+    <string name="listing_older">More than 30 days ago</string>
+    <string name="listing_order">Sort by</string>
+    <string name="listing_descending">Descending</string>
+    <string name="listing_apply">Apply</string>
+    <string name="listing_reset">Clear filters and reset sorting</string>
+    <string name="listing_results">Filter and sort · %1$d of %2$d</string>
+    <string name="listing_no_matches">No loaded entries match. Try changing the filters.</string>
+</resources>

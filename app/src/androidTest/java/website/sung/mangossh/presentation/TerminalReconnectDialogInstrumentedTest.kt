@@ -119,6 +119,32 @@ class TerminalReconnectDialogInstrumentedTest {
         }
     }
 
+    @Test fun temporaryConnectionOpensDeviceSelectionInsteadOfDialingAMissingProfile() {
+        var opened = false
+        compose.setContent {
+            TerminalReconnectDialog(false, true, TerminalAppearance().colorScheme,
+                onConfirm = { error("A temporary connection must be selected again") }, onDismiss = {},
+                temporary = true, onOpenTsnet = { opened = true })
+        }
+        compose.onNodeWithTag("terminal_reconnect_confirm").assertDoesNotExist()
+        compose.onNodeWithTag("terminal_reconnect_snippet").assertDoesNotExist()
+        compose.onNodeWithTag("terminal_reconnect_tsnet").performClick()
+        compose.runOnIdle { assertTrue(opened) }
+    }
+
+    @Test fun savedHostCanInspectItsNodeOrRetryWithoutOpeningAnAutomaticConnection() {
+        var opened = false
+        compose.setContent {
+            TerminalReconnectDialog(false, false, TerminalAppearance().colorScheme,
+                failure = uiText(R.string.tsnet_approval_pending), onConfirm = { confirmations += it },
+                onDismiss = {}, onOpenTsnet = { opened = true })
+        }
+        compose.onNodeWithTag("terminal_reconnect_tsnet").performClick()
+        compose.runOnIdle { assertTrue(opened); assertTrue(confirmations.isEmpty()) }
+        compose.onNodeWithTag("terminal_reconnect_confirm").performClick()
+        compose.runOnIdle { assertEquals(listOf(false), confirmations) }
+    }
+
     @Test fun failureAndReconnectShareOneDialog() {
         mount(snippet = false, failure = uiText(R.string.session_ended_connection_failed))
         compose.onAllNodes(isDialog()).assertCountEquals(1)

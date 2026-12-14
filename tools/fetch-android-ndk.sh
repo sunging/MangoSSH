@@ -11,13 +11,15 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=tools/lib/linux-host.sh
 source "$PROJECT_DIR/tools/lib/linux-host.sh"
+# shellcheck source=tools/lib/toolchains.sh
+source "$PROJECT_DIR/tools/lib/toolchains.sh"
 mangossh_require_linux_x86_64
 mangossh_require_commands curl cut head mkdir mv rm sha1sum stat unzip
-NDK_REVISION="27.3.13750724"
-NDK_ARCHIVE="android-ndk-r27d-linux.zip"
-NDK_URL="https://dl.google.com/android/repository/$NDK_ARCHIVE"
-NDK_SIZE="663956036"
-NDK_SHA1="22105e410cf29afcf163760cc95522b9fb981121"
+NDK_REVISION="$MANGOSSH_NDK_REVISION"
+NDK_ARCHIVE="$MANGOSSH_NDK_ARCHIVE"
+NDK_URL="$MANGOSSH_NDK_URL"
+NDK_SIZE="$MANGOSSH_NDK_SIZE"
+NDK_SHA1="$MANGOSSH_NDK_SHA1"
 TOOLS_DIR="${TOOLS_DIR:-$PROJECT_DIR/.tools}"
 # A caller can retain the large archive separately from the extracted
 # toolchain by overriding NDK_ARCHIVE_PATH and TOOLS_DIR.

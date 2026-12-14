@@ -8,7 +8,7 @@ package website.sung.mangossh.domain
  * behavior or credentials.
  */
 data class UpdatePreferences(
-    val automaticCheckEnabled: Boolean = true,
+    val automaticCheckEnabled: Boolean = false,
     val lastCheckedAtEpochMillis: Long = 0L,
     val dismissedVersionCode: Long = 0L,
 ) {

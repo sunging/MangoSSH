@@ -214,6 +214,7 @@ jobs:
           python3 tools/check-ssh-migration.py \
             app/build/outputs/apk/github/release/app-github-release-unsigned.apk \
             app/build/outputs/apk/fdroid/release/app-fdroid-release-unsigned.apk
+          python3 tools/native/verify-tsnet-api.py
 
       - name: Upload native provenance, debug symbols, and R8 mappings
         uses: actions/upload-artifact@v7

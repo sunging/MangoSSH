@@ -67,9 +67,13 @@ internal class FileTransferManager(
     /** Injectable only to exercise the same idle-deadline behavior without thirty-second tests. */
     private val idleMillis: Long = 30_000L,
     private val supervisor: TransferSupervisor = TransferSupervisor(),
+    /** Tests can lower the limit to exercise real streaming failures with small documents. */
+    private val maxUploadBytes: Long = MAX_UPLOAD_BYTES,
     /** Diagnostic observers must redact user data; observer failures cannot replace task failure. */
     private val onTaskFailure: (Throwable) -> Unit = {},
 ) {
+    init { require(maxUploadBytes in 1L..MAX_UPLOAD_BYTES) }
+
     private val stagingBudget = StagingBudget(availableBytes = { android.os.StatFs(context.cacheDir.absolutePath).availableBytes })
     private val stagingReady = scope.launch(Dispatchers.IO) {
         // Transfers are process-local. These exact app-generated names cannot belong to a resumable run after restart.
@@ -96,6 +100,8 @@ internal class FileTransferManager(
         val id = UUID.randomUUID().toString()
         val pending = CompletableDeferred<TransferConflictDecision>()
         decisions[id] = pending
+        handle.speed.reset()
+        update(transferId) { it.copy(phase = ScpTransferPhase.AWAITING_CONFIRMATION, rate = null) }
         handle.operation?.awaitDecision(true)
         val directoryTask = handle.request is TransferRequest.DirectoryUpload || handle.request is TransferRequest.DirectoryDownload
         _conflicts.update { it + TransferConflict(id, name, direction, exists, atomic,
@@ -120,6 +126,7 @@ internal class FileTransferManager(
             handle.progress.optionsChosen = true
             handle.progress.verifySha256 = result.verifySha256
             if (directoryTask && directoryPreview == null && result.applyToTask && result.action != TransferConflictAction.SAVE_AS) handle.progress.taskDecision = result
+            markPreparing(transferId)
             result
         } finally {
             decisions.remove(id)
@@ -238,7 +245,7 @@ internal class FileTransferManager(
     private fun settleStop(transferId: String, phase: ScpTransferPhase) {
         _transfers.update { transfers ->
             transfers.map { state ->
-                if (state.id == transferId) state.copy(phase = phase, currentItem = null, awaitingReconnect = false)
+                if (state.id == transferId) state.copy(phase = phase, currentItem = null, awaitingReconnect = false, rate = null)
                 else state
             }
         }
@@ -393,6 +400,11 @@ internal class FileTransferManager(
                                 is TransferRequest.FileUpload -> runFileUpload(runId, handle, request, offset)
                                 is TransferRequest.DirectoryUpload -> runDirectoryUpload(runId, handle, request, offset, completedItems)
                             }
+                        } catch (error: RemoteFileException) {
+                            // An oversized upload cannot resume. Its private part may already contain
+                            // a full limit of data, and publishing failure can release the last carrier.
+                            if (error.failure == RemoteFileFailure.TOO_LARGE) removeUploadParts(handle)
+                            throw error
                         } finally {
                             handle.operation?.close()
                         }
@@ -425,6 +437,8 @@ internal class FileTransferManager(
             handles[transferId] = handle
             runs[runId] = transferId to handle
             update(runId) { it.copy(phase = ScpTransferPhase.QUEUED, detail = null,
+                totalBytes = if (resume) it.totalBytes else null, totalItems = if (resume) it.totalItems else null,
+                resumeMetadataComplete = !resume || it.resumeMetadataComplete, rate = null,
                 transferredBytes = if (resume) it.transferredBytes else 0,
                 completedItems = if (resume) it.completedItems else 0, skippedItems = if (resume) it.skippedItems else 0,
                 failedItems = 0, currentItem = null) }
@@ -439,8 +453,14 @@ internal class FileTransferManager(
                         null -> ScpTransferPhase.FAILED
                     }
                     val message = if (handle.stop == null) {
-                        if (handle.committing && error !is MetadataPreservationException && error !is SourceChangedException &&
-                            error !is LocalDocumentWriteException) RemoteFileMessage.CommitFailure else error.toRemoteFileMessage()
+                        when {
+                            error is RemoteFileException && error.failure == RemoteFileFailure.TOO_LARGE &&
+                                (boundRequest is TransferRequest.FileUpload || boundRequest is TransferRequest.DirectoryUpload) ->
+                                RemoteFileMessage.UploadTooLarge
+                            handle.committing && error !is MetadataPreservationException && error !is SourceChangedException &&
+                                error !is LocalDocumentWriteException -> RemoteFileMessage.CommitFailure
+                            else -> error.toRemoteFileMessage()
+                        }
                     } else null
                     // If the session ends next, this was the network going away; see onSessionEnded.
                     handle.failedOnConnection = message != null && TransferRebinding.mayBeConnectionLoss(message, handle.committing)
@@ -461,7 +481,8 @@ internal class FileTransferManager(
     }
 
     /** Scans have a total sixty-second budget; byte transfers resume the thirty-second idle budget. */
-    private suspend fun <T> scan(handle: TransferHandle, action: suspend () -> T): T {
+    private suspend fun <T> scan(transferId: String, handle: TransferHandle, action: suspend () -> T): T {
+        update(transferId) { it.copy(phase = ScpTransferPhase.SCANNING, rate = null) }
         handle.operation?.close()
         val scan = BlockingOperation(60_000)
         handle.operation = scan
@@ -482,10 +503,11 @@ internal class FileTransferManager(
         startOffset: Long,
     ) {
         val connection = connectionOf(request.sessionId).also { handle.connection = it }
-        markRunning(transferId)
+        markPreparing(transferId)
         val observed = remoteFiles.identity(connection, request.remotePath, handle.control())
         val identity = handle.progress.sourceIdentity ?: observed.also { handle.progress.sourceIdentity = it }
         identity.requireMatches(observed, requireComplete = startOffset > 0)
+        update(transferId) { it.copy(resumeMetadataComplete = identity.resumable, totalBytes = identity.size) }
         val throttle = ProgressThrottle()
         val reached = stagedDownload(transferId, handle, connection, request.remotePath, identity,
             request.destination, startOffset, createdDocument = request.createdDocument) { transferred, total ->
@@ -501,7 +523,7 @@ internal class FileTransferManager(
         createDestination: (() -> Uri)? = null, lookupDestination: (() -> Uri?)? = null,
         createdDocument: Boolean = false,
         progress: (Long, Long?) -> Unit): Long {
-        markRunning(runId)
+        markPreparing(runId)
         val saved = handle.progress.localApprovals[path]
         val initialUri = saved?.uri ?: destination
         fun observed(uri: Uri?): SourceIdentity? = uri?.let { documentIdentityOrAbsent(it, handle.control()) }
@@ -538,10 +560,11 @@ internal class FileTransferManager(
         val output = stagingBudget.output(temporary, java.io.FileOutputStream(temporary, offset > 0))
         handle.operation?.ownLocal(output)
         val bytes = try {
+            markRunning(runId)
             remoteFiles.download(connection, path, output, offset, identity, handle.control(), progress)
         } finally { handle.operation?.releaseLocal(output) }
         if (!handle.control().shouldContinue()) return bytes
-        update(runId) { it.copy(phase = ScpTransferPhase.VERIFYING) }
+        update(runId) { it.copy(phase = ScpTransferPhase.VERIFYING, rate = null) }
         if (temporary.length() != bytes) throw SourceChangedException()
         val expected = temporary.inputStream().use { streamDigest(it, handle) }
         if (choice.verifySha256 && !java.security.MessageDigest.isEqual(expected, remoteFiles.sha256(connection, path, handle.control())))
@@ -644,7 +667,7 @@ internal class FileTransferManager(
     private fun beginCommit(runId: String, handle: TransferHandle) = synchronized(sessionTransition) {
         if (resolveRun(runId) == null || handle.stop != null || !handle.control().shouldContinue()) throw CancellationException()
         handle.committing = true
-        update(runId) { it.copy(phase = ScpTransferPhase.COMMITTING) }
+        update(runId) { it.copy(phase = ScpTransferPhase.COMMITTING, rate = null) }
     }
 
     private suspend fun markSkipped(runId: String, handle: TransferHandle, path: String) {
@@ -685,10 +708,12 @@ internal class FileTransferManager(
         startOffset: Long,
     ) {
         val connection = connectionOf(request.sessionId).also { handle.connection = it }
-        markRunning(transferId)
+        markPreparing(transferId)
         val observed = documentIdentity(request.source, handle.control())
+        requireUploadSize(observed.size, maxUploadBytes)
         val identity = handle.progress.sourceIdentity ?: observed.also { handle.progress.sourceIdentity = it }
         identity.requireMatches(observed, requireComplete = startOffset > 0)
+        update(transferId) { it.copy(resumeMetadataComplete = identity.resumable, totalBytes = identity.size) }
         val throttle = ProgressThrottle()
         val transferred = stagedUpload(transferId, handle, connection, request.source, identity,
             request.remoteDirectory, request.fileName, startOffset) { bytes, total ->
@@ -702,7 +727,7 @@ internal class FileTransferManager(
     private suspend fun stagedUpload(runId: String, handle: TransferHandle, connection: SshConnection,
         source: Uri, identity: SourceIdentity, directory: String, name: String, offset: Long, promptName: String = name,
         progress: (Long, Long?) -> Unit): Long {
-        markRunning(runId)
+        markPreparing(runId)
         val platform = remoteFiles.platform(connection, directory)
         val original = RemoteFilePaths.join(directory, RemoteWriteNames.requireName(name, platform))
         val saved = handle.progress.remoteApprovals[original]
@@ -736,12 +761,13 @@ internal class FileTransferManager(
                 (remoteFiles.reserveTemporary(connection, directory, token, control) to token)
                     .also { handle.progress.remoteTemps[original] = it }
             }
+            markRunning(runId)
             remoteFiles.upload(connection, input, directory, RemoteFilePaths.nameOf(owned.first), offset,
-                identity.size, MAX_UPLOAD_BYTES, control, progress)
+                identity.size, maxUploadBytes, control, progress)
         } finally { control.releaseLocal(input) }
         val owned = handle.progress.remoteTemps.getValue(original)
         if (!handle.control().shouldContinue()) return result.transferredBytes
-        update(runId) { it.copy(phase = ScpTransferPhase.VERIFYING) }
+        update(runId) { it.copy(phase = ScpTransferPhase.VERIFYING, rate = null) }
         identity.requireMatches(documentIdentity(source, handle.control()))
         if (choice.verifySha256) {
             val digest = streamDigest(openSource(source, handle.control()), handle)
@@ -772,9 +798,9 @@ internal class FileTransferManager(
         completedItems: Int,
     ) {
         val connection = connectionOf(request.sessionId).also { handle.connection = it }
-        markRunning(transferId)
+        markPreparing(transferId)
         val resuming = handle.progress.remoteWalk != null
-        val walk = handle.progress.remoteWalk ?: scan(handle) { remoteFiles.walk(
+        val walk = handle.progress.remoteWalk ?: scan(transferId, handle) { remoteFiles.walk(
             connection = connection,
             root = request.remotePath,
             maxEntries = MAX_TRANSFER_TREE_ENTRIES,
@@ -782,10 +808,14 @@ internal class FileTransferManager(
             control = handle.control(),
         ) }.also { handle.progress.remoteWalk = it }
         if (walk.truncated) throw TransferTreeTooLargeException()
+        val total = walk.totalBytes.takeIf { it >= 0 && walk.files.all { file -> file.sizeBytes != null && file.sizeBytes >= 0 } }
+        val complete = total != null && walk.files.all { it.modifiedEpochMillis != null }
         update(transferId) { state ->
             state.copy(
+                phase = ScpTransferPhase.PREPARING,
+                resumeMetadataComplete = complete,
                 totalItems = walk.files.size,
-                totalBytes = walk.totalBytes,
+                totalBytes = total,
                 detail = skippedDetail(walk.skippedEntries),
             )
         }
@@ -812,8 +842,7 @@ internal class FileTransferManager(
             // This selects verification for new files; existing targets still need file-level approval.
             decision(transferId, handle, rootName, ScpTransferDirection.DOWNLOAD, false, false,
                 forcePrompt = true,
-                directoryPreview = DirectoryPreview(walk.files.size, walk.directories.size,
-                    walk.totalBytes.takeIf { walk.files.all { file -> file.sizeBytes != null && file.sizeBytes >= 0 } }),
+                directoryPreview = DirectoryPreview(walk.files.size, walk.directories.size, total),
                 destinationDirectory = "$destinationName/$rootName")
             handle.progress.directoryApproved = true
         }
@@ -836,7 +865,7 @@ internal class FileTransferManager(
                 settleAfterRun(transferId, handle, transferred, completed)
                 return
             }
-            update(transferId) { state -> state.copy(currentItem = entry.relativePath) }
+            update(transferId) { state -> state.copy(currentItem = entry.relativePath, phase = ScpTransferPhase.PREPARING, rate = null) }
             val parent = directories[parentRelativePath(entry.relativePath)] ?: localRoot
             val name = entry.relativePath.substringAfterLast('/')
             val document = targets.findFile(parent, name)
@@ -846,8 +875,8 @@ internal class FileTransferManager(
                 SourceIdentity(entry.absolutePath, entry.sizeBytes, entry.modifiedEpochMillis), document, 0L,
                 createDestination = { targets.createFile(parent, name, downloadDocumentMimeType(name)) },
                 lookupDestination = { targets.findFile(parent, name) }) { fileTransferred, _ ->
-                if (throttle.shouldEmit(base + fileTransferred, walk.totalBytes))
-                    updateProgress(transferId, base + fileTransferred, walk.totalBytes)
+                if (throttle.shouldEmit(base + fileTransferred, total))
+                    updateProgress(transferId, base + fileTransferred, total)
             }
             if (handle.stop != null) {
                 // The interrupted file restarts on resume, so only whole files count.
@@ -860,7 +889,7 @@ internal class FileTransferManager(
             completed += if (entry.absolutePath in handle.progress.skipped) 0 else 1
             handle.progress.completedItems = completed
             handle.control().progressed()
-            updateProgress(transferId, transferred, walk.totalBytes)
+            updateProgress(transferId, transferred, total)
             update(transferId) { state -> state.copy(completedItems = completed) }
         }
         settleAfterRun(transferId, handle, transferred, completed)
@@ -875,10 +904,10 @@ internal class FileTransferManager(
         completedItems: Int,
     ) {
         val connection = connectionOf(request.sessionId).also { handle.connection = it }
-        markRunning(transferId)
+        markPreparing(transferId)
         val resolver = context.contentResolver
         val resuming = handle.progress.localWalk != null
-        val walk = handle.progress.localWalk ?: scan(handle) { LocalDocumentTree.walk(
+        val walk = handle.progress.localWalk ?: scan(transferId, handle) { LocalDocumentTree.walk(
             resolver = resolver,
             treeUri = request.sourceTree,
             maxEntries = MAX_TRANSFER_TREE_ENTRIES,
@@ -886,8 +915,14 @@ internal class FileTransferManager(
             parentControl = handle.control(),
         ) }.also { handle.progress.localWalk = it }
         if (walk.truncated) throw TransferTreeTooLargeException()
+        // Refuse the entire tree before any directory is created or an earlier file is committed.
+        walk.files.forEach { requireUploadSize(it.sizeBytes, maxUploadBytes) }
+        // Computing knownTotalBytes walks the manifest. Do it once, never for each chunk.
+        val total = walk.knownTotalBytes?.takeIf { it >= 0 }
+        val complete = total != null && walk.files.all { it.modifiedEpochMillis != null }
         update(transferId) { state ->
-            state.copy(totalItems = walk.files.size, totalBytes = walk.knownTotalBytes)
+            state.copy(phase = ScpTransferPhase.PREPARING, resumeMetadataComplete = complete,
+                totalItems = walk.files.size, totalBytes = total)
         }
 
         if (resuming) walk.files.forEach { entry ->
@@ -905,7 +940,7 @@ internal class FileTransferManager(
         if (!handle.progress.directoryApproved) {
             decision(transferId, handle, rootName, ScpTransferDirection.UPLOAD, false, false,
                 forcePrompt = true,
-                directoryPreview = DirectoryPreview(walk.files.size, walk.directories.size, walk.knownTotalBytes),
+                directoryPreview = DirectoryPreview(walk.files.size, walk.directories.size, total),
                 destinationDirectory = remoteRoot)
             handle.progress.directoryApproved = true
         }
@@ -922,7 +957,7 @@ internal class FileTransferManager(
                 settleAfterRun(transferId, handle, transferred, completed)
                 return
             }
-            update(transferId) { state -> state.copy(currentItem = entry.relativePath) }
+            update(transferId) { state -> state.copy(currentItem = entry.relativePath, phase = ScpTransferPhase.PREPARING, rate = null) }
             val remoteDirectory = RemoteFilePaths.resolve(
                 remoteRoot,
                 parentRelativePath(entry.relativePath),
@@ -933,8 +968,8 @@ internal class FileTransferManager(
             identity.requireMatches(documentIdentity(entry.documentUri, handle.control()))
             val fileBytes = stagedUpload(transferId, handle, connection, entry.documentUri, identity,
                 remoteDirectory, entry.relativePath.substringAfterLast('/'), 0L, promptName = entry.relativePath) { fileTransferred, _ ->
-                if (throttle.shouldEmit(base + fileTransferred, walk.knownTotalBytes))
-                    updateProgress(transferId, base + fileTransferred, walk.knownTotalBytes)
+                if (throttle.shouldEmit(base + fileTransferred, total))
+                    updateProgress(transferId, base + fileTransferred, total)
             }
             if (handle.stop != null) {
                 settleAfterRun(transferId, handle, base, completed)
@@ -947,10 +982,23 @@ internal class FileTransferManager(
             completed += if (RemoteFilePaths.join(remoteDirectory, entry.relativePath.substringAfterLast('/')) in handle.progress.skipped) 0 else 1
             handle.progress.completedItems = completed
             handle.control().progressed()
-            updateProgress(transferId, transferred, walk.knownTotalBytes)
+            updateProgress(transferId, transferred, total)
             update(transferId) { state -> state.copy(completedItems = completed) }
         }
         settleAfterRun(transferId, handle, transferred, completed)
+    }
+
+    /** Removes only registered, token-matched parts. Keep failed entries for a later cleanup attempt. */
+    private suspend fun removeUploadParts(handle: TransferHandle) {
+        val connection = handle.connection
+        val parts = handle.progress.remoteTemps
+        for ((destination, owned) in parts) {
+            if (connection != null && runCatching { remoteFiles.removeTemporary(connection, owned.first, owned.second) }.isSuccess) {
+                parts.remove(destination, owned)
+            } else {
+                MangoLog.warn(MangoLogEvent.TRANSFER_REMOTE_TEMP_CLEANUP_FAILED)
+            }
+        }
     }
 
     /** Cleanup never resolves a new connection or deletes the destination chosen by the user. */
@@ -960,14 +1008,7 @@ internal class FileTransferManager(
             handle.drained.join()
             progress.localTemps.values.forEach { it.delete(); stagingBudget.release(it) }
             progress.localTemps.clear()
-            val connection = handle.connection
-            val leftover = progress.remoteTemps.values.count { (path, token) ->
-                connection == null || runCatching { remoteFiles.removeTemporary(connection, path, token) }.isFailure
-            }
-            // A dead connection cannot remove its staged files. They stay private (0600) on
-            // the server; say so in the log rather than pretending they were removed.
-            if (leftover > 0) MangoLog.warn(MangoLogEvent.TRANSFER_REMOTE_TEMP_CLEANUP_FAILED)
-            progress.remoteTemps.clear()
+            removeUploadParts(handle)
         }.also { progress.cleanup = it }
     }
 
@@ -1000,6 +1041,7 @@ internal class FileTransferManager(
                     sessionId = state.sessionId
                     state.copy(
                         phase = phase,
+                        rate = null,
                         transferredBytes = transferredBytes,
                         completedItems = completedItems,
                         failedItems = if (phase == ScpTransferPhase.FAILED) 1 else state.failedItems,
@@ -1014,6 +1056,10 @@ internal class FileTransferManager(
         // A transfer-only connection stays open until the queue that kept it
         // alive after the browser closed has drained.
         sessionId?.let(onSessionIdle)
+    }
+
+    private fun markPreparing(transferId: String) {
+        update(transferId) { it.copy(phase = ScpTransferPhase.PREPARING, rate = null) }
     }
 
     private fun markRunning(transferId: String) {
@@ -1033,8 +1079,11 @@ internal class FileTransferManager(
     }
 
     private fun updateProgress(transferId: String, transferred: Long, total: Long?) {
+        // Compute once, outside the retryable StateFlow transform, on this run's worker.
+        val rate = runs[transferId]?.second?.speed?.observe(transferred, android.os.SystemClock.elapsedRealtime())
         update(transferId) { state ->
-            state.copy(transferredBytes = transferred, totalBytes = total ?: state.totalBytes)
+            state.copy(transferredBytes = transferred, totalBytes = total ?: state.totalBytes,
+                rate = rate.takeIf { state.phase == ScpTransferPhase.RUNNING })
         }
     }
 
@@ -1145,6 +1194,7 @@ internal class FileTransferManager(
         val progress: TransferProgress = TransferProgress(),
         val drained: CompletableDeferred<Unit> = CompletableDeferred(Unit),
     ) {
+        val speed = TransferRateEstimator()
         @Volatile var job: Job? = null
         @Volatile var stop: StopReason? = null
         @Volatile var operation: BlockingOperation? = null
@@ -1202,10 +1252,9 @@ internal class FileTransferManager(
      *
      * A 32 KiB SFTP chunk arrives many times per second on a fast link, and
      * every update recomposes the transfer list, so intermediate progress is
-     * only published on a byte or time step. Completion always passes through.
+     * only published on a time step. Completion always passes through.
      */
     private class ProgressThrottle {
-        private var lastEmittedBytes = -1L
         private var lastEmittedAtMillis = 0L
 
         fun shouldEmit(transferred: Long, total: Long?): Boolean {
@@ -1213,15 +1262,12 @@ internal class FileTransferManager(
             val finished = total != null && transferred >= total
             val steppedTime = now - lastEmittedAtMillis >= PROGRESS_MIN_INTERVAL_MILLIS
             if (!finished && !steppedTime) return false
-            lastEmittedBytes = transferred
             lastEmittedAtMillis = now
             return true
         }
     }
 
     private companion object {
-        const val MAX_UPLOAD_BYTES = 1024L * 1024L * 1024L
-        const val PROGRESS_MIN_BYTES = 256L * 1024L
         const val PROGRESS_MIN_INTERVAL_MILLIS = 200L
 
         /** Used when a picked folder reports no name, or the remote root is transferred. */

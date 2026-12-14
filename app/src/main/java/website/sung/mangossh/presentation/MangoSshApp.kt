@@ -83,6 +83,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -130,7 +131,10 @@ import website.sung.mangossh.domain.AuthenticationMethod
 import website.sung.mangossh.domain.ConnectionProfile
 import website.sung.mangossh.domain.ConnectionProtocol
 import website.sung.mangossh.domain.ConnectionRoute
-import website.sung.mangossh.domain.HostSortMode
+import website.sung.mangossh.domain.HostShortcutPreset
+import website.sung.mangossh.session.QuickConnectIdentity
+import website.sung.mangossh.session.ScpTransferState
+import website.sung.mangossh.session.SessionEndMessageKind
 import website.sung.mangossh.session.AuthenticationField
 import website.sung.mangossh.session.HostKeyPromptKind
 import website.sung.mangossh.session.SessionKind
@@ -294,6 +298,8 @@ fun MangoSshApp(
                 viewModel::closeRemoteEditor, onReview = viewModel::reviewRemoteSave, onDismissReview = viewModel::dismissRemoteReview,
                 onRestoreDraft = viewModel::restoreRemoteDraft, onDiscardDraft = viewModel::discardRemoteDraft,
                 onRetryDraft = viewModel::flushRemoteDraft, onKeepAndClose = viewModel::keepDraftAndCloseRemoteEditor,
+                onConfirmLegacy = viewModel::confirmLegacyDraft, onDismissLegacy = viewModel::dismissLegacyDraft,
+                onDeleteDamaged = viewModel::deleteDamagedDraft,
                 onDiscardAndClose = viewModel::discardAndCloseRemoteEditor)
         }
         sessionPrompts.firstOrNull()?.let { prompt ->
@@ -303,9 +309,19 @@ fun MangoSshApp(
         return
     }
     val hosts by viewModel.hosts.collectAsStateWithLifecycle()
+    val draftInbox by viewModel.draftInbox.state.collectAsStateWithLifecycle()
+    draftInbox?.let {
+        DraftInboxScreen(it, hosts, viewModel.draftInbox)
+        sessionPrompts.firstOrNull()?.let { prompt ->
+            SessionPromptDialog(prompt) { values -> viewModel.respondToSessionPrompt(prompt, values) }
+        }
+        userMessage?.let { UserMessageDialog(it, viewModel::dismissUserMessage) }
+        return
+    }
     val visibleHosts by viewModel.visibleHosts.collectAsStateWithLifecycle()
     val hostQuery by viewModel.hostQuery.collectAsStateWithLifecycle()
     val hostSortMode by viewModel.hostSortMode.collectAsStateWithLifecycle()
+    val favoritesOnly by viewModel.favoritesOnly.collectAsStateWithLifecycle()
     val hostsReorderable by viewModel.hostsReorderable.collectAsStateWithLifecycle()
     val keys by viewModel.keys.collectAsStateWithLifecycle()
     val authentications by viewModel.authentications.collectAsStateWithLifecycle()
@@ -326,6 +342,18 @@ fun MangoSshApp(
     var hostSearchActive by rememberSaveable { mutableStateOf(false) }
     val hostSearchFocusRequester = remember { FocusRequester() }
     var hostSearchFocusRequested by remember { mutableStateOf(false) }
+
+    fun reconnectTransfer(transfer: ScpTransferState) {
+        showTransfers = false
+        if (QuickConnectIdentity.isTemporary(transfer.profileId)) {
+            // An unsaved device has no vault record to dial. Never substitute a same-named saved host.
+            viewModel.closeRemoteBrowser()
+            activeSessionId = null
+            leaveSessionId = null
+            viewModel.openTsnetRecovery()
+            viewModel.reportUserMessage(R.string.quick_connect_recovery)
+        } else viewModel.reconnectForTransfer(transfer)
+    }
 
     fun closeHostSearch() {
         hostSearchActive = false
@@ -371,8 +399,9 @@ fun MangoSshApp(
             onCancelOpen = viewModel::cancelRemoteOpen,
             onLaunchConsumed = viewModel::consumeRemoteLaunch,
             onOperation = viewModel::startRemoteOperation,
-            onToggleSelection = viewModel::selectRemotePath,
-            onSelectAll = viewModel::selectAllRemotePaths,
+            onListingChange = { viewModel.changeRemoteListing(browserState, it) },
+            onToggleSelection = { viewModel.selectRemotePath(browserState, it) },
+            onSelectAll = { viewModel.selectAllRemotePaths(browserState) },
             onClearSelection = viewModel::clearRemoteSelection,
             onCopy = viewModel::copyRemoteSelection,
             onClearClipboard = viewModel::clearRemoteClipboard,
@@ -395,10 +424,7 @@ fun MangoSshApp(
                 },
                 onClearFinished = viewModel::clearFinishedTransfers,
                 onDismiss = { showTransfers = false },
-                onReconnect = { transfer ->
-                    showTransfers = false
-                    viewModel.reconnectForTransfer(transfer)
-                },
+                onReconnect = ::reconnectTransfer,
             )
         }
         visiblePrompt?.let { prompt ->
@@ -434,6 +460,7 @@ fun MangoSshApp(
     if (terminalTarget != null) {
         ActiveTerminalContent(
             viewModel = viewModel,
+            terminalSessions = sessions,
             activeSession = terminalTarget.first,
             terminalEmulator = terminalTarget.second,
             hosts = hosts,
@@ -442,7 +469,7 @@ fun MangoSshApp(
             endedTerminals = endedTerminals,
             sessionPrompts = sessionPrompts,
             userMessage = userMessage,
-            activeSessionId = activeSessionId,
+            currentSessionId = { activeSessionId },
             leaveSessionId = leaveSessionId,
             onChangeActiveSessionId = { activeSessionId = it },
             onChangeLeaveSessionId = { leaveSessionId = it },
@@ -537,14 +564,16 @@ fun MangoSshApp(
                                 )
                             }
                             if (selectedSection == AppSection.HOSTS) {
-                                TextButton(onClick = { showSshConfigImport = true }) { Text(stringResource(R.string.ssh_config_import_short)) }
+                                HostFileActions(wide = LocalWindowInfo.current.containerDpSize.width >= 600.dp,
+                                    onImport = { showSshConfigImport = true }, onDrafts = viewModel.draftInbox::show)
                                 IconButton(onClick = {
                                     hostSearchFocusRequested = true
                                     hostSearchActive = true
                                 }) {
                                     Icon(Icons.Outlined.Search, contentDescription = stringResource(R.string.common_search))
                                 }
-                                HostSortMenu(sortMode = hostSortMode, onSelect = viewModel::setHostSortMode)
+                                HostSortMenu(sortMode = hostSortMode, onSelect = viewModel::setHostSortMode,
+                                    favoritesOnly = favoritesOnly, onFavorites = viewModel::setFavoritesOnly)
                             }
                         },
                     )
@@ -580,28 +609,33 @@ fun MangoSshApp(
                         .fillMaxHeight(),
                 ) {
                     when (selectedSection) {
-                        AppSection.HOSTS -> HostsScreen(
-                            onBrowseHostFiles = viewModel::openRemoteBrowserForProfile,
-                            hosts = visibleHosts,
-                            hasAnyHost = hosts.isNotEmpty(),
-                            reorderable = hostsReorderable,
-                            sessions = sessions,
-                            sessionAttention = sessionAttention,
-                            endedTerminals = endedTerminals,
-                            onClearEnded = viewModel::clearEndedTerminals,
-                            vaultStatus = vaultStatus,
-                            onEditHost = { openHostEditor(it) },
-                            onRemoveHost = { pendingRemoval = PendingRemovalRequest.Host(it) },
-                            onConnectHost = { host ->
-                                val connect = { activeSessionId = viewModel.connect(host) }
-                                onRequestNotificationPermission?.invoke(connect) ?: connect()
-                            },
-                            onOpenSession = { sessionId -> activeSessionId = sessionId },
-                            onDisconnectSession = viewModel::disconnect,
-                            onReorderHosts = viewModel::reorderHosts,
-                            onMoveHost = viewModel::moveHost,
-                            onMoveHostToTop = viewModel::moveHostToTop,
-                        )
+                        AppSection.HOSTS -> Column(Modifier.fillMaxSize()) {
+                            if (favoritesOnly) ActiveFavoritesFilter { viewModel.setFavoritesOnly(false) }
+                            HostsScreen(
+                                onBrowseHostFiles = viewModel::openRemoteBrowserForProfile,
+                                hosts = visibleHosts,
+                                favoritesOnly = favoritesOnly,
+                                onSetFavorite = viewModel::setHostFavorite,
+                                hasAnyHost = hosts.isNotEmpty(),
+                                reorderable = hostsReorderable,
+                                sessions = sessions,
+                                sessionAttention = sessionAttention,
+                                endedTerminals = endedTerminals,
+                                onClearEnded = viewModel::clearEndedTerminals,
+                                vaultStatus = vaultStatus,
+                                onEditHost = { openHostEditor(it) },
+                                onRemoveHost = { pendingRemoval = PendingRemovalRequest.Host(it) },
+                                onConnectHost = { host ->
+                                    val connect = { activeSessionId = viewModel.connect(host) }
+                                    onRequestNotificationPermission?.invoke(connect) ?: connect()
+                                },
+                                onOpenSession = { sessionId -> activeSessionId = sessionId },
+                                onDisconnectSession = viewModel::disconnect,
+                                onReorderHosts = viewModel::reorderHosts,
+                                onMoveHost = viewModel::moveHost,
+                                onMoveHostToTop = viewModel::moveHostToTop,
+                            )
+                        }
 
                         AppSection.KEYS -> AuthenticationScreen(
                             vaultStatus = vaultStatus,
@@ -665,21 +699,22 @@ fun MangoSshApp(
             },
             onClearFinished = viewModel::clearFinishedTransfers,
             onDismiss = { showTransfers = false },
-            onReconnect = { transfer ->
-                // The browser renders host-key and sign-in prompts for the new connection.
-                showTransfers = false
-                viewModel.reconnectForTransfer(transfer)
-            },
+            onReconnect = ::reconnectTransfer,
         )
     }
 
     if (showSshConfigImport) SshConfigImportDialog(authentications, hosts,
-        onSave = { viewModel.importSshProfiles(it); showSshConfigImport = false },
+        onSave = viewModel::importSshProfiles,
         onDismiss = { showSshConfigImport = false })
 
     if (showHostEditor && (editingHostId == null || hosts.any { it.id == editingHostId })) {
         val connectionPreferences by viewModel.connectionPreferences.collectAsStateWithLifecycle()
-        HostEditorDialog(
+        val id = editingHostId
+        val initialPreset = produceState<HostShortcutPreset?>(null, id) {
+            value = id?.let { viewModel.hostPresetForEditor(it) } ?: HostShortcutPreset.GLOBAL
+        }.value
+        if (initialPreset != null) HostEditorDialog(
+            initialPreset = initialPreset,
             hosts = hosts,
             defaults = connectionPreferences,
             initialHost = hosts.firstOrNull { it.id == editingHostId },
@@ -721,6 +756,7 @@ fun MangoSshApp(
 @Composable
 private fun ActiveTerminalContent(
     viewModel: MangoSshViewModel,
+    terminalSessions: List<website.sung.mangossh.session.TerminalSessionState>,
     activeSession: website.sung.mangossh.session.TerminalSessionState,
     terminalEmulator: org.connectbot.terminal.TerminalEmulator,
     hosts: List<ConnectionProfile>,
@@ -729,16 +765,23 @@ private fun ActiveTerminalContent(
     endedTerminals: List<website.sung.mangossh.session.EndedTerminalRecord>,
     sessionPrompts: List<SessionPrompt>,
     userMessage: UiText?,
-    activeSessionId: String?,
+    currentSessionId: () -> String?,
     leaveSessionId: String?,
     onChangeActiveSessionId: (String?) -> Unit,
     onChangeLeaveSessionId: (String?) -> Unit,
 ) {
     val resourceStates by viewModel.resourceStates.collectAsStateWithLifecycle()
+    val visits by viewModel.terminalVisits.collectAsStateWithLifecycle()
+    val recent = remember(visits.recent, terminalSessions, activeSession.id) {
+        visits.alternatives(activeSession.id, terminalSessions)
+    }
     val sessionFontSizeOverrides by viewModel.sessionFontSizeOverrides.collectAsStateWithLifecycle()
     val terminalAppearance by viewModel.terminalAppearance.collectAsStateWithLifecycle()
     val terminalBehavior by viewModel.terminalBehavior.collectAsStateWithLifecycle()
     val terminalShortcutConfig by viewModel.terminalShortcuts.collectAsStateWithLifecycle()
+    val presets by viewModel.hostPresets.collectAsStateWithLifecycle()
+    val hostPreset = if (QuickConnectIdentity.isTemporary(activeSession.profileId)) null
+        else presets[activeSession.profileId] ?: HostShortcutPreset.GLOBAL
     var showDiagnostics by remember(activeSession.id) { mutableStateOf(false) }
     var showWorkspaces by remember(activeSession.id) { mutableStateOf(false) }
     if (showDiagnostics) ConnectionDiagnosticsDialog({ viewModel.diagnostics(activeSession.id) }) { showDiagnostics = false }
@@ -750,11 +793,24 @@ private fun ActiveTerminalContent(
     var showReconnect by rememberTerminalReconnectRequest(activeSession.id, activeSession.phase)
     val endedTerminal = endedTerminals.firstOrNull { it.session.id == activeSession.id }
     if (showReconnect && userMessage == null) {
+        val temporary = QuickConnectIdentity.isTemporary(activeSession.profileId)
+        val showTsnet = temporary || when (endedTerminal?.messageKind) {
+            SessionEndMessageKind.TSNET_APPROVAL_PENDING, SessionEndMessageKind.TSNET_START_TIMEOUT,
+            SessionEndMessageKind.TSNET_ENROLLMENT_REQUIRED -> true
+            else -> false
+        }
         TerminalReconnectDialog(
             hasWorkspace = endedTerminal?.workspace != null,
             hasStartupSnippet = hosts.firstOrNull { it.id == activeSession.profileId }?.startupSnippetId
                 ?.let { id -> snippets.any { it.id == id } } == true,
             terminalColors = terminalAppearance.colorScheme,
+            temporary = temporary,
+            onOpenTsnet = if (showTsnet) ({
+                showReconnect = false
+                onChangeActiveSessionId(null)
+                onChangeLeaveSessionId(null)
+                viewModel.openTsnetRecovery()
+            }) else null,
             failure = endedTerminal?.let { resolveSessionEndMessage(it) },
             onConfirm = { allowStartupSnippet ->
                 viewModel.reconnectEnded(activeSession.id, allowStartupSnippet)?.let(onChangeActiveSessionId)
@@ -767,13 +823,23 @@ private fun ActiveTerminalContent(
     val visiblePrompt = activePrompt ?: sessionPrompts.firstOrNull { it.sessionId != activeSession.id }
     val configuration = LocalConfiguration.current
     val hardwareKeyboardAttached = remember(configuration.keyboard, configuration.hardKeyboardHidden) {
-        configuration.keyboard == Configuration.KEYBOARD_QWERTY &&
-            configuration.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
+        configuration.hasHardwareKeyboardAttached()
+    }
+    // Check the live navigation state even before Compose has disposed the previous screen.
+    val inputGeneration: () -> Long? = {
+        if (currentSessionId() == activeSession.id) {
+            viewModel.terminalPasteGeneration(activeSession.id, terminalEmulator)
+        } else null
     }
     val backSendsEscape = hardwareKeyboardAttached && activeSession.phase == TerminalSessionPhase.OPEN
     BackHandler(enabled = visiblePrompt == null) {
         if (backSendsEscape) {
-            terminalEmulator.dispatchKey(0, VTermKey.ESCAPE)
+            val generation = inputGeneration()
+            if (generation != null) {
+                terminalEmulator.enqueueKeyBatch(
+                    canSend = { inputGeneration() == generation },
+                ) { it.dispatchKey(0, VTermKey.ESCAPE) }
+            }
         } else {
             if (activeSession.phase == TerminalSessionPhase.CLOSED) onChangeActiveSessionId(null) else onChangeLeaveSessionId(activeSession.id)
         }
@@ -781,17 +847,29 @@ private fun ActiveTerminalContent(
     androidx.compose.runtime.key(activeSession.id) {
         TerminalSessionScreen(
             session = activeSession,
+            snippets = snippets,
+            recentSessions = recent,
+            onSwitchSession = { id ->
+                // Recheck immediately: a session can end while the picker is open.
+                if (viewModel.sessions.value.any { it.id == id && it.canSwitchToTerminal() } &&
+                    viewModel.terminalEmulator(id) != null
+                ) {
+                    onChangeLeaveSessionId(null)
+                    onChangeActiveSessionId(id)
+                }
+            },
+            expandedRows = activeSession.id in visits.expanded,
+            onExpandedRowsChange = { viewModel.expandTerminalRows(activeSession.id, it) },
             attention = sessionAttention[activeSession.id] ?: SessionAttention.NONE,
             terminalEmulator = terminalEmulator,
             appearance = terminalAppearance,
             behavior = terminalBehavior,
             shortcutConfig = terminalShortcutConfig,
+            hostPreset = hostPreset,
+            sessionPreset = visits.presetOverrides[activeSession.id],
+            onSessionPresetChange = { viewModel.setSessionPreset(activeSession.id, it) },
             clipboardCopies = viewModel.terminalClipboardCopies,
-            pasteGeneration = {
-                if (activeSessionId == activeSession.id) {
-                    viewModel.terminalPasteGeneration(activeSession.id, terminalEmulator)
-                } else null
-            },
+            pasteGeneration = inputGeneration,
             resourceState = resourceStates[activeSession.id] ?: website.sung.mangossh.session.ServerResourceState(),
             onRequestResources = { viewModel.requestServerResources(activeSession.id) },
             onResourceMonitoringChange = { viewModel.setServerResourceMonitoring(activeSession.id, it) },
@@ -806,6 +884,7 @@ private fun ActiveTerminalContent(
             onSessionFontSizeChange = { fontSizeSp ->
                 viewModel.setSessionTerminalFontSize(activeSession.id, fontSizeSp)
             },
+            hardwareKeyboardAttached = hardwareKeyboardAttached,
         )
     }
     visiblePrompt?.let { prompt ->
@@ -866,6 +945,8 @@ private fun PortForwardsRoute(
         activeForwards = activePortForwards,
         sessions = sessions,
         onSaveRule = viewModel::savePortForward,
+        onSaveAndRestart = viewModel::saveAndRestartPortForward,
+        onCopyAddress = viewModel::copyForwardAddress,
         onRemoveRule = onRemoveRule,
         onStartRule = viewModel::startPortForward,
         onStartOnNewConnection = viewModel::startPortForwardOnNewConnection,

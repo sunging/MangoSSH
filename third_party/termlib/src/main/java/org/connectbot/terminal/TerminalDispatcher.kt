@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 // Modified by MangoSSH in 2026 to let Ctrl+Enter in text input send a line feed.
+// Modified by MangoSSH in 2026 to share keyboard settings with toolbar input.
 package org.connectbot.terminal
 
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -94,16 +95,31 @@ internal fun dispatchText(
     while (index < text.length) {
         val cp = text.codePointAt(index)
         if (cp == 10 || (normalizeNewlines && cp == 13)) {
-            if (lineFeedForCtrlEnter && modifiers == CTRL_MODIFIER) {
-                terminal.dispatchCharacter(0, 10)
-            } else {
-                terminal.dispatchKey(modifiers, VTermKey.ENTER)
-            }
+            terminal.dispatchConfiguredKey(modifiers, VTermKey.ENTER, DelKeyMode.Delete, lineFeedForCtrlEnter)
             if (normalizeNewlines && cp == 13 && index + 1 < text.length && text[index + 1] == '\n') index++
         } else {
             terminal.dispatchCharacter(modifiers, cp)
         }
         index += Character.charCount(cp)
+    }
+}
+
+/**
+ * Dispatches a logical special key with the same settings for hardware, IME and toolbar input.
+ * Only a lone Ctrl+Enter can request a raw LF. Leave all other encoding (including enhanced
+ * keyboard protocols) to libvterm. A remapped Delete emits the original Backspace key once.
+ */
+fun TerminalEmulator.dispatchConfiguredKey(
+    modifiers: Int,
+    key: Int,
+    delKeyMode: DelKeyMode,
+    ctrlEnterSendsLineFeed: Boolean,
+) {
+    when {
+        key == VTermKey.ENTER && ctrlEnterSendsLineFeed && modifiers == CTRL_MODIFIER -> dispatchCharacter(0, 0x0A)
+        key == VTermKey.BACKSPACE && delKeyMode == DelKeyMode.Backspace -> dispatchCharacter(modifiers, 0x08)
+        key == VTermKey.DEL && delKeyMode == DelKeyMode.Backspace -> dispatchKey(modifiers, VTermKey.BACKSPACE)
+        else -> dispatchKey(modifiers, key)
     }
 }
 

@@ -1,16 +1,35 @@
 # Encrypted backups and recovery
 
-File imports, WebDAV downloads and historical restores all prepare an import
-preview. Nothing in the current vault changes until that preview is confirmed.
-The default is a merge; replacement is an explicit choice that shows the number
-of local-only records it will remove.
+Open **Settings › Backup & sync** to export an encrypted file, upload a
+backup to WebDAV or restore a previous version. File imports, WebDAV downloads
+and historical restores all prepare an import preview. Nothing in the current
+vault changes until you confirm that preview.
+MangoSSH merges by default. If you choose replacement, the preview shows how
+many local-only records it will remove.
+
+## What travels with a backup
+
+- Encrypted file and WebDAV backups include host profiles and their favorite
+  stars, reusable authentication entries, SSH keys, trusted host keys, saved
+  snippets and forwarding rules. The backup also includes each snippet’s
+  **Append a newline on startup** setting. [Manual insertion](usage.md#previewing-and-inserting-snippets)
+  ignores this setting.
+- Terminal appearance, keyboard shortcuts, shortcut bar layouts and per-host
+  presets stay on this device. Restoring a profile with the same ID keeps
+  its local preset. Removing the profile during replacement clears that
+  preset. Session overrides apply only to the current session.
+- [Local drafts](usage.md#local-drafts) are encrypted separately and stay on
+  this device, even if a restore removes their host. **Save local copy**
+  exports plaintext. Embedded Tailscale node state also stays on the device.
 
 ## Merge rules
 
 - Profiles, authentication entries, SSH keys, snippets and forwarding rules match by ID. Different IDs
   remain different records even if their labels or endpoints are identical.
 - Identical records are skipped. Conflicts keep the local record unless the
-  user selects the incoming record.
+  user selects the incoming record. A difference in favorite status is a
+  profile conflict. Choosing the incoming profile applies its favorite status.
+  Older records without this field load as unstarred.
 - Trusted hosts match by hostname, port and algorithm. Replacing an existing
   trust decision always requires its own checkbox, including in replacement
   mode. Bulk conflict selection excludes trust decisions.
@@ -75,6 +94,12 @@ history still needs its original passphrase. Restoring history never silently
 replaces the saved current password. Local recovery needs the device key, not an
 old backup passphrase. Forgetting a saved password leaves backups untouched.
 
+When you opt in to remembering a new backup passphrase, MangoSSH keeps the
+previous one until the destination file closes successfully or the WebDAV
+write is confirmed. Cancelling a picker, abandoning a conflict or failing to
+publish leaves the previous passphrase in place. If the backup succeeded but
+the device could not store the new passphrase, keep a copy of it for recovery.
+
 Password inputs are not saveable UI state. Mutable password buffers are cleared
 after use. Leaving the backup page or locking the application invalidates pending
 confirmations and releases pending plaintext. An in-flight blocking operation
@@ -84,9 +109,11 @@ finishes releasing its buffers before another operation may start.
 
 The configured filename remains the latest backup. Before overwriting it, its
 existing ciphertext is archived unchanged in `.<filename>.history/`, using an
-immutable `mssh-<time>-<uuid>.mssh` filename. The newest 10 historical files are
-kept in addition to the current file. Only recognized files in that exact
-directory are eligible for cleanup.
+immutable `mssh-<time>-<uuid>.mssh` filename. Cleanup normally keeps the just-archived
+version plus nine other recent versions, even after a clock change. MangoSSH
+only removes recognized entries it saw before publishing. If a server has yet
+to list the new archive, cleanup waits for a later backup. Concurrent uploads
+can temporarily leave more than ten versions.
 
 An unknown or changed remote ciphertext requires the user to download and merge,
 or explicitly choose archive-and-overwrite. A target-scoped receipt records the
@@ -106,5 +133,5 @@ directory responses have byte and entry limits, reject DTD/entity declarations,
 and cannot resolve entries outside the history directory. Failed cleanup is
 retried after a later successful publication.
 
-This is manual backup publication and restoration, not background or bidirectional
-sync. Deletions are not propagated during a merge.
+You start each WebDAV upload or restore manually. A merge preserves local
+records that are missing from the backup.

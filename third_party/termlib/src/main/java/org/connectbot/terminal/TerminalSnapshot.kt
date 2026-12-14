@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 // Modified by MangoSSH in 2026 to report mouse tracking to the gesture handler.
+// Modified by MangoSSH in 2026 to track the retained history across coalesced frames.
 package org.connectbot.terminal
 
 import androidx.compose.ui.graphics.Color
@@ -41,7 +42,8 @@ internal enum class CursorShape {
  * StateFlow which doesn't require Parcelable.
  *
  * @property lines The current visible screen lines (rows × cols)
- * @property scrollback Historical lines that have scrolled off the top
+ * @property scrollback Primary history, empty while the alternate screen is active
+ * @property scrollbackStart Cumulative number of rows removed from the front of primary history
  * @property cursorRow Current cursor row position (0-based)
  * @property cursorCol Current cursor column position (0-based)
  * @property cursorVisible Whether the cursor is currently visible
@@ -72,6 +74,7 @@ internal data class TerminalSnapshot(
     val sequenceNumber: Long,
     val alternateScreen: Boolean = false,
     val mouseTrackingActive: Boolean = false,
+    val scrollbackStart: Long = 0L,
 ) {
     companion object {
         /**

@@ -44,10 +44,14 @@ internal class HostEditorController(val original: HostEditorDraft) {
 }
 
 @Composable
-internal fun rememberHostEditorController(host: ConnectionProfile?, prefill: ConnectionProfile? = null) =
+internal fun rememberHostEditorController(
+    host: ConnectionProfile?,
+    prefill: ConnectionProfile? = null,
+    initialPreset: HostShortcutPreset = HostShortcutPreset.GLOBAL,
+) =
     rememberSaveable(host?.id, saver = HostEditorController.StateSaver) {
         // A prefill is never an existing host: dropping its id makes saving create one.
-        HostEditorController(host?.let(HostEditorDraft::from) ?: HostEditorDraft.from(prefill).copy(id = null))
+        HostEditorController(HostEditorDraft.from(host ?: prefill).copy(id = host?.id, shortcutPreset = initialPreset))
     }
 
 /** Saveable form values contain references to keys and snippets, never their secret contents. */
@@ -74,6 +78,8 @@ internal data class HostEditorDraft(
     val connectionCount: Int = 0,
     val legacySshAlgorithms: Boolean = false,
     val moshServerCommand: String? = null,
+    // Participates in discard checks and restoration, but stays out of the vault profile.
+    val shortcutPreset: HostShortcutPreset = HostShortcutPreset.GLOBAL,
 ) : Serializable {
     /** Summaries identify invalid hidden fields as well as errors on the basic form. */
     fun invalidPages(keyIds: Set<String>, snippetIds: Set<String>, hosts: List<ConnectionProfile>, authenticationIds: Set<String> = emptySet()): Set<HostEditorPage> = buildSet {

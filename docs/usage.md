@@ -2,6 +2,23 @@
 
 Details of behavior that the [README](../README.md) only summarizes.
 
+## Organizing and importing hosts
+
+Open the host card’s **⋮** menu and choose **Add to favorites**. A star
+appears beside the host name. Choose **Remove from favorites** in the
+same menu to remove it. To see just your favorites, open **Sort hosts › Favorites only**.
+Search narrows the current list further. Clear the filter with the chip
+above the list. Manual reordering is available when you show all hosts
+in manual order. [Encrypted backups](backup-and-restore.md) include each host’s
+favorite status. The favorites filter leaves the host pickers for jump
+connections and port forwarding unchanged.
+
+Use **Import** from the Hosts page or its overflow menu to review up to
+500 OpenSSH aliases. Expand a row to edit its username or authentication.
+Search for a jump host if there are several candidates. Collapsing a row or
+scrolling away keeps the choices in memory. Review every unresolved mapping
+before saving the batch. A cancelled or failed save leaves the review open.
+
 ## Local network access on Android 17
 
 Before connecting to a LAN server on Android 17 or later, MangoSSH requests
@@ -16,6 +33,23 @@ If access is denied, the operation stops with an explanation instead of waiting
 for a socket timeout. Allow **Nearby devices** in Android Settings → Apps →
 MangoSSH → Permissions, then retry. Earlier Android versions keep their existing
 behavior. See the [Android local network permission guidance](https://developer.android.com/privacy-and-security/local-network-permission).
+
+## Previewing and inserting snippets
+
+Save a command or script in **Settings › Snippets**. In an open SSH or Mosh
+terminal, choose **Terminal actions (⋮) › Insert snippet**. If the title bar is
+hidden, select terminal text and use the selection menu instead.
+
+1. Select a snippet and check the destination and preview. If the preview is
+   shortened, review the full text in **Settings › Snippets** before proceeding.
+2. Tap **Insert** or **Insert multiple lines** to send the entire snippet.
+   MangoSSH does not press Enter for you. **Existing line breaks, including
+   a trailing newline, can run commands immediately.**
+
+For automatic use, select a startup snippet in the host editor. **Append a
+newline on startup** applies only when sending that snippet at startup.
+Choose either a startup snippet or a tmux workspace for a host. You can
+still insert snippets manually inside tmux.
 
 ## Reconnecting a closed terminal
 
@@ -119,6 +153,24 @@ New address fields start at `127.0.0.1`; ports must be entered. Destination name
 resolve on the destination side described above. Editing or switching types
 preserves addresses, and existing rules and backup files are unchanged.
 
+When you edit a running rule, compare its live listener, target and SSH
+connection with the saved settings. For a local or SOCKS5 rule, tap **Copy
+local address** beside the running listener to use that address in another app.
+
+- Choose **Save** to keep current clients connected. The running listener
+  keeps its original settings.
+- Choose **Save and restart** to apply the change now. After you confirm and
+  the save succeeds, restarting disconnects current clients. The new settings
+  stay saved even if the listener cannot start. If the listener or authorization
+  changed during editing, check whether the rule restarted.
+
+The page shows the next scheduled attempt during backoff. **Cancel retry**
+ends recovery. A lost connection cannot restart a superseded target.
+Cancelling authentication ends the attempt. When a listener is still
+opening, a replacement waits for cleanup. A remote stop that the server
+has not confirmed can remain visible after rule deletion until the SSH
+connection closes.
+
 Unexpected disconnects automatically recreate SSH carriers and listeners, with
 bounded exponential backoff and jitter up to 60 seconds. Network loss or system
 blocking pauses attempts; internet validation is not required for LAN hosts.
@@ -148,7 +200,41 @@ transfers. Single files and whole folders can be downloaded and uploaded. Mosh
 terminals use the same SSH companion for the server-resource panel in their
 terminal toolbar.
 
-### Server resources
+**Filter and sort** in the browser toolbar or overflow menu uses only the
+entries already loaded. Choose a name fragment, type, size band or modification
+period and a sort direction. The browser flags partial directories at its
+5,000-entry limit. **Select all** selects only the matching loaded entries.
+Changing the filter removes hidden items from the selection. Refresh keeps
+your filters for this directory. Navigating elsewhere resets them.
+
+### Transfer progress and recovery
+
+The transfer icon on the host list opens the task sheet. It shows scanning,
+confirmation, copying, verification and the final write. Speed and estimated
+time remaining cover the copy phase. Even at 100%, verification or writing
+can still be pending. You cannot pause or cancel during the final write.
+
+After a disconnect, reconnect to the same verified host and choose **Resume**
+for an eligible paused task. Use **Restart from the beginning** if the source
+lacks the metadata needed to resume. After a failed write, inspect the
+destination before choosing **Retry**. See [transfer recovery](file-management.md#recovering-an-interrupted-transfer)
+for how files and folders resume.
+
+### Opening and streaming remote files
+
+A file's **⋮** menu, or the open button in its preview, can also hand it to
+another app. **Open with…** downloads the whole file into private app storage
+first, which suits documents and images. Downloads older than an hour are
+removed. **Stream with…** gives a video player or viewer a seekable read-only
+file whose bytes are fetched over SFTP only as that app reads them. Tapping an
+audio or video file streams it directly. Streamed data is cached in memory only.
+**Settings › Connection › Stream cache size** sets how much (64 MB by default),
+capped at a quarter of the device's RAM. Open readers retain their streams
+until the connection closes. Recently closed files can be reopened for up
+to 30 seconds. If all 16 slots have open readers, close one in the player
+before opening another file.
+
+## Server resources
 
 The terminal toolbar's **Server resources** button opens a responsive overview of
 the operating system, uptime, logical processors, CPU utilization, physical
@@ -184,33 +270,100 @@ closing the shared SSH connection. A lost Mosh SSH companion pauses automatic
 queries; **Refresh** can invoke the normal reconnect/authentication flow. The
 Mosh terminal remains independent. Resource snapshots are not persisted.
 
-Running transfers appear behind the transfer icon in the host list top bar, with
-combined progress. That sheet can pause, resume, cancel, and retry a transfer,
-open a finished download in another app, and clear finished records. Pausing
-stops at a chunk boundary and keeps the byte offset, so resuming continues from
-there. When the connection drops, an interrupted transfer pauses and keeps its
-confirmed bytes. After you reconnect to the same host, with the same verified
-host key, you can continue it from the transfer sheet; it never restarts on its
-own. A transfer whose source changed or cannot be verified has to be restarted.
+## Local drafts
 
-A file's **⋮** menu, or the open button in its preview, can also hand it to
-another app. **Open with…** downloads the whole file into private app storage
-first, which suits documents and images; downloads older than an hour are
-removed. **Stream with…** gives a video player or viewer a seekable read-only
-file whose bytes are fetched over SFTP only as that app reads them. Tapping an
-audio or video file streams it directly. Streamed data is cached in memory only;
-**Settings › Connection › Stream cache size** sets how much (64 MB by default),
-capped at a quarter of the device's RAM. A stream stays readable until its
-connection closes, and a browser-owned connection stays open for 30 seconds
-after the player closes the file.
+Small UTF-8 text files (up to 128 KiB) can be edited in place. The editor
+shows a diff before saving. Open **Local drafts** on the Hosts page or in
+its overflow menu after unlocking. Select a draft by host, file and time
+to preview it. Deleting a draft leaves the remote file unchanged.
+Drafts are encrypted on this device and excluded from backups. Removing a
+host keeps its drafts. A warning appears at 18 of the 20 available slots.
+Once full, adding a new file removes the oldest stored draft.
 
-Small UTF-8 text files (up to 128 KiB) can be edited in place. Before saving,
-the editor shows a diff of your changes; unsaved drafts are kept encrypted on
-the device and can be restored later.
+Open a session with the original host and account. The verified host key,
+route and jump chain must match. In **Local drafts**, choose **Open in editor**
+and compare the current file with the draft. Restoring the draft to the editor
+leaves the server unchanged until you save.
+
+For an older draft without a verified host identity,
+reopen the original path from the saved host. Recovery requires matching
+base content and explicit confirmation of the current destination.
+
+**Save local copy** writes the full draft as unencrypted UTF-8 even when
+the preview is shortened. Choose a location you trust. The encrypted
+original remains until you remove it. A removed host or an old Quick
+Connect session can leave a draft that is available only for local recovery.
+
+If the editor cannot check for a previous draft it stays read-only. Retry
+before editing. When a specific damaged draft can be identified after
+retrying, you can confirm removal of that draft without clearing the others.
+
+## Finding output and switching sessions
+
+Open **Terminal actions (⋮)** on the title bar or long-press the fullscreen
+button. With the title bar hidden, use the text-selection overflow menu.
+Choose **Find in terminal** to search the current screen and retained history
+for literal, case-sensitive text. Matches can cross a soft wrap. A hard line
+break ends a match. A full-screen program using the alternate screen can
+only search that screen. Use **Previous match**, **Next match** or
+**Scroll to bottom**. The query stays in memory and is never sent to the host.
+
+Choose **Recent sessions** to switch to another live terminal. The most
+recently visited terminal appears first. File-only and forwarding-only
+connections stay out of the list.
+
+In **Settings › Keys & shortcuts › Local keyboard shortcuts**, assign a
+Ctrl+Shift+letter combination to **Find in terminal**, **Scroll to bottom**
+or **Switch to last session**. The last action switches directly to the
+previous terminal. All three start disabled. Ctrl+Shift+V stays available
+for paste, and unassigned combinations retain their usual behavior.
+
+## Shortcut bar presets and layout
+
+Choose **Edit** on a host card, then **Shortcut bar preset**. Select **Follow
+global settings** to use your custom keys, or choose **Standard terminal**,
+**Text editor** or **Interactive shell**. Save the host to set its default on
+this device. Removing the host, including by restoring a replacement backup
+that omits it, clears its preset.
+
+For a temporary change, choose **Terminal actions › Shortcut bar preset**
+and tap **Apply**. **Follow host settings** resumes the host default.
+**Follow global settings** bypasses it and is the default for quick
+connections. The override survives switching sessions, rotating the screen
+and reconnecting a dropped terminal. Explicitly closing the session clears
+its override. Other sessions on the same host keep their own settings.
+
+Presets change only the keys. Under **Settings › Keys & shortcuts**, set
+**Toolbar rows** to **Auto** to fold the bar to one row when two rows would
+leave fewer than 12 terminal lines. In **Terminal actions**, choose **Keep
+two rows for this session** to override that choice or **Resume automatic
+layout** to undo it.
+
+## Immersive mode and bar visibility
+
+Tap the fullscreen button to hide the system bars, title bar and shortcut
+bar. Tap the floating button at the top right to exit, even after it fades.
+To open terminals this way by default, enable **Settings › Terminal › Start
+in immersive mode**. This option starts off.
+
+**Settings › Keys & shortcuts › Shortcut bar visibility** offers **Always
+show** (the default), **Hide with physical keyboard** and **Always hide**.
+The middle option hides the bar when you attach a keyboard and shows it
+when you disconnect it. Use **Terminal actions** to hide or show either
+terminal bar independently. To bring back a hidden title bar, select
+terminal text and choose **Show title bar** from the selection menu.
+Showing either bar this way also exits immersive mode.
+
+## Terminal links and selection
+
+Tap a detected link to check its actual destination before copying or opening
+it. Only unambiguous HTTP and HTTPS links offer **Open**. Inside a program
+using the alternate screen, **Select all** includes only that screen. Return
+to the main screen to select older output.
 
 ## Terminal appearance
 
-**Settings › Terminal appearance** controls the shared font, base size, and
+**Settings › Terminal › Terminal appearance** controls the shared font, base size, and
 color theme used by every SSH and Mosh terminal. The default is Cascadia Mono PL
 at 12sp with Mango Dark. JetBrains Mono NL and Fira Code are also bundled; each
 font is an open-source static Regular TTF.
@@ -221,17 +374,28 @@ Custom mode starts from one of those presets, preserving its ANSI palette and
 selection colors while letting you choose opaque `#RRGGBB` foreground,
 background, and cursor colors that meet a 3:1 contrast ratio.
 
-The preference is stored locally on the device outside the encrypted vault and
-portable backup archive. Pinch-to-zoom inside a terminal only changes that
-terminal's display. Font and palette licenses, versions, and SHA-256 values are
-recorded in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+Appearance settings stay on this device, outside the encrypted vault and
+portable backup. Font and palette licenses, versions and SHA-256 values are
+in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+
+### Zoom in one terminal
+
+- Pinch on the terminal or hold Ctrl while scrolling the mouse wheel.
+- On a physical keyboard, press `Ctrl+Alt+=` or `Ctrl+Alt++` to enlarge the
+  text and `Ctrl+Alt+-` to shrink it. Use `Ctrl+Alt+0` or **Terminal actions
+  › Reset zoom** to return to the configured base size.
+- To use Volume Up and Volume Down, enable **Settings › Keys & shortcuts
+  › Volume keys adjust text size**. This is off by default.
+
+These controls change only the current session. Set the shared base size
+under **Settings › Terminal**.
 
 ## Language
 
-MangoSSH includes English and Simplified Chinese. The language card at the top
-of **Settings** can follow the Android system/app-language preference (the
-default), or explicitly select **English** or **简体中文**. Changing it recreates
-the UI but keeps application-scoped SSH/Mosh sessions and transfers running.
+MangoSSH includes English and Simplified Chinese. In **Settings › Appearance**,
+follow the system language (the default) or choose **English** or **简体中文**.
+Changing the language recreates the UI while SSH and Mosh sessions and
+transfers keep running.
 
 ## Network routes
 
@@ -254,7 +418,11 @@ device reuses the saved tsnet host that already targets it; otherwise, or
 when you tap the row, a quick-connect dialog asks for a username, protocol,
 and authentication (Tailscale SSH by default where the device offers it).
 Quick connect does not save a host; **Save as host** opens the host editor
-prefilled with the same settings.
+prefilled with the same settings. For a quick connection, use the same node
+and account again. After the server identity is verified, reopen the same
+path to recover edits or explicitly resume a paused transfer. A different
+node, account or host key cannot take over that temporary connection's drafts
+or transfers. An approval timeout offers a link back to the node settings.
 
 ## In-app updates
 
@@ -265,7 +433,9 @@ app-private cache storage, verify the download's SHA-256 against the release's
 published `SHA256SUMS` asset, and hand the verified file to the system package
 installer. A release with no `SHA256SUMS` cannot be installed in-app; MangoSSH
 links to the release page instead. Checking is manual ("Check now") plus an
-opt-in, throttled automatic check (at most once every 24 hours) on app start.
+opt-in, throttled automatic check (normally at most once every 24 hours) on app start.
+Automatic checks default to off. An existing stored choice is retained on upgrade.
+A manual check does not enable future checks.
 
 No request is made to GitHub until you open the update check or an automatic
 check is due, and no GitHub token is ever sent. The feature is hidden at runtime

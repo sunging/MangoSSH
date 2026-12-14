@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.MoreVert
@@ -39,6 +40,7 @@ private enum class RemoteBrowserAction(val label: Int, val icon: ImageVector) {
     HOME(R.string.ui_home_directory, Icons.Outlined.Home),
     UPLOAD(R.string.ui_upload_to_this_directory, Icons.Outlined.Upload),
     TASKS(R.string.fm_tasks, Icons.AutoMirrored.Outlined.List),
+    FILTER(R.string.listing_filter_sort, Icons.AutoMirrored.Outlined.Sort),
 }
 
 /**
@@ -58,6 +60,7 @@ internal fun RemoteBrowserToolbar(
     onTasks: () -> Unit,
     onAction: (RemoteManagementAction) -> Unit,
     onSelectAll: () -> Unit,
+    onFilter: () -> Unit = {},
 ) {
     BoxWithConstraints(
         Modifier.fillMaxWidth()
@@ -72,12 +75,14 @@ internal fun RemoteBrowserToolbar(
         var uploadOpen by remember(state.sessionId, visibleCount) { mutableStateOf(false) }
 
         fun enabled(action: RemoteBrowserAction): Boolean = !state.isConnecting && when (action) {
+            RemoteBrowserAction.FILTER -> !state.isLoading && state.errorMessage == null
             RemoteBrowserAction.HOME -> state.homePath != null && state.homePath != state.path
             else -> true
         }
 
         fun invoke(action: RemoteBrowserAction) {
             when (action) {
+                RemoteBrowserAction.FILTER -> onFilter()
                 RemoteBrowserAction.HOME -> onHome()
                 RemoteBrowserAction.UPLOAD -> uploadOpen = true
                 RemoteBrowserAction.TASKS -> onTasks()
@@ -144,6 +149,7 @@ internal fun RemoteBrowserToolbar(
                     }
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.fm_select_all)) },
+                        enabled = !state.isLoading && state.errorMessage == null && state.visibleEntries.isNotEmpty(),
                         onClick = { moreOpen = false; onSelectAll() },
                     )
                     DropdownMenuItem(

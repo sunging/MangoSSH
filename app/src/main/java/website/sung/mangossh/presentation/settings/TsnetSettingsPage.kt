@@ -117,6 +117,7 @@ internal fun TsnetSettingsPage(
             action()
         }
         TsnetQuickConnectDialog(
+            controlUrl = state.controlUrl,
             device = quickConnectDevice,
             hosts = state.hosts,
             keys = state.keys,

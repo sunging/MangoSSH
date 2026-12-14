@@ -21,9 +21,14 @@ class BackupCoordinatorInstrumentedTest {
         var old: RemoteBackup? = null
         var archiveFails = false
         var cleanupFails = false
+        var onListForCleanup: () -> Unit = {}
+        val listedAtWrite = mutableListOf<Int>()
+        val prunedAtWrite = mutableListOf<Int>()
         var timeoutAfterWrite = false
+        var failBeforeWrite = false
         var writes = 0
         var archives = 0
+        var protectedId: String? = null
         var reads = 0
         var probes = 0
         override fun download(config: WebDavConfig): RemoteBackup? {
@@ -32,18 +37,28 @@ class BackupCoordinatorInstrumentedTest {
         }
         override fun history(config: WebDavConfig) = emptyList<BackupHistoryEntry>()
         override fun readHistory(config: WebDavConfig, id: String) = requireNotNull(old).let { RemoteBackup(it.bytes.copyOf(), it.etag) }
-        override fun archive(config: WebDavConfig, backup: RemoteBackup) {
+        override fun archive(config: WebDavConfig, backup: RemoteBackup): String {
             if (archiveFails) throw BackupException(BackupFailure.STORAGE)
             archives++
+            return "archive-$archives"
         }
         override fun publish(config: WebDavConfig, bytes: ByteArray, etag: String?) {
+            if (failBeforeWrite) throw java.net.SocketTimeoutException()
             if (etag != head?.etag) throw BackupException(BackupFailure.CHANGED)
             writes++
             head = RemoteBackup(bytes.copyOf(), "\"$writes\"")
             if (timeoutAfterWrite) throw java.net.SocketTimeoutException()
         }
         override fun verifyConditionalWrites(config: WebDavConfig) { probes++ }
-        override fun prune(config: WebDavConfig) { if (cleanupFails) throw BackupException(BackupFailure.PARTIAL) }
+        override fun preparePrune(config: WebDavConfig, protectedId: String?): () -> Unit {
+            listedAtWrite += writes
+            onListForCleanup()
+            return {
+                prunedAtWrite += writes
+                this.protectedId = protectedId
+                if (cleanupFails) throw BackupException(BackupFailure.PARTIAL)
+            }
+        }
     }
 
     private class Authorization : BackupReauthentication {
@@ -51,10 +66,11 @@ class BackupCoordinatorInstrumentedTest {
         var epoch = 0L
         var now = 0L
         var approved: (() -> Unit)? = null
+        var cancelled: (() -> Unit)? = null
 
         override fun request(onCancelled: () -> Unit, onApproved: () -> Unit): () -> Unit {
             if (!hold) onApproved()
-            else approved = onApproved
+            else { approved = onApproved; cancelled = onCancelled }
             return onCancelled
         }
     }
@@ -67,12 +83,25 @@ class BackupCoordinatorInstrumentedTest {
         val coordinator: BackupCoordinator,
         val authorization: Authorization,
     ) {
-        suspend fun idle() { withTimeout(10_000) { coordinator.state.first { it.phase == BackupPhase.IDLE } }; delay(30) }
+        suspend fun idle() {
+            withTimeout(15_000) { coordinator.state.first { !it.authorizing && it.phase == BackupPhase.IDLE } }
+        }
+        fun assertRemembered(target: String, expected: String) {
+            val actual = requireNotNull(local.password(target))
+            val wanted = expected.toCharArray()
+            try { assertTrue(actual.contentEquals(wanted)) } finally {
+                actual.fill('\u0000')
+                wanted.fill('\u0000')
+            }
+        }
         val state get() = coordinator.state.value
         val password = UUID.randomUUID().toString()
     }
 
-    private fun isolated(block: suspend Fixture.() -> Unit) = runBlocking {
+    private fun isolated(
+        openExport: ((Uri) -> java.io.OutputStream?)? = null,
+        block: suspend Fixture.() -> Unit,
+    ) = runBlocking {
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val directory = File(base.cacheDir, "coordinator-test-${UUID.randomUUID()}").apply { mkdirs() }
         val namespace = "coordinator-test-${UUID.randomUUID()}"
@@ -90,7 +119,8 @@ class BackupCoordinatorInstrumentedTest {
             WebDavConfig("https://${UUID.randomUUID()}.invalid", UUID.randomUUID().toString(), UUID.randomUUID().toString())) { true }
         val authorization = Authorization()
         val coordinator = BackupCoordinator(context, repository, scope, { true }, { authorization.epoch }, authorization,
-            { "test" }, remote, { local }, { authorization.now })
+            { "test" }, remote, { local }, { authorization.now },
+            openExport ?: { context.contentResolver.openOutputStream(it, "wt") })
         try { Fixture(context, repository, local, remote, coordinator, authorization).block() } finally {
             coordinator.cancel()
             scope.coroutineContext[Job]!!.cancelAndJoin()
@@ -98,6 +128,191 @@ class BackupCoordinatorInstrumentedTest {
             val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             listOf("history", "passwords", "revisions", "vault").forEach { store.deleteEntry("$namespace.$it.v1") }
         }
+    }
+
+    @Test fun cancellingOrExpiringAnOverwriteKeepsThePasswordForTheCurrentHead() = isolated {
+        val target = BackupLocalStore.target(repository.snapshot.value.webDavConfig)
+        val original = PortableVaultCodec.encrypt(VaultSnapshot(), password.toCharArray())
+        remote.head = RemoteBackup(original, "\"original\"")
+        local.remember(target, password.toCharArray())
+        val replacement = UUID.randomUUID().toString()
+        coordinator.upload(replacement, true); idle()
+        assertTrue(state.remoteConflict)
+        assertRemembered(target, password)
+        coordinator.cancel()
+        assertRemembered(target, password)
+        coordinator.download(null, false); idle()
+        assertNotNull(state.preview)
+        coordinator.cancel()
+
+        coordinator.upload(replacement, true); idle()
+        authorization.now += 5 * 60_000L
+        coordinator.confirmUpload(requireNotNull(state.remoteConflictId)); idle()
+        assertEquals(BackupFailure.LOCKED, state.failure)
+        assertFalse(state.remoteConflict)
+        assertRemembered(target, password)
+        assertEquals(0, remote.writes)
+        assertTrue(original.contentEquals(remote.head!!.bytes))
+    }
+
+    @Test fun failedArchiveOrUnverifiedWritePreservesPasswordUntilSuccessfulReadBack() = isolated {
+        val target = BackupLocalStore.target(repository.snapshot.value.webDavConfig)
+        val original = PortableVaultCodec.encrypt(VaultSnapshot(), password.toCharArray())
+        remote.head = RemoteBackup(original, "\"original\"")
+        local.revision(target, BackupLocalStore.digest(original))
+        local.remember(target, password.toCharArray())
+        val replacement = UUID.randomUUID().toString()
+        remote.archiveFails = true
+        coordinator.upload(replacement, true); idle()
+        assertEquals(BackupFailure.STORAGE, state.failure)
+        assertRemembered(target, password)
+
+        remote.archiveFails = false
+        remote.failBeforeWrite = true
+        coordinator.upload(replacement, true); idle()
+        assertEquals(BackupFailure.NETWORK, state.failure)
+        assertEquals(0, remote.writes)
+        assertEquals(listOf(0), remote.listedAtWrite)
+        assertTrue(remote.prunedAtWrite.isEmpty())
+        assertRemembered(target, password)
+
+        remote.failBeforeWrite = false
+        remote.timeoutAfterWrite = true
+        coordinator.upload(replacement, true); idle()
+        assertTrue(state.completed)
+        assertNull(state.failure)
+        assertEquals("archive-2", remote.protectedId)
+        assertEquals(listOf(0, 0), remote.listedAtWrite)
+        assertEquals(listOf(1), remote.prunedAtWrite)
+        assertRemembered(target, replacement)
+        coordinator.download(null, false); idle()
+        assertNotNull(state.preview)
+    }
+
+    @Test fun cancelledAndExpiredPickersKeepTheExistingManualPassword() = isolated {
+        val replacement = UUID.randomUUID().toString()
+        local.remember("manual", password.toCharArray())
+        coordinator.prepareExport(replacement, true, false); idle()
+        assertTrue(state.exportReady)
+        assertRemembered("manual", password)
+        coordinator.writeExport(null)
+        assertFalse(state.exportReady)
+        assertRemembered("manual", password)
+
+        coordinator.prepareExport(replacement, true, false); idle()
+        authorization.now += 5 * 60_000L
+        val file = File(context.filesDir, "expired.mssh")
+        coordinator.writeExport(Uri.fromFile(file)); idle()
+        assertFalse(file.exists())
+        assertEquals(BackupFailure.LOCKED, state.failure)
+        assertRemembered("manual", password)
+    }
+
+    @Test fun recreatedPageRefreshCannotConsumeThePickerResultOrClearItsCompletion() = isolated {
+        val output = File(context.filesDir, "selected.mssh")
+        coordinator.prepareExport(password, true, false); idle()
+        val pending = state
+        assertTrue(pending.exportReady)
+        coordinator.refreshPasswords()
+        assertSame(pending, state)
+        coordinator.writeExport(Uri.fromFile(output)); idle()
+        assertTrue(state.completed)
+        assertFalse(state.exportReady)
+        assertRemembered("manual", password)
+        assertNull(PortableVaultCodec.decrypt(output.readBytes(), password.toCharArray()).webDavConfig)
+        coordinator.refreshPasswords(); idle()
+        assertTrue(state.completed)
+    }
+
+    @Test fun failedCloseRetainsPasswordAndSuccessfulCloseReplacesIt() {
+        var failClose = true
+        val stream = object : java.io.ByteArrayOutputStream() {
+            override fun close() {
+                if (failClose) throw java.io.IOException()
+                super.close()
+            }
+        }
+        isolated(openExport = { stream }) {
+            val replacement = UUID.randomUUID().toString()
+            local.remember("manual", password.toCharArray())
+            coordinator.prepareExport(replacement, true, false); idle()
+            coordinator.writeExport(Uri.EMPTY); idle()
+            assertTrue(stream.size() > 0)
+            assertEquals(BackupFailure.STORAGE, state.failure)
+            assertFalse(state.completed)
+            assertRemembered("manual", password)
+
+            stream.reset()
+            failClose = false
+            coordinator.prepareExport(replacement, true, false); idle()
+            coordinator.writeExport(Uri.EMPTY); idle()
+            assertTrue(state.completed)
+            assertNull(state.failure)
+            assertRemembered("manual", replacement)
+            assertNull(PortableVaultCodec.decrypt(stream.toByteArray(), replacement.toCharArray()).webDavConfig)
+        }
+    }
+
+    @Test fun failedPasswordStorageReportsPartialSuccessAndStillRecordsThePublishedRevision() = isolated {
+        val target = BackupLocalStore.target(repository.snapshot.value.webDavConfig)
+        val passwords = File(context.noBackupFilesDir, "backup-state/passwords")
+        passwords.parentFile!!.mkdirs()
+        assertTrue(passwords.createNewFile())
+        coordinator.upload(password, true); idle()
+        assertTrue(state.completed)
+        assertTrue(state.passwordNotSaved)
+        assertEquals(BackupFailure.PARTIAL, state.failure)
+        assertFalse(local.hasPassword(target))
+        assertEquals(BackupLocalStore.digest(remote.head!!.bytes), local.revision(target))
+        coordinator.download(password, false); idle()
+        assertNotNull(state.preview)
+        assertFalse(state.passwordNotSaved)
+    }
+
+    @Test fun uncommittedPasswordFileCannotReportSuccessEvenIfTheStagingFileWasWritable() = isolated {
+        val target = BackupLocalStore.target(repository.snapshot.value.webDavConfig)
+        // AtomicFile may create the adjacent .new file but cannot replace a non-empty directory.
+        val destination = File(context.noBackupFilesDir, "backup-state/passwords/$target")
+        assertTrue(destination.mkdirs())
+        assertTrue(File(destination, "occupied").createNewFile())
+        coordinator.upload(password, true); idle()
+        assertTrue(state.completed)
+        assertFalse(state.rememberedRemote)
+        assertTrue(state.passwordNotSaved)
+        assertEquals(BackupFailure.PARTIAL, state.failure)
+        assertEquals(BackupLocalStore.digest(remote.head!!.bytes), local.revision(target))
+        coordinator.refreshPasswords(); idle()
+        assertTrue(state.passwordNotSaved)
+        assertEquals(BackupFailure.PARTIAL, state.failure)
+    }
+
+    @Test fun missingStagedPasswordCannotBeMistakenForTheAlreadySavedPassword() = isolated {
+        local.remember("manual", password.toCharArray())
+        val staged = File(context.noBackupFilesDir, "backup-state/passwords/manual.new")
+        val candidate = local.preparePassword("manual", UUID.randomUUID().toString().toCharArray())
+        try {
+            local.remember(candidate) {
+                org.junit.Assume.assumeTrue("Requires AtomicFile staging with .new", staged.isFile)
+                assertTrue(staged.delete())
+                true
+            }
+            fail("A failed rename must not acknowledge the old ciphertext as the new one")
+        } catch (failure: BackupException) {
+            assertEquals(BackupFailure.STORAGE, failure.reason)
+        } finally {
+            candidate.clear()
+        }
+        assertRemembered("manual", password)
+    }
+
+    @Test fun revokedPasswordWriteLeavesThePriorAtomicFileIntact() = isolated {
+        local.remember("manual", password.toCharArray())
+        val candidate = local.preparePassword("manual", UUID.randomUUID().toString().toCharArray())
+        try {
+            val failure = runCatching { local.remember(candidate) { false } }.exceptionOrNull()
+            assertEquals(BackupFailure.LOCKED, (failure as? BackupException)?.reason)
+            assertRemembered("manual", password)
+        } finally { candidate.clear() }
     }
 
     @Test fun unknownRemoteRequiresConfirmationAndArchiveFailurePreservesHead() = isolated {
@@ -122,6 +337,28 @@ class BackupCoordinatorInstrumentedTest {
         assertEquals(BackupFailure.CHANGED, state.failure)
         assertEquals(0, remote.writes)
         assertEquals(0, remote.archives)
+    }
+
+    @Test fun listingFailureStillPublishesAndRemembersButReportsIncompleteCleanup() = isolated {
+        remote.onListForCleanup = { throw website.sung.mangossh.data.sync.WebDavTransportException() }
+        coordinator.upload(password, true); idle()
+        assertEquals(listOf(0), remote.listedAtWrite)
+        assertEquals(1, remote.writes)
+        assertTrue(remote.prunedAtWrite.isEmpty())
+        assertTrue(state.completed)
+        assertEquals(BackupFailure.PARTIAL, state.failure)
+        val target = BackupLocalStore.target(repository.snapshot.value.webDavConfig)
+        assertRemembered(target, password)
+        assertEquals(BackupLocalStore.digest(remote.head!!.bytes), local.revision(target))
+    }
+
+    @Test fun approvalExpiryDuringListingPreventsBothPublishAndCleanup() = isolated {
+        remote.onListForCleanup = { authorization.now += 5 * 60_000L }
+        coordinator.upload(password, true); idle()
+        assertEquals(BackupFailure.LOCKED, state.failure)
+        assertEquals(0, remote.writes)
+        assertTrue(remote.prunedAtWrite.isEmpty())
+        assertFalse(state.rememberedRemote)
     }
 
     @Test fun acceptedTimedOutWriteIsVerifiedAndCleanupFailureIsPartialSuccess() = isolated {
@@ -189,6 +426,62 @@ class BackupCoordinatorInstrumentedTest {
         coordinator.forget(true); idle()
         assertEquals(BackupFailure.INVALID, state.failure)
         assertTrue(local.hasPassword("manual"))
+    }
+
+    @Test fun eachWebDavEditWaitsForItsOwnDecisionAndPersistence() = isolated {
+        val original = requireNotNull(repository.snapshot.value.webDavConfig)
+        val edited = original.copy(remoteFileName = "reviewed.mssh")
+        authorization.hold = true
+        val first = coordinator.changeWebDavConfig(edited)
+        assertFalse(first.isCompleted)
+        assertEquals(BackupFailure.BUSY, coordinator.changeWebDavConfig(null).await())
+        val lateApproval = requireNotNull(authorization.approved)
+        requireNotNull(authorization.cancelled)()
+        assertEquals(BackupFailure.CANCELLED, first.await())
+
+        val changed = coordinator.changeWebDavConfig(edited)
+        lateApproval()
+        assertFalse(changed.isCompleted)
+        repository.upsertSnippet(CommandSnippet("revision", "revision", ""))
+        requireNotNull(authorization.approved)()
+        assertEquals(BackupFailure.CHANGED, withTimeout(10_000) { changed.await() })
+        assertTrue(repository.snapshot.value.webDavConfig == original)
+
+        val retry = coordinator.changeWebDavConfig(edited)
+        assertFalse(retry.isCompleted)
+        requireNotNull(authorization.approved)()
+        assertNull(withTimeout(10_000) { retry.await() })
+        assertTrue(repository.snapshot.value.webDavConfig == edited)
+        assertTrue(state.completed)
+    }
+
+    @Test fun failedVaultWriteIsReportedToTheEditingRequestAndCanBeRetried() = isolated {
+        val original = requireNotNull(repository.snapshot.value.webDavConfig)
+        val storage = context.filesDir
+        val saved = File(storage.parentFile, "saved-test-files")
+        assertTrue(storage.renameTo(saved))
+        assertTrue(storage.createNewFile())
+        try {
+            val result = coordinator.changeWebDavConfig(null)
+            assertEquals(BackupFailure.STORAGE, withTimeout(10_000) { result.await() })
+            assertTrue(repository.snapshot.value.webDavConfig == original)
+        } finally {
+            assertTrue(storage.delete())
+            assertTrue(saved.renameTo(storage))
+        }
+        assertNull(withTimeout(10_000) { coordinator.changeWebDavConfig(null).await() })
+        assertNull(repository.snapshot.value.webDavConfig)
+    }
+
+    @Test fun profileImportRejectsRevokedOrDuplicateSubmissions() = isolated {
+        val profile = website.sung.mangossh.domain.ConnectionProfile(
+            label = UUID.randomUUID().toString(), hostname = "${UUID.randomUUID()}.invalid", username = UUID.randomUUID().toString(),
+        )
+        assertEquals(VaultMutationResult.Invalid, repository.importProfiles(listOf(profile)) { false })
+        assertTrue(repository.snapshot.value.profiles.isEmpty())
+        assertEquals(VaultMutationResult.Success, repository.importProfiles(listOf(profile)))
+        assertEquals(VaultMutationResult.Invalid, repository.importProfiles(listOf(profile)))
+        assertEquals(1, repository.snapshot.value.profiles.size)
     }
 
     @Test fun webDavPasswordEditsUseOnlyTheApprovedAccount() = isolated {

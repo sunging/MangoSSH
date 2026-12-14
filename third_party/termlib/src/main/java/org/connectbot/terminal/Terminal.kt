@@ -15,7 +15,9 @@
  * limitations under the License.
  */
 // Modified by MangoSSH in 2026 to make pinch-to-zoom configurable and persist its font size.
-// Modified by MangoSSH in 2026 to forward swipes as mouse wheel reports while the remote tracks the mouse.
+// Modified by MangoSSH in 2026 to route swipes and mouse wheels to local history or remote mouse tracking.
+// Modified by MangoSSH in 2026 to require a real preceding tap for word selection.
+// Modified by MangoSSH in 2026 to reveal local search hits and report measured row height.
 package org.connectbot.terminal
 
 import android.app.Activity
@@ -30,11 +32,18 @@ import android.icu.lang.UProperty
 import android.text.TextPaint
 import android.view.KeyEvent
 import androidx.annotation.VisibleForTesting
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.splineBasedDecay
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -45,20 +54,35 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.HighlightAlt
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -72,6 +96,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -90,18 +115,22 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
@@ -125,6 +154,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -174,12 +204,38 @@ private const val CURSOR_BLINK_RATE_MS = 500L
  */
 private const val WAIT_FOR_SECOND_TOUCH_MS = 40L
 
-/**
- * Upper bound on wheel ticks forwarded to the remote program from a single
- * pointer event. A fast swipe still advances the internal step counter by its
- * full amount, so this only caps the burst rate, not the total.
- */
+/** Limit the number of input reports queued by one wheel or swipe event. */
 private const val MAX_REMOTE_SCROLL_STEPS_PER_EVENT = 8
+
+/**
+ * A wheel can scroll without any button going down. Observe it alongside the drag detector,
+ * after the host has had a chance to consume shortcuts such as Ctrl+wheel in the Initial pass.
+ */
+private suspend fun PointerInputScope.detectTerminalWheel(
+    screenState: TerminalScreenState,
+    onScroll: (TerminalSnapshot, Offset, Int) -> Unit,
+) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Main)
+            if (event.type != PointerEventType.Scroll) continue
+
+            val snapshot = screenState.snapshot
+            if (event.changes.any { it.isConsumed }) {
+                screenState.resetWheelRemainder()
+                continue
+            }
+            if (snapshot.alternateScreen && !snapshot.mouseTrackingActive) continue
+            val change = event.changes.firstOrNull { it.scrollDelta.y != 0f } ?: continue
+            val deltaY = change.scrollDelta.y
+            if (!deltaY.isFinite()) continue
+            change.consume()
+            // Compose reports wheel up as negative. Positive terminal steps show older content.
+            val steps = screenState.consumeWheelDelta(-deltaY)
+            if (steps != 0) onScroll(snapshot, change.position, steps)
+        }
+    }
+}
 
 /**
  * Text selection magnifier loupe size in dp.
@@ -216,16 +272,6 @@ private const val MIN_ZOOM_SCALE = 0.5f
  * Maximum zoom scale for pinch-to-zoom gesture.
  */
 private const val MAX_ZOOM_SCALE = 3f
-
-/**
- * Size of the copy button when selection is active in dp.
- */
-private val COPY_BUTTON_SIZE = 48.dp
-
-/**
- * Vertical offset for the copy button above the selection in dp.
- */
-private val COPY_BUTTON_OFFSET = 48.dp
 
 /**
  * Touch radius in dp for detecting selection handle touches.
@@ -351,12 +397,16 @@ private const val DOUBLE_UNDERLINE_SPACING = 2f
  * @param onFontSizeCommit Invoked with the new font size when a pinch-to-zoom gesture ends and persists
  *                         its result. Pinch-to-zoom is otherwise a transient visual effect; this callback
  *                         is how a host observes and persists the committed outcome.
- * @param selectionMenuExtras Optional extra items appended (below a divider) to the selection
- *                            overflow menu, for host-app entries such as chrome visibility
- *                            toggles. Receives a `dismiss` callback that clears the current
- *                            selection and closes the menu — the only way a caller can do so,
- *                            since this composable does not expose a [SelectionController] by
- *                            default.
+ * @param searchState Optional in-memory query and match selection, scoped to this emulator.
+ * @param scrollToBottomRequest Increment to leave local history and follow the live screen.
+ * @param onCellHeightChanged Reports the renderer's measured, pixel-aligned cell height.
+ * @param selectionMenuExtras Optional extra items appended (below a divider) to the styled
+ *                            selection overflow menu, for host-app entries such as chrome
+ *                            visibility toggles. Hosts should supply [DropdownMenuItem]s with a
+ *                            `leadingIcon` so appended items match the built-in menu style.
+ *                            Receives a `dismiss` callback that clears the current selection and
+ *                            closes the menu — the only way a caller can do so, since this
+ *                            composable does not expose a [SelectionController] by default.
  */
 @Composable
 fun Terminal(
@@ -392,6 +442,9 @@ fun Terminal(
     fontSizeOverride: TextUnit? = null,
     onFontSizeCommit: ((TextUnit) -> Unit)? = null,
     selectionMenuExtras: (@Composable ColumnScope.(dismiss: () -> Unit) -> Unit)? = null,
+    searchState: TerminalSearchState? = null,
+    scrollToBottomRequest: Int = 0,
+    onCellHeightChanged: ((Int) -> Unit)? = null,
 ) {
     if (LocalInspectionMode.current) {
         TerminalPreview(modifier, backgroundColor, foregroundColor)
@@ -417,6 +470,9 @@ fun Terminal(
         onSelectionControllerAvailable = onSelectionControllerAvailable,
         onHyperlinkClick = onHyperlinkClick,
         onComposeControllerAvailable = onComposeControllerAvailable,
+        searchState = searchState,
+        scrollToBottomRequest = scrollToBottomRequest,
+        onCellHeightChanged = onCellHeightChanged,
         onScrollControllerAvailable = null,
         onPasteRequest = onPasteRequest,
         onInterceptKey = onInterceptKey,
@@ -478,6 +534,9 @@ internal fun TerminalWithAccessibility(
     fontSizeOverride: TextUnit? = null,
     onFontSizeCommit: ((TextUnit) -> Unit)? = null,
     selectionMenuExtras: (@Composable ColumnScope.(dismiss: () -> Unit) -> Unit)? = null,
+    searchState: TerminalSearchState? = null,
+    scrollToBottomRequest: Int = 0,
+    onCellHeightChanged: ((Int) -> Unit)? = null,
 ) {
     if (terminalEmulator !is TerminalEmulatorImpl) {
         Box(
@@ -491,6 +550,7 @@ internal fun TerminalWithAccessibility(
     val terminalEmulator: TerminalEmulatorImpl = terminalEmulator
 
     // Remember updated callbacks to avoid stale lambdas inside pointerInput
+    val localSearch by rememberUpdatedState(searchState != null)
     val currentOnPageGesture by rememberUpdatedState(onPageGesture)
     val currentOnTerminalTap by rememberUpdatedState(onTerminalTap)
     val currentOnHyperlinkClick by rememberUpdatedState(onHyperlinkClick)
@@ -575,8 +635,9 @@ internal fun TerminalWithAccessibility(
         }
     }
 
-    // React to IME state changes
-    LaunchedEffect(shouldShowIme, currentInputView) {
+    // New views receive their initial request synchronously in the factory. This effect
+    // handles subsequent changes on the same view, without posting a second startup request.
+    LaunchedEffect(shouldShowIme) {
         logger.debug("IME state changed: shouldShowIme=$shouldShowIme (imeInputView=$imeInputView)")
 
         currentInputView?.let { view ->
@@ -728,6 +789,10 @@ internal fun TerminalWithAccessibility(
         val metrics = textPaint.fontMetrics
         val height = ceil(metrics.descent - metrics.ascent)
         if (height <= 0f) 20f else height // Fallback for tests
+    }
+
+    LaunchedEffect(terminalEmulator, baseCharHeight) {
+        onCellHeightChanged?.invoke(baseCharHeight.toInt())
     }
 
     val baseCharBaseline = remember(textPaint) {
@@ -980,6 +1045,21 @@ internal fun TerminalWithAccessibility(
         onScrollControllerAvailable?.invoke(scrollController)
     }
 
+    LaunchedEffect(screenState, scrollToBottomRequest) {
+        if (scrollToBottomRequest > 0) scrollController.scrollToBottom()
+    }
+    if (searchState != null) {
+        searchState.ObserveSearch(screenState)
+        LaunchedEffect(screenState, searchState, baseCharHeight) {
+            snapshotFlow { searchState.revealRevision to screenState.snapshot.rows }.collect {
+                searchState.selectionFor(screenState.snapshot)?.let { match ->
+                    screenState.reveal(match)
+                    scrollOffset.snapTo(screenState.scrollbackPosition * baseCharHeight)
+                }
+            }
+        }
+    }
+
     // Sync compose mode active state to ImeInputView so onCreateInputConnection returns the
     // correct outAttrs (and restartInput is called to apply the change).
     LaunchedEffect(composeMode.isActive, imeInputView) {
@@ -993,7 +1073,7 @@ internal fun TerminalWithAccessibility(
     // Stored as plain vars in a remembered holder so writes don't trigger recomposition.
     val tapTracker = remember(terminalEmulator) {
         object {
-            var lastTimestamp = 0L
+            var lastTimestamp: Long? = null
             var lastPosition = Offset.Zero
         }
     }
@@ -1179,7 +1259,27 @@ internal fun TerminalWithAccessibility(
                 val touchSlopSquared =
                     viewConfiguration.touchSlop * viewConfiguration.touchSlop
                 var scrollJob: Job? = null
+                fun sendWheelSteps(snapshot: TerminalSnapshot, position: Offset, steps: Int) {
+                    if (snapshot.cols <= 0 || snapshot.rows <= 0) return
+                    val col = (position.x / baseCharWidth).toInt().coerceIn(0, snapshot.cols - 1)
+                    val row = (position.y / baseCharHeight).toInt().coerceIn(0, snapshot.rows - 1)
+                    val burst = steps.coerceIn(-MAX_REMOTE_SCROLL_STEPS_PER_EVENT, MAX_REMOTE_SCROLL_STEPS_PER_EVENT)
+                    repeat(abs(burst)) { terminalEmulator.sendMouseWheel(steps > 0, row, col) }
+                }
                 coroutineScope {
+                    // Register before the first event, which may itself be a wheel tick.
+                    launch(start = CoroutineStart.UNDISPATCHED) {
+                        detectTerminalWheel(screenState) { snapshot, position, steps ->
+                            scrollJob?.cancel()
+                            if (snapshot.mouseTrackingActive && !localSearch) {
+                                sendWheelSteps(snapshot, position, steps)
+                            } else {
+                                screenState.scrollBy(steps)
+                                val offset = screenState.scrollbackPosition * baseCharHeight
+                                scrollJob = launch { scrollOffset.snapTo(offset) }
+                            }
+                        }
+                    }
                     awaitEachGesture {
                         var gestureType: GestureType = GestureType.Undetermined
                         val down = awaitFirstDown(requireUnconsumed = true)
@@ -1254,7 +1354,10 @@ internal fun TerminalWithAccessibility(
                         scrollJob?.cancel()
 
                         // 1a. Check for double-tap to start word selection
-                        val isDoubleTap = (down.uptimeMillis - tapTracker.lastTimestamp) < viewConfiguration.doubleTapTimeoutMillis &&
+                        // Event time zero is a valid first tap. Do not treat the origin as a previous tap.
+                        val previousTap = tapTracker.lastTimestamp
+                        val isDoubleTap = previousTap != null &&
+                            down.uptimeMillis - previousTap in 0L until viewConfiguration.doubleTapTimeoutMillis &&
                             (down.position - tapTracker.lastPosition).getDistanceSquared() < touchSlopSquared
 
                         if (isDoubleTap) {
@@ -1272,7 +1375,7 @@ internal fun TerminalWithAccessibility(
                             magnifierTargetPosition = target
                             onAutoScroll = { if (selectionManager.isSelecting) selectAt(autoScrollPointer, android.os.SystemClock.uptimeMillis()) }
                             startAutoScroll()
-                            tapTracker.lastTimestamp = 0L // prevent triple-tap double triggers
+                            tapTracker.lastTimestamp = null // prevent triple-tap double triggers
                         }
 
                         // 1. Check if touching a selection handle first
@@ -1381,6 +1484,7 @@ internal fun TerminalWithAccessibility(
                                     try {
                                         while (true) {
                                             val event = awaitPointerEvent(PointerEventPass.Main)
+                                            if (event.type == PointerEventType.Scroll) continue
                                             val change = event.changes.find { it.id == down.id } ?: break
                                             releaseTime = change.uptimeMillis
                                             if (!change.pressed) break
@@ -1479,6 +1583,8 @@ internal fun TerminalWithAccessibility(
                                 val event: PointerEvent =
                                     awaitPointerEvent(PointerEventPass.Main)
 
+                                // Leave wheel input to the separate listener, even while a button is down.
+                                if (event.type == PointerEventType.Scroll) continue
                                 // Use the same pointer that started the gesture for consistency
                                 val primaryChange = event.changes.find { it.id == primaryPointerId }
                                 val change = primaryChange ?: event.changes.first()
@@ -1561,7 +1667,7 @@ internal fun TerminalWithAccessibility(
 
                                     GestureType.Scroll -> {
                                         val snapshot = screenState.snapshot
-                                        if (snapshot.mouseTrackingActive) {
+                                        if (snapshot.mouseTrackingActive && !localSearch) {
                                             // Preserve the touch location in wheel reports. Never
                                             // substitute arrow keys: they target the focused input
                                             // regardless of where the user actually swiped.
@@ -1569,18 +1675,7 @@ internal fun TerminalWithAccessibility(
                                             val totalSteps = (panAccumulator.y / baseCharHeight).toInt()
                                             val delta = totalSteps - emittedRemoteScrollSteps
                                             if (delta != 0) {
-                                                val scrollUp = delta > 0
-                                                val burst = min(
-                                                    abs(delta),
-                                                    MAX_REMOTE_SCROLL_STEPS_PER_EVENT,
-                                                )
-                                                val col = (change.position.x / baseCharWidth).toInt()
-                                                    .coerceIn(0, snapshot.cols - 1)
-                                                val row = (change.position.y / baseCharHeight).toInt()
-                                                    .coerceIn(0, snapshot.rows - 1)
-                                                repeat(burst) {
-                                                    terminalEmulator.sendMouseWheel(scrollUp, row, col)
-                                                }
+                                                sendWheelSteps(snapshot, change.position, delta)
                                                 emittedRemoteScrollSteps += delta
                                             }
                                         } else if (!snapshot.alternateScreen) {
@@ -1619,7 +1714,7 @@ internal fun TerminalWithAccessibility(
                         }
                         if (gestureCancelled) {
                             showMagnifier = false
-                            tapTracker.lastTimestamp = 0L
+                            tapTracker.lastTimestamp = null
                             return@awaitEachGesture
                         }
 
@@ -1628,58 +1723,61 @@ internal fun TerminalWithAccessibility(
                             longPressJob?.cancel()
                             gestureType = GestureType.Zoom
 
-                            // Handle zoom using Compose's built-in gesture calculations
-                            isZooming = true
+                            // A host font change can restart pointerInput while both fingers
+                            // are still down. Discard the preview on every exit and only
+                            // commit a size after a normal release.
+                            val zoomedFontSize = try {
+                                isZooming = true
 
-                            val centerX = (down.position.x + secondPointer.position.x) / 2f
-                            val centerY = (down.position.y + secondPointer.position.y) / 2f
-                            zoomOrigin = TransformOrigin(
-                                pivotFractionX = centerX / size.width,
-                                pivotFractionY = centerY / size.height,
-                            )
+                                val centerX = (down.position.x + secondPointer.position.x) / 2f
+                                val centerY = (down.position.y + secondPointer.position.y) / 2f
+                                zoomOrigin = TransformOrigin(
+                                    pivotFractionX = centerX / size.width,
+                                    pivotFractionY = centerY / size.height,
+                                )
 
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                if (event.changes.all { !it.pressed }) break
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    if (event.type == PointerEventType.Scroll) continue
+                                    if (event.changes.any { it.isConsumed }) return@awaitEachGesture
+                                    if (event.changes.all { !it.pressed }) break
 
-                                if (event.changes.size > 1) {
-                                    val gestureZoom = event.calculateZoom()
-                                    val gesturePan = event.calculatePan()
+                                    if (event.changes.size > 1) {
+                                        val gestureZoom = event.calculateZoom()
+                                        val gesturePan = event.calculatePan()
 
-                                    // Clamp the transient scale so it can never carry the
-                                    // eventually-committed font size past min/maxFontSize,
-                                    // on top of the gesture's own min/maxZoomScale range.
-                                    val lowerBound = max(
-                                        currentMinZoomScale,
-                                        minFontSize.value / calculatedFontSize.value,
-                                    )
-                                    val upperBound = min(
-                                        currentMaxZoomScale,
-                                        maxFontSize.value / calculatedFontSize.value,
-                                    )
-                                    val oldScale = zoomScale
-                                    val newScale =
-                                        (oldScale * gestureZoom).coerceIn(
-                                            lowerBound,
-                                            upperBound,
+                                        // Clamp the transient scale so it can never carry the
+                                        // eventually-committed font size past min/maxFontSize,
+                                        // on top of the gesture's own min/maxZoomScale range.
+                                        val lowerBound = max(
+                                            currentMinZoomScale,
+                                            minFontSize.value / calculatedFontSize.value,
                                         )
+                                        val upperBound = min(
+                                            currentMaxZoomScale,
+                                            maxFontSize.value / calculatedFontSize.value,
+                                        )
+                                        val oldScale = zoomScale
+                                        val newScale =
+                                            (oldScale * gestureZoom).coerceIn(
+                                                lowerBound,
+                                                upperBound,
+                                            )
 
-                                    zoomOffset += gesturePan
-                                    zoomScale = newScale
+                                        zoomOffset += gesturePan
+                                        zoomScale = newScale
 
-                                    event.changes.forEach { it.consume() }
+                                        event.changes.forEach { it.consume() }
+                                    }
                                 }
-                            }
 
-                            // Gesture ended - fold the transient scale into the persistent
-                            // font size instead of discarding it, so pinch-to-zoom actually
-                            // changes the terminal's row/column layout (and the remote pty
-                            // size) rather than only its on-screen appearance.
-                            val zoomedFontSize =
                                 commitZoomFontSize(calculatedFontSize, zoomScale, minFontSize, maxFontSize)
-                            isZooming = false
-                            zoomScale = 1f
-                            zoomOffset = Offset.Zero
+                            } finally {
+                                isZooming = false
+                                zoomScale = 1f
+                                zoomOffset = Offset.Zero
+                                zoomOrigin = TransformOrigin.Center
+                            }
                             if (zoomedFontSize != calculatedFontSize) {
                                 committedFontSize = zoomedFontSize
                                 currentOnFontSizeCommit?.invoke(zoomedFontSize)
@@ -1696,7 +1794,7 @@ internal fun TerminalWithAccessibility(
                                 // release, and alternate-screen swipes without tracking
                                 // must neither send input nor reveal stale primary history.
                                 val canScrollLocalHistory =
-                                    !snapshot.mouseTrackingActive && !snapshot.alternateScreen
+                                    (!snapshot.mouseTrackingActive || localSearch) && !snapshot.alternateScreen
                                 if (canScrollLocalHistory) {
                                     // Apply fling animation
                                     val velocity = velocityTracker.calculateVelocity()
@@ -1866,6 +1964,10 @@ internal fun TerminalWithAccessibility(
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val snapshot = screenState.snapshot
 
+                    searchState?.selectionFor(snapshot)?.let { match ->
+                        drawTerminalMatch(match, screenState, textPaint, baseCharWidth, baseCharHeight)
+                    }
+
                     // Draw compose mode overlay
                     if (composeMode.isActive && screenState.scrollbackPosition == 0) {
                         drawComposeOverlay(
@@ -1960,98 +2062,83 @@ internal fun TerminalWithAccessibility(
             )
         }
 
-        // Copy button (+ overflow menu) when text is selected
+        // Selection floating toolbar (+ overflow menu) when text is selected
         if (selectionManager.mode != SelectionMode.NONE && !selectionManager.isSelecting && !isDraggingHandle) {
             val range = selectionManager.selectionRange
             if (range != null) {
                 val endPosition = range.getEndPosition()
-                val buttonRowWidthPx = with(density) { (COPY_BUTTON_SIZE * 2 + 8.dp).toPx() }
-                val buttonHeightPx = with(density) { COPY_BUTTON_SIZE.toPx() }
-
-                val buttonX = (endPosition.second * baseCharWidth)
-                    .coerceAtMost(availableWidth - buttonRowWidthPx)
-                    .coerceAtLeast(0f)
-
-                // Try placing below the selection first
                 val handleHeightPx = with(density) { SELECTION_HANDLE_WIDTH.toPx() }
                 val marginPx = with(density) { 8.dp.toPx() }
                 val endViewportRow = (endPosition.first - screenState.visibleLineIndex(0))
                     .coerceIn(0, screenState.snapshot.rows - 1)
-                var buttonY = (endViewportRow + 1) * baseCharHeight + handleHeightPx + marginPx
-
-                if (buttonY + buttonHeightPx > availableHeight) {
-                    // Doesn't fit below, place above the selection (clearing the handle if it's there)
-                    // Note: endPosition might have a handle pointing down, but if the selection is
-                    // short, we might be overlapping the start handle which points up.
-                    buttonY = endViewportRow * baseCharHeight - handleHeightPx - buttonHeightPx - marginPx
-                }
-
                 val context = LocalContext.current
                 var overflowMenuExpanded by remember { mutableStateOf(false) }
 
                 Box(
-                    modifier = Modifier
-                        .offset(
-                            x = with(density) { buttonX.toDp() },
-                            y = with(density) { buttonY.coerceAtLeast(0f).toDp() },
-                        ),
+                    modifier = Modifier.layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                        val anchorX = endPosition.second * baseCharWidth
+                        val minX = marginPx
+                        val maxX = availableWidth - placeable.width - marginPx
+                        val x = (
+                            if (maxX < minX) {
+                                max(0f, (availableWidth - placeable.width) / 2f)
+                            } else {
+                                (anchorX - placeable.width / 2f).coerceIn(minX, maxX)
+                            }
+                            ).roundToInt()
+
+                        // Try placing below the selection first; fall back above if it overflows.
+                        val belowY = (endViewportRow + 1) * baseCharHeight + handleHeightPx + marginPx
+                        val rawY = if (belowY + placeable.height > availableHeight) {
+                            endViewportRow * baseCharHeight - handleHeightPx - placeable.height - marginPx
+                        } else {
+                            belowY
+                        }
+                        val y = rawY.coerceAtLeast(0f).roundToInt()
+
+                        layout(placeable.width, placeable.height) {
+                            placeable.place(x, y)
+                        }
+                    },
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FloatingActionButton(
-                            onClick = {
+                    val visibleState = remember { MutableTransitionState(false).apply { targetState = true } }
+                    AnimatedVisibility(
+                        visibleState = visibleState,
+                        enter = fadeIn(tween(SELECTION_TOOLBAR_ENTER_MS)) +
+                            scaleIn(initialScale = SELECTION_TOOLBAR_INITIAL_SCALE, animationSpec = tween(SELECTION_TOOLBAR_ENTER_MS)),
+                    ) {
+                        SelectionToolbar(
+                            onCopy = {
                                 val selectedText =
                                     selectionManager.getSelectedText(screenState.snapshot, screenState.scrollbackPosition)
                                 clipboard.copyPlainText(scope, selectedText)
                                 selectionManager.clearSelection()
                             },
-                            modifier = Modifier.size(COPY_BUTTON_SIZE),
-                            containerColor = Color.White,
-                            contentColor = Color.Black,
-                        ) {
-                            Text(stringResource(R.string.terminal_selection_copy), style = MaterialTheme.typography.labelSmall)
-                        }
-
-                        Box {
-                            val moreOptionsLabel = stringResource(R.string.terminal_selection_more_options_description)
-                            FloatingActionButton(
-                                onClick = {
-                                    overflowMenuExpanded = true
-                                },
-                                modifier = Modifier
-                                    .size(COPY_BUTTON_SIZE)
-                                    .semantics {
-                                        contentDescription = moreOptionsLabel
-                                        role = Role.Button
-                                    },
-                                containerColor = Color.White,
-                                contentColor = Color.Black,
-                            ) {
-                                Text(stringResource(R.string.terminal_selection_more_options), style = MaterialTheme.typography.labelSmall)
-                            }
-
-                            DropdownMenu(
-                                expanded = overflowMenuExpanded,
-                                onDismissRequest = {
-                                    overflowMenuExpanded = false
-                                },
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.terminal_selection_select_all)) },
-                                    onClick = {
+                            onPaste = if (onPasteRequest != null) {
+                                {
+                                    selectionManager.clearSelection()
+                                    onPasteRequest()
+                                }
+                            } else {
+                                null
+                            },
+                            moreOptionsLabel = stringResource(R.string.terminal_selection_more_options_description),
+                            onMoreClick = { overflowMenuExpanded = true },
+                            overflowMenu = {
+                                SelectionOverflowMenu(
+                                    expanded = overflowMenuExpanded,
+                                    onDismissRequest = { overflowMenuExpanded = false },
+                                    selectionMode = selectionManager.mode,
+                                    onSelectAll = {
                                         selectionController.selectAll()
                                         overflowMenuExpanded = false
                                     },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.terminal_selection_select_all_visible)) },
-                                    onClick = {
+                                    onSelectAllVisible = {
                                         selectionController.selectAllVisible()
                                         overflowMenuExpanded = false
                                     },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.terminal_selection_share)) },
-                                    onClick = {
+                                    onShare = {
                                         val selectedText = selectionManager.getSelectedText(
                                             screenState.snapshot,
                                             screenState.scrollbackPosition,
@@ -2070,40 +2157,18 @@ internal fun TerminalWithAccessibility(
                                         }
                                         overflowMenuExpanded = false
                                     },
-                                )
-                                if (onPasteRequest != null) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.terminal_selection_paste)) },
-                                        onClick = {
-                                            selectionManager.clearSelection()
-                                            onPasteRequest()
-                                            overflowMenuExpanded = false
-                                        },
-                                    )
-                                }
-                                DropdownMenuItem(
-                                    text = {
-                                        val modeLabel = when (selectionManager.mode) {
-                                            SelectionMode.CHARACTER -> stringResource(R.string.terminal_selection_mode_character)
-                                            SelectionMode.WORD -> stringResource(R.string.terminal_selection_mode_word)
-                                            else -> stringResource(R.string.terminal_selection_mode_line)
-                                        }
-                                        Text(modeLabel)
-                                    },
-                                    onClick = {
-                                        selectionController.toggleSelectionMode()
+                                    onToggleMode = {
                                         // Keep menu open for easy cycling
+                                        selectionController.toggleSelectionMode()
                                     },
-                                )
-                                if (selectionMenuExtras != null) {
-                                    HorizontalDivider()
-                                    selectionMenuExtras {
+                                    selectionMenuExtras = selectionMenuExtras,
+                                    onDismissExtras = {
                                         selectionManager.clearSelection()
                                         overflowMenuExpanded = false
-                                    }
-                                }
-                            }
-                        }
+                                    },
+                                )
+                            },
+                        )
                     }
                 }
             }
@@ -2120,7 +2185,11 @@ internal fun TerminalWithAccessibility(
             key(keyboardHandler) {
                 AndroidView(
                     factory = { context ->
-                        ImeInputView(context, keyboardHandler).apply {
+                        ImeInputView(
+                            context,
+                            keyboardHandler,
+                            initialShowIme = shouldShowIme && !isReviewMode,
+                        ).apply {
                             // Set up key event handling
                             setOnKeyListener { _, _, event ->
                                 handleRawKeyEvent(event)
@@ -2138,6 +2207,174 @@ internal fun TerminalWithAccessibility(
                         .focusable(),
                 )
             }
+        }
+    }
+}
+
+private const val SELECTION_TOOLBAR_ENTER_MS = 120
+private const val SELECTION_TOOLBAR_INITIAL_SCALE = 0.92f
+
+/**
+ * Floating pill toolbar displayed near an active terminal text selection.
+ *
+ * Reads colors from [MaterialTheme.colorScheme] so it matches the host's
+ * terminal-derived palette, with an outline border and elevation to keep it
+ * distinct from terminal cells underneath.
+ */
+@Composable
+private fun SelectionToolbar(
+    onCopy: () -> Unit,
+    onPaste: (() -> Unit)?,
+    moreOptionsLabel: String,
+    onMoreClick: () -> Unit,
+    overflowMenu: @Composable () -> Unit,
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 6.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .height(48.dp)
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ToolbarAction(
+                icon = Icons.Outlined.ContentCopy,
+                label = stringResource(R.string.terminal_selection_copy),
+                onClick = onCopy,
+            )
+            if (onPaste != null) {
+                ToolbarDivider()
+                ToolbarAction(
+                    icon = Icons.Outlined.ContentPaste,
+                    label = stringResource(R.string.terminal_selection_paste),
+                    onClick = onPaste,
+                )
+            }
+            ToolbarDivider()
+            Box {
+                IconButton(
+                    onClick = onMoreClick,
+                    modifier = Modifier.semantics {
+                        contentDescription = moreOptionsLabel
+                        role = Role.Button
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.MoreVert,
+                        contentDescription = null,
+                    )
+                }
+                overflowMenu()
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolbarAction(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 40.dp)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+        )
+    }
+}
+
+@Composable
+private fun ToolbarDivider() {
+    VerticalDivider(
+        modifier = Modifier.height(20.dp),
+        color = MaterialTheme.colorScheme.outlineVariant,
+    )
+}
+
+@Composable
+private fun SelectionOverflowMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    selectionMode: SelectionMode,
+    onSelectAll: () -> Unit,
+    onSelectAllVisible: () -> Unit,
+    onShare: () -> Unit,
+    onToggleMode: () -> Unit,
+    selectionMenuExtras: (@Composable ColumnScope.(dismiss: () -> Unit) -> Unit)?,
+    onDismissExtras: () -> Unit,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        shape = MaterialTheme.shapes.large,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 6.dp,
+    ) {
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.terminal_selection_select_all)) },
+            leadingIcon = { Icon(Icons.Outlined.SelectAll, contentDescription = null) },
+            onClick = onSelectAll,
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.terminal_selection_select_all_visible)) },
+            leadingIcon = { Icon(Icons.Outlined.HighlightAlt, contentDescription = null) },
+            onClick = onSelectAllVisible,
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.terminal_selection_share)) },
+            leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
+            onClick = onShare,
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.terminal_selection_mode)) },
+            leadingIcon = { Icon(Icons.Outlined.TextFields, contentDescription = null) },
+            trailingIcon = {
+                val modeLabel = when (selectionMode) {
+                    SelectionMode.CHARACTER -> stringResource(R.string.terminal_selection_mode_character)
+                    SelectionMode.WORD -> stringResource(R.string.terminal_selection_mode_word)
+                    else -> stringResource(R.string.terminal_selection_mode_line)
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ) {
+                    Text(
+                        text = modeLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+            },
+            onClick = onToggleMode,
+        )
+        if (selectionMenuExtras != null) {
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 4.dp),
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
+            selectionMenuExtras(onDismissExtras)
         }
     }
 }

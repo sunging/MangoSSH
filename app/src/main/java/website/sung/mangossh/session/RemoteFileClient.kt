@@ -1,5 +1,7 @@
 package website.sung.mangossh.session
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import website.sung.mangossh.session.ssh.SshConnection
 import website.sung.mangossh.session.ssh.SshFileFailure
 import website.sung.mangossh.session.ssh.SshFileHandle
@@ -11,6 +13,14 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 
+/** Per-file limit. The streaming check remains mandatory even when metadata is available. */
+internal const val MAX_UPLOAD_BYTES = 1024L * 1024L * 1024L
+
+/** Preflight a known length before asking for overwrite approval or reserving a target. */
+internal fun requireUploadSize(bytes: Long?, limit: Long = MAX_UPLOAD_BYTES) {
+    if (bytes != null && bytes > limit) throw RemoteFileException(RemoteFileFailure.TOO_LARGE)
+}
+
 /** Sanitized reason why a remote file operation could not be completed. */
 enum class RemoteFileFailure {
     /** The server refused or does not offer the SFTP subsystem. */
@@ -19,6 +29,7 @@ enum class RemoteFileFailure {
     ACCESS_DENIED,
     NOT_A_FILE,
     TOO_LARGE,
+    STREAM_LIMIT,
     IO_FAILURE,
 }
 
@@ -296,6 +307,9 @@ internal class RemoteFileClient {
         control: TransferControl,
         onProgress: (Long, Long?) -> Unit,
     ): RemoteUploadResult = withClient(connection, control) { client ->
+        // Callers can bypass the transfer sheet. Never open or truncate a known oversize target.
+        requireUploadSize(totalBytes, maxBytes)
+        requireUploadSize(startOffset, maxBytes)
         val remotePlatform = platform(connection, remoteDirectory)
         val remotePath = RemoteFilePaths.join(remoteDirectory, RemoteWriteNames.requireName(fileName, remotePlatform))
         val staging = isStagingName(fileName)
@@ -332,7 +346,7 @@ internal class RemoteFileClient {
                     var read: Int
                     do { read = control.localIo { input.read(buffer) } } while (read == 0 && control.shouldContinue())
                     if (read < 0) null else {
-                        if (issued + read > maxBytes) throw RemoteFileException(RemoteFileFailure.TOO_LARGE)
+                        if (read > maxBytes - issued) throw RemoteFileException(RemoteFileFailure.TOO_LARGE)
                         issued += read
                         buffer.copyOf(read)
                     }
@@ -765,7 +779,10 @@ internal class RemoteFileClient {
 
             return block(client)
         } catch (error: kotlinx.coroutines.CancellationException) {
-            owned.shouldContinue()
+            // Closing a single SFTP channel may cancel the channel's own worker. Report the
+            // same outcome as a closed stream, without swallowing caller or prompt cancellation.
+            currentCoroutineContext().ensureActive()
+            if (!owned.shouldContinue()) throw RemoteFileException(RemoteFileFailure.IO_FAILURE, error)
             throw error
         } catch (error: RemoteFileException) { throw error
         } catch (error: SourceChangedException) {

@@ -1,6 +1,13 @@
 package website.sung.mangossh.session
 
 /**
+ * Capture cleanup targets before callbacks can change the registry. Kotlin's toList() trusts a
+ * size of one and calls next() without checking whether the last handle was removed in between.
+ * Iterate the concurrent view once and keep only the entries it actually yields.
+ */
+internal fun <T> Set<T>.snapshotForCleanup(): List<T> = toCollection(ArrayList())
+
+/**
  * Atomic ownership boundary for one connection generation. Closing removes all
  * owners under the monitor; actual cancellation/close callbacks always run outside it.
  */

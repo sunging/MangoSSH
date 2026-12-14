@@ -1,0 +1,30 @@
+<resources>
+    <string name="draft_title">本机草稿箱</string>
+    <string name="draft_intro">点按草稿可预览、另存副本或在编辑器中打开。草稿加密保存在本机，不会进入备份。</string>
+    <string name="draft_capacity">已保存 %1$d/%2$d 份草稿。达到上限后，保存新草稿会移除最早的一份。</string>
+    <plurals name="draft_unreadable">
+        <item quantity="other">有 %1$d 份草稿暂时无法读取。草稿仍保留在本机，请刷新重试。</item>
+    </plurals>
+    <string name="draft_empty">暂无本机草稿</string>
+    <string name="draft_empty_file">空文件</string>
+    <string name="draft_quick">快速连接</string>
+    <string name="draft_missing">主机已移除或不可用</string>
+    <string name="draft_no_session">请先使用原主机和账号打开会话，再重试。已验证的主机密钥、网络路径和跳板也必须一致。</string>
+    <string name="draft_restore_help">编辑器将通过匹配的会话读取当前文件。恢复前可以对比版本，只有点击保存后才会上传。</string>
+    <string name="draft_open">在编辑器中打开</string>
+    <string name="draft_legacy">这份旧草稿缺少已验证的主机身份。请从原主机重新打开该文件，检查能否恢复。</string>
+    <string name="draft_legacy_review">这份旧草稿与原文件匹配，但未记录主机密钥。恢复前请核对目标主机。</string>
+    <string name="draft_orphan">原主机不可用，仍可另存本机副本。</string>
+    <string name="draft_action_failed">操作未完成，草稿可能已变化。请刷新列表后重试。</string>
+    <string name="draft_truncated">仅预览部分内容。另存的副本包含全文。</string>
+    <string name="draft_delete_confirm">永久删除 %1$s 的本机草稿？远程文件将保持不变。</string>
+    <string name="draft_export">另存本机副本</string>
+    <string name="draft_export_confirm">副本将以未加密的 UTF-8 纯文本保存。有权访问所选位置的应用可以读取副本。加密草稿仍保留在 MangoSSH 中。</string>
+    <string name="draft_exported">已另存本机副本</string>
+    <string name="draft_remove_damaged">删除无法读取的草稿</string>
+    <string name="draft_remove_damaged_detail">重试后仍无法读取当前文件 %1$s 对应的本机草稿。是否仅永久删除这份草稿？删除后无法恢复其中的文字。远程文件不会改变。</string>
+    <string name="draft_confirm_destination">核对当前目标</string>
+    <string name="draft_unverified_origin">无法验证这份旧草稿的原始主机。不同服务器也可能有内容相同的文件。请确认当前目标正确后再恢复。</string>
+    <string name="draft_current_destination">已认证账号：%1$s\n主机：%2$s\n端口：%3$d\n网络路径：%4$s\n文件：%5$s</string>
+    <string name="draft_restore_here">为此主机恢复草稿</string>
+</resources>

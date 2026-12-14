@@ -11,6 +11,7 @@ sealed interface RemoteFileMessage {
     data class Failure(val reason: RemoteFileFailure) : RemoteFileMessage
     data object LocalDocumentFailure : RemoteFileMessage
     data object LocalDocumentWriteFailure : RemoteFileMessage
+    data object UploadTooLarge : RemoteFileMessage
     data object TreeTooLarge : RemoteFileMessage
     data object TransferSessionClosed : RemoteFileMessage
     data object ResumeRestarted : RemoteFileMessage

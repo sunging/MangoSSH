@@ -5,12 +5,39 @@ folders share an action menu; long-press starts a selection. Copy and cut remain
 within the current connection. The task panel shows item outcomes after a partial
 failure, and started tasks continue when the browser closes.
 
-The single-row toolbar keeps Back and More visible. When space runs out, Tasks,
-Upload, then Home directory move into More; they return as the
-window widens. More also contains creation, selection and platform actions. The
-current path appears in the breadcrumb navigation. To refresh, scroll to the top
-and pull down; this also works for short listings, empty folders and failed
-listings. A failed listing additionally offers Retry.
+The single-row toolbar keeps Back and More visible. As space runs out,
+**Filter and sort**, **Tasks**, **Upload**, then **Home directory** move into
+**More**. This menu also contains creation, selection and platform actions.
+The breadcrumb shows the current path. Pull down at the top to refresh, even
+in an empty folder or after a failed listing. A failed listing also offers
+**Retry**.
+
+## Filtering and sorting a directory
+
+Open **Filter and sort**, combine any of the following criteria and tap
+**Apply**. Filtering runs on the device and covers only the entries already
+loaded for this directory. A partial listing can contain up to 5,000 entries.
+A search with no matches in that listing can miss files on the server.
+
+- **Name contains** ignores case and matches part of the filename.
+- **Type** distinguishes files, folders, symbolic links and other entries.
+- **Size** uses ranges in MiB. **Last modified** offers the last 24 hours,
+  7 days, 30 days or older files. Choose **Not reported** to find entries
+  missing that information.
+
+Sort by name, type, size or modification time. Name sorting keeps folders
+first. Missing sizes and dates sort last in either direction. **Select all**
+selects only matching loaded entries. Changing a filter drops hidden items
+from the selection. Refreshing keeps these settings for the current directory.
+Changing directories resets them. Choose **Clear filters and reset sorting**
+to return to the default view.
+
+## Uploads and downloads
+
+Uploads have a 1 GiB limit per file. When the file provider reports a size,
+MangoSSH checks it before opening the file or reserving the remote target.
+The folder scan checks all known file sizes before creating any destination
+directories. Unknown or inaccurate sizes are checked again as the bytes arrive.
 
 Folder uploads and downloads first preview the whole folder, including the
 destination, file count, subfolder count and total size. The preview also lets
@@ -59,6 +86,28 @@ picker that the app can launch is selected. An already selected platform picker
 remains preferred, and the existing dialog is the fallback when no platform picker
 is available. The system-wide default is not changed, and saved files are not
 renamed after selection.
+
+## Recovering an interrupted transfer
+
+Open the transfer sheet from the Hosts page. The speed and remaining time
+estimate cover copying. Verification and the final write may still be pending
+at 100%. During the final write, pause and cancel are unavailable.
+
+A dropped connection can leave a task paused. Reconnect with the original
+host profile, address, port, account, route and jump chain. The verified
+server key must also match. For Quick Connect, return to the same node and
+account. Reconnecting alone does not restart the transfer.
+
+| Action | What happens |
+| --- | --- |
+| **Resume** for a file | MangoSSH checks the source and temporary file, then continues from the confirmed offset. |
+| **Resume** for a folder | MangoSSH rechecks the source, keeps completed files and restarts the unfinished file. |
+| **Restart from the beginning** | A paused task starts over if the source lacked size or modification time and the saved offset cannot be trusted. |
+| **Retry** | A failed or cancelled task starts a new copy. Inspect the destination first if the final write failed or was interrupted. |
+
+If the local document is unavailable, select the file or folder again to
+start a new transfer. For unsaved changes in the text editor, see
+[Local drafts](usage.md#local-drafts).
 
 ## Platform and access policy
 

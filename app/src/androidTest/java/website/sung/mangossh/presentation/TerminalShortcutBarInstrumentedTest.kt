@@ -90,7 +90,7 @@ class TerminalShortcutBarInstrumentedTest {
     @Test
     fun defaultKeyboardFitsSixColumnsWithoutHolesAndPasteHasNoText() {
         mount()
-        bar().assertHeightIsEqualTo(102.dp)
+        assertBarHeight(rows = 2)
         val top = listOf("paste", "modifier-ctrl", "modifier-alt", "up", "modifier-shift", "page-up")
         val bottom = listOf("escape", "tab", "left", "down", "right", "page-down")
         for (width in listOf(320.dp, 360.dp, 412.dp, 448.dp)) {
@@ -124,7 +124,7 @@ class TerminalShortcutBarInstrumentedTest {
         mount()
         val ids = listOf("paste", "page-up", "ctrl-z", "escape", "page-down", "slash")
         composeRule.runOnIdle { singleRow = true }
-        bar().assertHeightIsEqualTo(52.dp)
+        assertBarHeight(rows = 1)
         val tops = ids.map { button(it).getUnclippedBoundsInRoot().top.value }
         tops.forEach { assertEquals(tops.first(), it, 0.5f) }
         val lefts = ids.map { button(it).getUnclippedBoundsInRoot().left }
@@ -133,7 +133,7 @@ class TerminalShortcutBarInstrumentedTest {
         composeRule.runOnIdle { assertEquals(listOf("default-slash"), actions) }
 
         composeRule.runOnIdle { singleRow = false }
-        bar().assertHeightIsEqualTo(102.dp)
+        assertBarHeight(rows = 2)
         assertTrue(button("paste").getUnclippedBoundsInRoot().bottom < button("escape").getUnclippedBoundsInRoot().top)
     }
 
@@ -169,6 +169,7 @@ class TerminalShortcutBarInstrumentedTest {
         assertEquals(button("up").fetchSemanticsNode().boundsInRoot.center.x, button("down").fetchSemanticsNode().boundsInRoot.center.x, 1f)
         for (dimensions in listOf(DpSize(640.dp, 320.dp), DpSize(800.dp, 600.dp), DpSize(320.dp, 240.dp))) {
             composeRule.runOnIdle { size = dimensions; fontScale = 2f; locale = "zh-CN" }
+            assertBarHeight(rows = 2)
             button("page-down").performScrollTo().assertIsDisplayed()
             val up = button("up").fetchSemanticsNode().boundsInRoot
             val down = button("down").fetchSemanticsNode().boundsInRoot
@@ -177,6 +178,7 @@ class TerminalShortcutBarInstrumentedTest {
             button("slash").performScrollTo().assertIsDisplayed()
         }
         composeRule.runOnIdle { config = config.copy(rowCount = 1) }
+        assertBarHeight(rows = 1)
         button("slash").performScrollTo().assertIsDisplayed()
         composeRule.runOnIdle { config = config.copy(items = emptyList()) }
         bar().assertDoesNotExist()
@@ -334,6 +336,11 @@ class TerminalShortcutBarInstrumentedTest {
     )
 
     private fun freezeClock() { composeRule.mainClock.autoAdvance = false }
+    private fun assertBarHeight(rows: Int) {
+        val node = bar().fetchSemanticsNode()
+        assertEquals(node.layoutInfo.density.expectedShortcutHeightPx(rows), node.size.height)
+    }
+
     private fun bar() = composeRule.onNodeWithTag("terminal_shortcut_bar")
     private fun button(id: String) = composeRule.onNodeWithTag("terminal_shortcut_button_default-$id")
     private fun backgroundOf(id: String) = button(id).captureToImage().toPixelMap().let { it[it.width / 2, it.height / 5] }

@@ -15,9 +15,29 @@ import website.sung.mangossh.domain.UpdatePreferences
 @RunWith(AndroidJUnit4::class)
 class UpdatePreferencesStoreInstrumentedTest {
     @Test
-    fun defaultsEnableAutomaticChecksWithNoPriorCheckOrDismissal() {
+    fun defaultsDisableAutomaticChecksWithNoPriorCheckOrDismissal() {
         withTestPreferences { context, _ ->
             assertEquals(UpdatePreferences(), UpdatePreferencesStore(context).current())
+        }
+    }
+
+    @Test
+    fun manualChecksDoNotOptInAndExplicitOptInSurvivesRecreation() {
+        withTestPreferences { context, _ ->
+            val store = UpdatePreferencesStore(context)
+            assertFalse(store.current().automaticCheckEnabled)
+            store.recordCheck(1L)
+            assertFalse(UpdatePreferencesStore(context).current().automaticCheckEnabled)
+            store.setAutomaticCheckEnabled(true)
+            assertTrue(UpdatePreferencesStore(context).current().automaticCheckEnabled)
+        }
+    }
+
+    @Test
+    fun invalidOptInDoesNotEnableNetworkAccess() {
+        withTestPreferences { context, preferences ->
+            preferences.edit().putString("automatic_check_enabled", "invalid").apply()
+            assertFalse(UpdatePreferencesStore(context).current().automaticCheckEnabled)
         }
     }
 

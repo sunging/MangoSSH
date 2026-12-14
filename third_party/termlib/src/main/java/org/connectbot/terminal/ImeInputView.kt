@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// Modified by MangoSSH in 2026 to recover a dropped IME request during window replacement.
 package org.connectbot.terminal
 
 import android.content.Context
@@ -72,6 +73,7 @@ internal class ImeInputView(
         }
     },
     private val onHideKeyboard: (View) -> Unit = { SoftwareKeyboardControllerCompat(it).hide() },
+    initialShowIme: Boolean = false,
 ) : View(context) {
 
     init {
@@ -95,30 +97,62 @@ internal class ImeInputView(
             field = value
             if (!value) hideIme()
         }
-    private var pendingShow = false
+    private var pendingShow = initialShowIme
     private var restoreOnWindowFocus = false
     private var lastImeVisible = false
+
+    // During rotation the system may finish hiding the old window after accepting a show
+    // request from its replacement. Never refocus here. The first visible frame, dismissal,
+    // detachment or any focus transfer retires the request permanently.
+    private val retryUnconfirmedShow = Runnable {
+        if (imeAllowed && !lastImeVisible && isAttachedToWindow && hasWindowFocus() && hasFocus()) {
+            onShowKeyboard(this)
+        }
+    }
     private val showRequest = Runnable {
         if (imeAllowed && pendingShow && isAttachedToWindow && hasWindowFocus() && hasFocus()) {
             pendingShow = false
+            removeCallbacks(retryUnconfirmedShow)
+            if (!lastImeVisible) postDelayed(retryUnconfirmedShow, IME_CONFIRMATION_DELAY_MILLIS)
             onShowKeyboard(this)
         }
     }
 
     internal fun observeImeVisibility(visible: Boolean) {
+        if (visible) removeCallbacks(retryUnconfirmedShow)
         if (hasWindowFocus()) lastImeVisible = visible
+    }
+
+    override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_DOWN) {
+            cancelPendingShow()
+        }
+        return super.onKeyPreIme(keyCode, event)
+    }
+
+    private fun cancelPendingShow() {
+        pendingShow = false
+        restoreOnWindowFocus = false
+        removeCallbacks(showRequest)
+        removeCallbacks(retryUnconfirmedShow)
     }
 
     /** An explicit request also works when this editor already has focus. */
     fun showIme() {
         if (!imeAllowed) return
+        removeCallbacks(retryUnconfirmedShow)
         pendingShow = true
         dispatchShowRequest()
     }
 
     private fun dispatchShowRequest() {
         removeCallbacks(showRequest)
-        if (pendingShow && isAttachedToWindow && width > 0 && height > 0 && hasWindowFocus() && requestFocus()) post(showRequest)
+        if (!pendingShow || !imeAllowed || !isAttachedToWindow) return
+        // Android picks the editor as the replacement window gains focus. Waiting until the
+        // window is already focused may make it hide the IME before discovering this view.
+        // Request local focus during attachment/layout, but only show on a focused window.
+        if (!hasFocus() && !requestFocus()) return
+        if (width > 0 && height > 0 && hasWindowFocus()) post(showRequest)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -135,9 +169,7 @@ internal class ImeInputView(
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         if (!gainFocus) {
             // A different editor now owns input; never reclaim it on window return.
-            pendingShow = false
-            restoreOnWindowFocus = false
-            removeCallbacks(showRequest)
+            cancelPendingShow()
         }
     }
 
@@ -146,6 +178,7 @@ internal class ImeInputView(
         if (!hasWindowFocus) {
             restoreOnWindowFocus = hasFocus() && lastImeVisible && imeAllowed
             removeCallbacks(showRequest)
+            removeCallbacks(retryUnconfirmedShow)
         } else {
             if (restoreOnWindowFocus && hasFocus() && imeAllowed) pendingShow = true
             restoreOnWindowFocus = false
@@ -157,9 +190,7 @@ internal class ImeInputView(
      * Hide the IME.
      */
     fun hideIme() {
-        pendingShow = false
-        restoreOnWindowFocus = false
-        removeCallbacks(showRequest)
+        cancelPendingShow()
         if (isAttachedToWindow && hasFocus()) onHideKeyboard(this)
     }
 
@@ -824,6 +855,8 @@ internal class ImeInputView(
     }
 
     companion object {
+        // Give the platform time to settle the old window and an in-flight IME animation.
+        internal const val IME_CONFIRMATION_DELAY_MILLIS = 1_500L
         /** Upper bound on [InputConnection.deleteSurroundingText]'s `leftLength`. */
         private const val MAX_DELETE_SURROUNDING = 4096
         private const val MAX_EDITABLE_CONTEXT = 1024

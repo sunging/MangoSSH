@@ -8,7 +8,7 @@ import website.sung.mangossh.domain.AppRelease
 data class UpdateUiState(
     /** False when a store owns updates for this install; the whole section is hidden. */
     val supported: Boolean = false,
-    val automaticCheckEnabled: Boolean = true,
+    val automaticCheckEnabled: Boolean = false,
     val installedVersion: String = "",
     val phase: UpdatePhase = UpdatePhase.Idle,
 ) {

@@ -1,12 +1,16 @@
 package website.sung.mangossh.presentation.settings
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 import website.sung.mangossh.domain.AuthenticationMethod
 import website.sung.mangossh.domain.ConnectionProfile
 import website.sung.mangossh.domain.ConnectionProtocol
 import website.sung.mangossh.domain.ConnectionRoute
+import website.sung.mangossh.session.QuickConnectIdentity
+import website.sung.mangossh.session.TransferHostIdentity
 import website.sung.mangossh.session.tsnet.TsnetDevice
 
 class TsnetQuickConnectTest {
@@ -80,6 +84,32 @@ class TsnetQuickConnectTest {
             val profile = tsnetQuickConnectProfile(lab, "test", ConnectionProtocol.SSH, method, "authentication")
             assertEquals(if (method == AuthenticationMethod.AUTOMATIC) "authentication" else null, profile.authenticationId)
         }
+    }
+
+    @Test fun temporaryProfileFollowsPeerAndAccountWithoutDependingOnASavedCredential() {
+        fun quick(device: TsnetDevice = lab, user: String = "user", control: String = "") =
+            tsnetQuickConnectProfile(device, user, ConnectionProtocol.SSH, AuthenticationMethod.AUTOMATIC,
+                controlUrl = control).id
+        val first = quick()
+        assertEquals(first, quick(user = " user "))
+        assertNotEquals(first, quick(lab.copy(id = "other")))
+        assertNotEquals(first, quick(user = "other"))
+        assertNotEquals(first, quick(control = "https://other.invalid"))
+        assertNotEquals(quick(lab.copy(id = "")), quick(lab.copy(id = "")))
+    }
+
+    @Test fun temporaryDraftAlsoRequiresAnAuthenticatedMatchAndDoesNotChangeSavedHostIds() {
+        val key = java.util.UUID.randomUUID().toString()
+        val id = QuickConnectIdentity.profile("", lab.id, lab.connectHost, "user")
+        val host = TransferHostIdentity(id, lab.connectHost, 22, "user", ConnectionRoute.TSNET, emptyList(), key)
+        val owner = QuickConnectIdentity.draftOwner(id, host)
+        assertEquals(owner, QuickConnectIdentity.draftOwner(id, host.copy()))
+        listOf(host.copy(hostKey = java.util.UUID.randomUUID().toString()), host.copy(username = "second"),
+            host.copy(port = 2222), host.copy(hostname = "other.invalid"), host.copy(jumpProfileIds = listOf("jump")))
+            .forEach { assertNotEquals(owner, QuickConnectIdentity.draftOwner(id, it)) }
+        assertTrue(runCatching { QuickConnectIdentity.draftOwner(id, null) }.isFailure)
+        assertTrue(runCatching { QuickConnectIdentity.draftOwner(id, host.copy(profileId = "other")) }.isFailure)
+        assertEquals("saved", QuickConnectIdentity.draftOwner("saved", null))
     }
 
     private fun profile(id: String, hostname: String, route: ConnectionRoute, username: String) =

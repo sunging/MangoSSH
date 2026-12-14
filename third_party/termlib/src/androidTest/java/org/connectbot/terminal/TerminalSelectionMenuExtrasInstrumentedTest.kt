@@ -38,6 +38,8 @@ class TerminalSelectionMenuExtrasInstrumentedTest {
     private lateinit var selectionController: SelectionController
     private var extraClicks = 0
     private var withExtras by mutableStateOf(true)
+    private var pasteClicks = 0
+    private var withPasteHandler by mutableStateOf(false)
 
     @Test
     fun extraItemAppearsAfterADividerAndDismissClosesTheMenuAndClearsSelection() {
@@ -68,7 +70,29 @@ class TerminalSelectionMenuExtrasInstrumentedTest {
         composeRule.onNodeWithText(copyLabel()).assertExists()
     }
 
-    private fun openSelectionMenu() {
+    @Test
+    fun toolbarShowsPasteOnlyWhenHostHandlesPaste() {
+        mountTerminal()
+        startAndFinishSelection()
+
+        val pasteLabel = InstrumentationRegistry.getInstrumentation().targetContext
+            .getString(R.string.terminal_selection_paste)
+        composeRule.onNodeWithText(pasteLabel).assertDoesNotExist()
+
+        withPasteHandler = true
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(pasteLabel).assertExists()
+        composeRule.onNodeWithText(pasteLabel).performClick()
+
+        composeRule.runOnIdle {
+            assertEquals("Paste action must fire onClick", 1, pasteClicks)
+            assertEquals("Paste must clear the selection", false, selectionController.isSelectionActive)
+        }
+        composeRule.onNodeWithText(pasteLabel).assertDoesNotExist()
+    }
+
+    private fun startAndFinishSelection() {
         composeRule.runOnIdle {
             selectionController.startSelection(SelectionMode.CHARACTER)
             // The Copy/overflow buttons only render once the gesture that started the
@@ -77,6 +101,10 @@ class TerminalSelectionMenuExtrasInstrumentedTest {
             selectionController.finishSelection()
         }
         composeRule.waitForIdle()
+    }
+
+    private fun openSelectionMenu() {
+        startAndFinishSelection()
         val moreOptionsDescription = InstrumentationRegistry.getInstrumentation().targetContext
             .getString(R.string.terminal_selection_more_options_description)
         composeRule.onNodeWithContentDescription(moreOptionsDescription).performClick()
@@ -100,6 +128,11 @@ class TerminalSelectionMenuExtrasInstrumentedTest {
                 modifier = Modifier.testTag(TERMINAL_TAG),
                 forceAccessibilityEnabled = false,
                 onSelectionControllerAvailable = { selectionController = it },
+                onPasteRequest = if (withPasteHandler) {
+                    { pasteClicks += 1 }
+                } else {
+                    null
+                },
                 selectionMenuExtras = if (withExtras) {
                     { dismiss ->
                         DropdownMenuItem(

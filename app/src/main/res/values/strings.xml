@@ -84,7 +84,7 @@
     <string name="remote_file_not_a_file">That remote path is a directory, not a file.</string>
     <string name="remote_file_too_large">The selected file exceeds the transfer size limit.</string>
     <string name="remote_file_io_failure">The remote file operation failed.</string>
-    <string name="remote_file_directory_truncated" tools:ignore="PluralsCandidate">Only the first %1$d entries of this directory are shown.</string>
+    <string name="remote_file_directory_truncated" tools:ignore="PluralsCandidate">Partial directory. Filtering, sorting and selection only cover the first %1$d entries.</string>
     <string name="remote_file_local_document_failure">The selected local file or folder could not be opened.</string>
     <string name="remote_file_local_document_write_failure">Cannot open the selected location for writing. Retry and choose Save as, then select Internal storage → Download or another writable folder.</string>
     <string name="remote_file_resume_restarted">This destination cannot be appended to, so the transfer restarted from the beginning.</string>
@@ -254,7 +254,6 @@
     <string name="port_forward_title">%1$s · %2$s</string>
     <string name="preview_full_size">Full size %1$s</string>
     <string name="message_port_forward_incomplete">Port-forward configuration is incomplete.</string>
-    <string name="port_forward_mosh_companion_disconnected">The SSH connection carrying this Mosh port forward disconnected. Start the forward again to reconnect.</string>
     <string name="message_snippet_required">Snippet name and contents cannot be empty.</string>
     <string name="message_key_generated">Generated %1$s.</string>
     <string name="message_key_imported">Imported %1$s.</string>
@@ -337,7 +336,7 @@
     <string name="common_start">Start</string>
     <string name="common_stop">Stop</string>
     <string name="common_submit">Submit</string>
-    <string name="ui_a_snippet_selected_in_the_host_editor_is_sent_automatically_when_the_she">A snippet selected in the host editor is sent automatically when the shell opens.</string>
+    <string name="settings_snippets_help">Choose Insert snippet from Terminal actions to preview and insert a snippet without adding a newline. To send one automatically when the shell opens, select it in the host editor.</string>
     <string name="ui_a_socks5_proxy_does_not_need_a_destination_host_or_port">A SOCKS5 proxy does not need a destination host or port.</string>
     <string name="ui_active_sessions">Active sessions</string>
     <string name="ui_add_an_ssh_mosh_or_tailnet_host_profile_keys_are_managed_and_shared_sepa">Add an SSH, Mosh, or Tailnet host profile. Keys are managed and shared separately once the secure vault is available.</string>
@@ -345,7 +344,7 @@
     <string name="ui_app_lock_sync_and_tailnet">Appearance, terminal, security, and more</string>
     <string name="ui_app_pin_is_enabled_unlocking_is_required_when_returning_to_the_foregroun">App PIN is enabled. Unlocking is required when returning to the foreground; the local vault remains encrypted by Android Keystore.</string>
     <string name="ui_app_protection">App protection</string>
-    <string name="ui_append_newline_automatically">Append newline automatically</string>
+    <string name="ui_append_newline_automatically">Append a newline on startup</string>
     <string name="ui_authenticating">Authenticating</string>
     <string name="ui_authentication">Authentication</string>
     <string name="ui_back_to_hosts">Back to hosts</string>
@@ -432,7 +431,7 @@
     <string name="ui_paused">Paused</string>
     <string name="ui_port">Port</string>
     <string name="ui_port_forwarding">Port forwarding</string>
-    <string name="ui_post_connect_snippets">Post-connect snippets</string>
+    <string name="settings_snippets_header">Saved commands and scripts</string>
     <string name="ui_previous_fingerprint">Previous fingerprint: </string>
     <string name="ui_private_key_passphrase_optional">Private-key passphrase (optional)</string>
     <string name="ui_protocol">Protocol</string>
@@ -475,7 +474,7 @@
     <string name="ui_starting">Starting</string>
     <string name="ui_starting_opens_a_connection_dedicated_to_this_forward_so_no_terminal_is">Starting opens a connection dedicated to this forward, so no terminal is needed first.</string>
     <string name="ui_tailnet_routing_reaches_the_target_through_the_device_s_enabled_tailscal">Tailnet routing reaches the target through the device\'s enabled Tailscale VPN; authentication uses Tailscale SSH.</string>
-    <string name="ui_the_host_and_its_port_forwarding_rules_will_be_permanently_removed_this">The host and its port-forwarding rules will be permanently removed. This cannot be undone.</string>
+    <string name="ui_the_host_and_its_port_forwarding_rules_will_be_permanently_removed_this">The host and its port-forwarding rules will be permanently removed. Local drafts stay encrypted on this device until you delete them or newer drafts replace them.</string>
     <string name="ui_the_pin_is_stored_only_on_this_device_as_a_salted_verifier_and_cannot_be">The PIN is stored only on this device as a salted verifier and cannot be recovered.</string>
     <string name="ui_the_saved_server_key_differs_from_this_connection_continue_only_after_co">The saved server key differs from this connection. Continue only after confirming the server was rebuilt or its key was replaced.</string>
     <string name="ui_this_directory_is_empty">This directory is empty.</string>
@@ -484,7 +483,6 @@
     <string name="ui_this_port_forwarding_rule_will_be_permanently_removed_this_cannot_be_und">This port-forwarding rule will be permanently removed. This cannot be undone.</string>
     <string name="ui_this_private_key_also_requires_its_passphrase">This private key also requires its passphrase.</string>
     <string name="ui_this_snippet_will_be_permanently_removed_and_linked_host_profiles_will_s">This snippet will be permanently removed and linked host profiles will stop running it automatically. This cannot be undone.</string>
-    <string name="ui_transferring">Transferring</string>
     <string name="ui_trust_and_connect">Trust and connect</string>
     <string name="ui_type">Type</string>
     <string name="ui_upload_file">Upload file</string>
@@ -512,7 +510,7 @@
     <string name="settings_category_backup_title">Backup &amp; sync</string>
     <string name="settings_category_backup_summary">Encrypted export, import, and WebDAV</string>
     <string name="settings_category_snippets_title">Snippets</string>
-    <string name="settings_category_snippets_summary">Post-connect commands</string>
+    <string name="settings_category_snippets_summary">Insert commands manually or send them on startup</string>
     <string name="settings_category_tsnet_title">Embedded Tailscale</string>
     <string name="settings_category_tsnet_summary">Userspace tsnet node enrollment</string>
     <string name="settings_category_connection_title">Connection</string>
@@ -549,9 +547,16 @@
     <string name="settings_terminal_auto_detect_urls_summary">Scans visible text for plain-text URLs so they can be tapped, in addition to explicit terminal hyperlinks.</string>
     <string name="settings_terminal_keep_screen_on_title">Keep screen on</string>
     <string name="settings_terminal_keep_screen_on_summary">Prevents the screen from sleeping while a terminal is open.</string>
+    <string name="settings_terminal_start_in_immersive_title">Start in immersive mode</string>
+    <string name="settings_terminal_start_in_immersive_summary">Hides the system bars, title bar, and shortcut bar when opening a terminal. Tap the top-right button to exit anytime.</string>
     <string name="settings_terminal_pinch_zoom_title">Maximum pinch zoom</string>
     <string name="settings_terminal_pinch_zoom_summary">Largest magnification allowed when pinch-zooming a terminal.</string>
     <string name="settings_terminal_pinch_zoom_value">%1$sx</string>
+    <string name="settings_shortcuts_bar_visibility_title">Shortcut bar visibility</string>
+    <string name="settings_shortcuts_bar_visibility_summary">Controls whether the shortcut bar starts visible. Long-press the top-right button or use the terminal selection menu to toggle it during a session.</string>
+    <string name="settings_shortcuts_bar_visibility_show">Always show</string>
+    <string name="settings_shortcuts_bar_visibility_hide_with_physical_keyboard">Hide with physical keyboard</string>
+    <string name="settings_shortcuts_bar_visibility_hide">Always hide</string>
     <string name="settings_shortcuts_input_modes_title">Key behavior</string>
     <string name="settings_shortcuts_right_alt_title">Right Alt key</string>
     <string name="settings_shortcuts_right_alt_summary">How the right Alt (AltGr) key behaves.</string>
@@ -563,6 +568,8 @@
     <string name="settings_shortcuts_del_key_backspace">Ctrl+H (0x08)</string>
     <string name="settings_shortcuts_ctrl_enter_line_feed_title">Ctrl+Enter sends a newline</string>
     <string name="settings_shortcuts_ctrl_enter_line_feed_summary">Sends Ctrl+J, which inserts a line break in Claude Code and Codex and still runs commands in a shell. Off sends Ctrl+Enter as the program requests.</string>
+    <string name="settings_shortcuts_volume_zoom_title">Volume keys adjust text size</string>
+    <string name="settings_shortcuts_volume_zoom_summary">In a terminal, Volume Up enlarges and Volume Down shrinks text for that session. Ctrl+Alt+= / - / 0 and Ctrl+mouse wheel always work.</string>
     <string name="settings_applies_to_new_connections">Applies to connections opened after this change; connections already open are unaffected.</string>
     <string name="settings_connection_keepalive_title">SSH keepalive</string>
     <string name="settings_connection_keepalive_summary">How often an idle SSH transport sends a keepalive packet to stay visible to routers and firewalls.</string>
@@ -715,9 +722,15 @@
     <string name="diagnostics_route_note">The route is configured, not a measurement of the actual system VPN path. Native Mosh packet timing is unavailable.</string>
     <string name="diagnostics_route">Configured route: %1$s</string>
     <string name="diagnostics_phase">Current or final connection stage: %1$s</string>
-    <string name="diagnostics_sent">Last SSH send (seconds ago): %1$s</string>
-    <string name="diagnostics_received">Last SSH receive (seconds ago): %1$s</string>
-    <string name="diagnostics_confirmed">Last acknowledged SSH probe (seconds ago): %1$s</string>
+    <string name="diagnostics_sent">Last SSH send: %1$s</string>
+    <string name="diagnostics_received">Last SSH receive: %1$s</string>
+    <string name="diagnostics_confirmed">Last acknowledged SSH probe: %1$s</string>
+    <plurals name="diagnostics_age_seconds">
+        <item quantity="one">%1$d second ago</item>
+        <item quantity="other">%1$d seconds ago</item>
+    </plurals>
+    <string name="diagnostics_age_minutes_seconds">%1$dm %2$ds ago</string>
+    <string name="diagnostics_age_hours_minutes">%1$dh %2$dm ago</string>
     <string name="diagnostics_mosh">Mosh running: %1$s</string>
     <string name="diagnostics_companion">SSH companion: %1$s</string>
     <string name="diagnostics_network">Network: %1$s</string>
@@ -792,7 +805,7 @@
     <string name="editor_draft_show_changes">Show changes</string>
     <string name="editor_drafts_cleared">Editor drafts cleared</string>
     <string name="settings_editor_drafts_title">Editor drafts</string>
-    <string name="settings_editor_drafts_detail">Unsaved remote file edits are stored encrypted on this device and never included in backups.</string>
+    <string name="settings_editor_drafts_detail">Drafts stay encrypted on this device after host removal and are excluded from backups. A copy you save from Local drafts is unencrypted.</string>
     <string name="settings_editor_drafts_clear">Clear editor drafts</string>
     <string name="settings_editor_drafts_confirm">Delete all unsaved editor drafts on this device?</string>
     <string name="transfer_preview_title">Transfer preview</string>
@@ -876,7 +889,7 @@
     <string name="transfer_commit_failed">Final commit failed. The destination may be incomplete. Retry to confirm the destination again.</string>
     <string name="transfer_space_failed">Insufficient staging space. Additional bytes required: %1$d. Clear finished transfers or free storage.</string>
     <string name="transfer_verifying">Verifying…</string>
-    <string name="transfer_committing">Committing… Pause and cancel are unavailable.</string>
+    <string name="transfer_committing">Writing to the destination… Pause and cancel are unavailable.</string>
     <string name="transfer_counts">Transferred %1$d/%2$d · Skipped %3$d · Failed %4$d</string>
     <string name="vault_write_failed">Could not save. Your changes have been kept for retry.</string>
     <string name="vault_invalid">The configuration is invalid. Check the selected keys, hosts and jump chain.</string>
@@ -1038,4 +1051,10 @@
     <string name="port_forward_dynamic_public_bind_warning">Listening outside localhost exposes an unauthenticated SOCKS5 proxy on that interface.</string>
     <string name="port_forward_auth_notification_title">Port forward waiting for approval</string>
     <string name="port_forward_auth_notification_text">Open MangoSSH to confirm reconnecting a protected port forward.</string>
+    <string name="tsnet_approval_pending">This device is still waiting for approval. Check Embedded Tailscale in Settings and retry after approval.</string>
+    <string name="tsnet_start_timeout">Embedded Tailscale did not become ready in time. Check its status in Settings and retry.</string>
+    <string name="remote_upload_too_large">Each file must be 1 GiB or smaller. Choose a smaller file or remove oversized files from the folder.</string>
+    <string name="remote_stream_limit">All streaming slots are in use. Close a stream in the player and try again.</string>
+    <string name="editor_draft_unreadable">Could not check for a local draft. This file is read-only until the check succeeds.</string>
+    <string name="quick_connect_recovery">Use Quick Connect with the same device and account. Reopen the file to recover its draft or resume the paused transfer in Transfers.</string>
 </resources>

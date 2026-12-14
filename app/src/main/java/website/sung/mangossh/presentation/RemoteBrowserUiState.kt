@@ -39,7 +39,12 @@ data class RemoteBrowserUiState(
     val selectedPaths: Set<String> = emptySet(),
     val clipboard: website.sung.mangossh.session.RemoteClipboard? = null,
     val platform: website.sung.mangossh.session.RemotePlatform = website.sung.mangossh.session.RemotePlatform.AUTO,
-)
+    val listingView: RemoteListingView? = null,
+    internal val listingId: RemoteListingId = RemoteListingId(),
+) {
+    /** The subset on which both list rendering and bulk selection operate. */
+    val visibleEntries: List<RemoteFileEntry> get() = listingView?.entries ?: entries
+}
 
 /**
  * Progress of preparing [path] for another app: a whole-file download into the

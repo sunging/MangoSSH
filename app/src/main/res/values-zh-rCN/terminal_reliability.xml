@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="terminal_link_target">链接目标地址</string>
+    <string name="terminal_link_copy">复制链接</string>
+    <string name="terminal_link_open_failed">无法打开此链接，仍可复制地址。</string>
+</resources>
