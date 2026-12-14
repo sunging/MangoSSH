@@ -1,0 +1,9 @@
+Search terminal history, switch between recent sessions, and preview saved snippets before inserting them.
+
+Start terminals in immersive mode and zoom with the keyboard, Ctrl + mouse wheel, or optional volume keys.
+
+Favorite hosts and choose shortcut bar presets per host or session.
+
+Recover encrypted local drafts, filter SFTP files, and see transfer speeds.
+
+Save and restart port forwards in one step. Improved reconnection and backup reliability.

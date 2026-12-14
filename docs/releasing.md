@@ -86,7 +86,7 @@ permissions. The workflow uses the built-in `GITHUB_TOKEN`.
   READMEs. Check that image paths, ordering and alt text match each locale.
 
 Validate the current version and localized notes in PowerShell. To validate
-a proposed tag as well, append `-PreleaseTag=v0.11.0` when `version.txt`
+a proposed tag as well, append `"-PreleaseTag=v0.11.0"` when `version.txt`
 contains `0.11.0`.
 
 ```powershell
