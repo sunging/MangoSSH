@@ -2,7 +2,7 @@
 
 ## Version numbers
 
-`version.txt` is the only application-version source. It contains stable SemVer
+`version.txt` sets the application version. It contains stable SemVer
 without a leading `v`, while Git tags and GitHub Releases use `v<version>`.
 Gradle derives both Android values from that file:
 
@@ -11,6 +11,7 @@ versionName = MAJOR.MINOR.PATCH
 versionCode = MAJOR * 1,000,000 + MINOR * 1,000 + PATCH
 ```
 
+Gradle checks that `version-code.txt` contains the derived decimal code.
 For example, `0.0.1` maps to version code `1`, `0.1.0` to `1000`, and
 `1.2.3` to `1002003`. Minor and patch components are limited to `0..999`, and
 the resulting code must fit Android's `2,100,000,000` limit. This deterministic
@@ -55,27 +56,59 @@ commits do not request an application release by themselves.
 The release flow is:
 
 1. Release Please creates or updates a release PR against `main`.
-2. Review the proposed version and generated changelog. Add non-empty localized
-   store notes named after the derived version code, for example:
-   `fastlane/metadata/android/en-US/changelogs/1000.txt` and
-   `fastlane/metadata/android/zh-CN/changelogs/1000.txt` for version `0.1.0`.
-3. Approve the automated PR's Actions run when GitHub requests it, and merge
+2. Review the proposed version and changelog. Update `version-code.txt` to
+   match the derived code and check the localized metadata below.
+3. Approve the automated PR's Actions run when GitHub requests it and merge
    only after Android CI passes.
 4. The merge creates the version tag and a draft GitHub Release. The same
-   workflow rebuilds native assets, tests, signs, verifies 16 KiB alignment,
-   attaches the versioned APK/AAB and checksums, and then publishes the draft.
+   workflow rebuilds native components, runs tests and lint, and checks the
+   unsigned packages and 16 KiB alignment. A separate job signs and verifies
+   both APKs and the GitHub AAB, uploads them with `SHA256SUMS` and publishes
+   the draft.
 
 The repository must allow GitHub Actions to create pull requests and grant the
-release workflow its declared `contents`, `issues`, and `pull-requests` write
-permissions. The workflow uses only the built-in `GITHUB_TOKEN`; no PAT or
-GitHub App credential is required. A manual run validates signing and uploads
-an Actions artifact, but never creates a tag or publishes a GitHub Release.
+release workflow its declared `contents`, `issues` and `pull-requests` write
+permissions. The workflow uses the built-in `GITHUB_TOKEN`.
 
-Validate the current version, localized notes, and an optional tag locally:
+### Store metadata and screenshots
 
-```text
-gradlew.bat :app:verifyReleaseVersion -PreleaseTag=v0.0.1
+- Check both `en-US` and `zh-CN` under `fastlane/metadata/android/`. Each
+  locale needs non-empty `changelogs/<versionCode>.txt` notes. For example,
+  version `0.11.0` uses `changelogs/11000.txt`. Keep `full_description.txt`
+  accurate for features shared by both distributions.
+- Review each locale’s `images/phoneScreenshots/` in order. The eight images
+  are `1-hosts.png`, `2-terminal.png`, `3-host-editor.png`, `4-files.png`,
+  `5-forwarding.png`, `6-snippets.png`, `7-drafts.png` and `8-resources.png`.
+- Use synthetic data throughout. Check the language, legibility, cropping
+  and status bar in every image. Exclude real accounts, host details,
+  credentials, fingerprints, notifications and private file or terminal text.
+- Preview the [English](../README.md) and [Simplified Chinese](../README.zh-CN.md)
+  READMEs. Check that image paths, ordering and alt text match each locale.
+
+Validate the current version and localized notes in PowerShell. To validate
+a proposed tag as well, append `-PreleaseTag=v0.11.0` when `version.txt`
+contains `0.11.0`.
+
+```powershell
+.\gradlew.bat :app:verifyReleaseVersion
 ```
+
+### Manual release runs
+
+Run [Android signed release](../.github/workflows/android-release.yml) on
+`main` using `workflow_dispatch`. A manual run skips Release Please and
+creates no tag. The optional `release_tag` determines whether it publishes.
+
+- **Leave the field empty** to build from `main` and validate production
+  signing. The signed files use `manual-<first 12 characters of the commit SHA>`
+  and stay in the `MangoSSH-signed-<full workflow SHA>` Actions artifact.
+  No GitHub Release is published.
+- **Enter an existing draft’s tag** only to rebuild and publish that release.
+  Verify the tag, commit and draft status before starting. The workflow
+  checks out the tagged app source and validates its version. After successful
+  verification and signing, it **overwrites same-named assets** with
+  `gh release upload --clobber` and **publishes the release** with
+  `gh release edit --draft=false`. The upload step does not check draft status.
 
 ## Continuous integration
 
@@ -85,8 +118,8 @@ Validation builds both unsigned release packages without signing secrets. On
 job signs those same-run artifacts using SDK tools, without checkout or Gradle
 execution.
 Configure that environment to admit only the named `main`/`develop` branches and
-hold the four Android signing secrets. PRs and manual runs never enter the
-signing job. The GitHub and F-Droid signed release APKs remain
+hold the four Android signing secrets. PRs and manual runs of Android CI skip
+this signing job. The GitHub and F-Droid signed release APKs remain
 `MangoSSH-ci-<commit>.apk` and `MangoSSH-ci-<commit>-fdroid.apk` in the
 `MangoSSH-release-test-<full commit SHA>` Actions artifact, retained for 14 days;
 missing signing secrets fail the job. See [CI isolation](ci-signing.md).
