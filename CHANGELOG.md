@@ -5,18 +5,16 @@
 
 ### Features
 
-* add terminal search, draft recovery and live forwarding controls ([449798a](https://github.com/sunging/MangoSSH/commit/449798ab3ed058f9abfbf0bbe3b3ce0eada41c02))
 * **browser:** filter loaded entries and scope selection to the displayed view ([f8d2b57](https://github.com/sunging/MangoSSH/commit/f8d2b57c390fce4db967808795f0c4ab46e0f35e))
 * **editor:** recover encrypted local drafts and guard delayed actions ([b1a116d](https://github.com/sunging/MangoSSH/commit/b1a116d5e5c9091706136cbd3d0e1c97ebef6d97))
 * **forwarding:** own listener transitions and support confirmed restarts ([9bbd111](https://github.com/sunging/MangoSSH/commit/9bbd11169a649c140ee46c23b144a795b84bed5a))
 * **hosts:** filter favorites and assign device-local shortcut presets ([6ee71bc](https://github.com/sunging/MangoSSH/commit/6ee71bcb07f242752eac9114d80e5e69475aadb2))
 * **shortcuts:** separate host defaults from session presets ([5023687](https://github.com/sunging/MangoSSH/commit/5023687638ea6513bd92cd2c1e318e2daed5b9b9))
-* **terminal:** add default immersive mode and shortcut bar visibility settings ([9454abf](https://github.com/sunging/MangoSSH/commit/9454abfe318e7e27c6ae7d58e2eb15ba7f1af2a2)), closes [#74](https://github.com/sunging/MangoSSH/issues/74)
-* **terminal:** add keyboard, mouse wheel and opt-in volume key zoom ([7bd9f9e](https://github.com/sunging/MangoSSH/commit/7bd9f9e5f830cf651f6bc531a5b079858bde18bb)), closes [#74](https://github.com/sunging/MangoSSH/issues/74)
+* **terminal:** add default immersive mode and shortcut bar visibility settings ([9454abf](https://github.com/sunging/MangoSSH/commit/9454abfe318e7e27c6ae7d58e2eb15ba7f1af2a2)), see [#74](https://github.com/sunging/MangoSSH/issues/74)
+* **terminal:** add keyboard, mouse wheel and opt-in volume key zoom ([7bd9f9e](https://github.com/sunging/MangoSSH/commit/7bd9f9e5f830cf651f6bc531a5b079858bde18bb))
 * **terminal:** polish long-press toolbar and chrome menus ([936a480](https://github.com/sunging/MangoSSH/commit/936a48021dd99472633823c09e07242c870fac59))
-* **terminal:** preview and insert saved snippets in live sessions ([ed609ec](https://github.com/sunging/MangoSSH/commit/ed609ec202fcc63e5120f8458e511cec236dea74)), closes [#77](https://github.com/sunging/MangoSSH/issues/77)
-* **terminal:** preview and insert saved snippets in SSH and Mosh sessions ([a75b43a](https://github.com/sunging/MangoSSH/commit/a75b43a5dd21d711bd52085f5c104eb44b2c3e23))
-* **terminal:** search scrollback, switch sessions and batch shortcut input ([7f2d955](https://github.com/sunging/MangoSSH/commit/7f2d9558cb1842ced0a36789d81e2a11ec930cf8))
+* **terminal:** preview and insert saved snippets in SSH and Mosh sessions ([ed609ec](https://github.com/sunging/MangoSSH/commit/ed609ec202fcc63e5120f8458e511cec236dea74)), see [#77](https://github.com/sunging/MangoSSH/issues/77) ([#78](https://github.com/sunging/MangoSSH/pull/78))
+* **terminal:** search scrollback, switch sessions and batch shortcut input ([7f2d955](https://github.com/sunging/MangoSSH/commit/7f2d9558cb1842ced0a36789d81e2a11ec930cf8)) ([#76](https://github.com/sunging/MangoSSH/pull/76))
 * **transfers:** report copy stages, throughput and safe restart choices ([78388bb](https://github.com/sunging/MangoSSH/commit/78388bb5db438c6468c2494b25bbc980a3eebb5a))
 
 
@@ -34,9 +32,8 @@
 * **hosts:** show a compact favorite star beside the host name ([c2ab233](https://github.com/sunging/MangoSSH/commit/c2ab23364c52fa1208e778f307e0adc769e56185))
 * **i18n:** use quantity-aware draft and terminal messages ([ec66bfe](https://github.com/sunging/MangoSSH/commit/ec66bfe8cc1099c7b4b579377c712e710cfa3b06))
 * **import:** keep the first jump match visible with the keyboard open ([7ae2c39](https://github.com/sunging/MangoSSH/commit/7ae2c393578ab080325bdc18bf62afbd27c5c429))
-* preserve session state, drafts and backups across interruptions ([38bd61c](https://github.com/sunging/MangoSSH/commit/38bd61c2ce70de9e3e980f1080773216f86405db))
 * **reconnect:** direct unsaved peers to explicit device selection ([6b2fcec](https://github.com/sunging/MangoSSH/commit/6b2fcec47623ff2595199e952be99f927b92508a))
-* **session:** tolerate concurrent removal during SSH teardown ([f63d880](https://github.com/sunging/MangoSSH/commit/f63d880212de046b1f4589962fc3849a460f8d1f))
+* **session:** prevent a crash during concurrent SSH shutdown ([f63d880](https://github.com/sunging/MangoSSH/commit/f63d880212de046b1f4589962fc3849a460f8d1f)) ([#75](https://github.com/sunging/MangoSSH/pull/75))
 * **settings:** add missing cbssh, Bouncy Castle, and libvterm notices ([a333b46](https://github.com/sunging/MangoSSH/commit/a333b46a9ff7e427957ab8017bb609c03d2d0c67))
 * **sftp:** distinguish a stopped channel from caller cancellation ([d0131e4](https://github.com/sunging/MangoSSH/commit/d0131e46e699f87ea3bfd04ebe300e15b0aa29a8))
 * **terminal:** align key input, anchor scrollback and confirm links ([85d301c](https://github.com/sunging/MangoSSH/commit/85d301c546690123e1e5f680c2c663d669815ed1))
@@ -45,7 +42,7 @@
 * **terminal:** handle mouse wheel scrolling without a drag ([a81bb0c](https://github.com/sunging/MangoSSH/commit/a81bb0c76623a2c0ac4e45b1da39f070be0f7ba8))
 * **terminal:** recover an unconfirmed keyboard request after rotation ([f2caf94](https://github.com/sunging/MangoSSH/commit/f2caf94ee09a307e8633b2a98aef13c827576997))
 * **terminal:** require a previous tap for word selection ([cd8bc67](https://github.com/sunging/MangoSSH/commit/cd8bc67d68598737c0b8268b6b59ecfd78adbf87))
-* **termlib:** discard interrupted pinch zoom previews ([cb11915](https://github.com/sunging/MangoSSH/commit/cb11915ff94df8b8195386766ea07baabf7b10ab)), closes [#74](https://github.com/sunging/MangoSSH/issues/74)
+* **termlib:** discard interrupted pinch zoom previews ([cb11915](https://github.com/sunging/MangoSSH/commit/cb11915ff94df8b8195386766ea07baabf7b10ab))
 * **tsnet:** classify readiness timeouts and refresh foreground ownership ([308e2c5](https://github.com/sunging/MangoSSH/commit/308e2c5b8d4e051624b45594c48cbf495f6a9774))
 * **updates:** require opt-in for automatic GitHub checks ([d6e1fbe](https://github.com/sunging/MangoSSH/commit/d6e1fbe89849f648588eb992ff4013f5cc137d6a))
 
@@ -53,6 +50,11 @@
 ### Performance Improvements
 
 * **vault:** index jump validation and render OpenSSH previews lazily ([abe54a9](https://github.com/sunging/MangoSSH/commit/abe54a9c8a14a6230068f2f3d35bbb769eaad158))
+
+
+### Dependencies
+
+* **tsnet:** update embedded Tailscale to 1.106.5 ([e98e15e](https://github.com/sunging/MangoSSH/commit/e98e15e2bac0a708511a0e92cfa0997b43a48e4b))
 
 ## [0.10.0](https://github.com/sunging/MangoSSH/compare/v0.9.0...v0.10.0) (2026-12-04)
 
