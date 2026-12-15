@@ -82,6 +82,7 @@ jobs:
 
       - name: Verify version, unit tests, and lint
         run: |
+          python3 tools/test-release-highlights.py
           ./gradlew --no-daemon --build-cache --profile --full-stacktrace -p build-logic test
           ./gradlew --no-daemon --profile --full-stacktrace -Pkotlin.build.report.output=file \
             :app:verifyReleaseVersion \

@@ -76,6 +76,12 @@ permissions. The workflow uses the built-in `GITHUB_TOKEN`.
   locale needs non-empty `changelogs/<versionCode>.txt` notes. For example,
   version `0.11.0` uses `changelogs/11000.txt`. Keep `full_description.txt`
   accurate for features shared by both distributions.
+- Write one highlight per paragraph, separated by a blank line. Preview the
+  generated Markdown from the repository root with `python tools/release_highlights.py`.
+  The workflow uses the tagged notes to prepend `## What's new` and `## 更新要点`
+  bullet lists, then `---` and the original Release Please body. Keep both
+  lists and the separator within the updater's first 8,000 UTF-16 code units.
+  Retrying a draft replaces the generated header.
 - Review each locale’s `images/phoneScreenshots/` in order. The eight images
   are `1-hosts.png`, `2-terminal.png`, `3-host-editor.png`, `4-files.png`,
   `5-forwarding.png`, `6-snippets.png`, `7-drafts.png` and `8-resources.png`.
@@ -105,10 +111,10 @@ creates no tag. The optional `release_tag` determines whether it publishes.
   No GitHub Release is published.
 - **Enter an existing draft’s tag** only to rebuild and publish that release.
   Verify the tag, commit and draft status before starting. The workflow
-  checks out the tagged app source and validates its version. After successful
-  verification and signing, it **overwrites same-named assets** with
-  `gh release upload --clobber` and **publishes the release** with
-  `gh release edit --draft=false`. The upload step does not check draft status.
+  checks out the tagged app source and validates its version. After signing,
+  it checks that the release is still a draft before **overwriting same-named
+  assets** with `gh release upload --clobber`. It rechecks the draft and
+  **publishes the release** with the bilingual highlights.
 
 ## Continuous integration
 

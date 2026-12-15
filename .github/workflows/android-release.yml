@@ -80,14 +80,16 @@ jobs:
           submodules: recursive
 
       # Retrying an existing draft checks out its original tag. Keep the app
-      # source at that tag, but load the prefetch helper from this workflow's
+      # source at that tag, but load workflow helpers from this workflow's
       # commit so CI fixes do not require rewriting a published version tag.
       - name: Check out release workflow tools
         uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           path: .tools/release-workflow
-          sparse-checkout: tools/prefetch-gradle-artifacts.gradle
+          sparse-checkout: |
+            tools/prefetch-gradle-artifacts.gradle
+            tools/release_highlights.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -231,6 +233,10 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+      - name: Format bilingual highlights from the verified release source
+        run: |
+          python3 .tools/release-workflow/tools/release_highlights.py > app/build/outputs/highlights.md
+
       - name: Upload verified unsigned release packages
         uses: actions/upload-artifact@v7
         with:
@@ -238,6 +244,7 @@ jobs:
           path: |
             app/build/outputs/apk/*/release/*-unsigned.apk
             app/build/outputs/bundle/githubRelease/app-github-release.aab
+            app/build/outputs/highlights.md
           if-no-files-found: error
           retention-days: 1
 
@@ -374,10 +381,41 @@ jobs:
           RELEASE_TAG: ${{ needs.release-please.outputs.tag_name || inputs.release_tag }}
         run: |
           test -n "$RELEASE_TAG"
+          gh release view "$RELEASE_TAG" --json tagName,isDraft,body > draft.json
+          # Treat both the artifact and the draft as data. Only replace a complete
+          # generated header at the beginning, preserving all other Markdown.
+          python3 -I - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          draft = json.loads(Path("draft.json").read_bytes())
+          if draft["isDraft"] is not True or draft["tagName"] != os.environ["RELEASE_TAG"]:
+              raise SystemExit("Expected an existing draft for the requested release tag")
+          header = Path("unsigned/highlights.md").read_text(encoding="utf-8")
+          generated = re.compile(
+              r"\A## What's new\r?\n\r?\n(?:- [^\r\n]+\r?\n)+\r?\n"
+              r"## 更新要点\r?\n\r?\n(?:- [^\r\n]+\r?\n)+\r?\n---\r?\n\r?\n"
+          )
+          if not generated.fullmatch(header):
+              raise SystemExit("Invalid release highlights")
+          body = draft["body"]
+          if body is None:
+              body = ""
+          if not isinstance(body, str):
+              raise SystemExit("Expected a Markdown draft body")
+          notes = generated.sub("", body, count=1)
+          Path("notes.md").write_bytes((header + notes).encode("utf-8"))
+          PY
+
           gh release upload "$RELEASE_TAG" \
             "release/MangoSSH-$RELEASE_TAG.apk" \
             "release/MangoSSH-$RELEASE_TAG-fdroid.apk" \
             "release/MangoSSH-$RELEASE_TAG.aab" \
             "release/SHA256SUMS" \
             --clobber
-          gh release edit "$RELEASE_TAG" --draft=false
+          # Do not overwrite edits or a manual publication during asset upload.
+          gh release view "$RELEASE_TAG" --json tagName,isDraft,body > current.json
+          cmp --silent draft.json current.json
+          gh release edit "$RELEASE_TAG" --notes-file notes.md --draft=false

@@ -11,6 +11,10 @@
     <string name="app_update_up_to_date">MangoSSH is up to date.</string>
     <string name="app_update_available">Version %1$s is available.</string>
     <string name="app_update_release_notes">Release notes</string>
+    <string name="app_update_notes_title">MangoSSH %1$s</string>
+    <string name="app_update_notes_heading">What\'s new</string>
+    <string name="app_update_notes_empty">No release notes are available for this version.</string>
+    <string name="app_update_notes_full">View full changelog on GitHub</string>
     <string name="app_update_release_notes_close">Close</string>
     <string name="app_update_open_release_page">Open on GitHub</string>
     <string name="app_update_download">Download update</string>

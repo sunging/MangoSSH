@@ -37,12 +37,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -50,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import website.sung.mangossh.R
 import website.sung.mangossh.domain.AppRelease
+import website.sung.mangossh.presentation.update.releaseHighlights
 import website.sung.mangossh.ui.components.mangoCardColors
 
 /** GitHub-distribution card for checking, downloading, verifying, and installing releases. */
@@ -353,28 +356,40 @@ private fun StatusHeadline(icon: ImageVector, text: String, contentColor: Color)
     }
 }
 
-/**
- * Shows the server-owned release title and notes verbatim, never through
- * `stringResource` — release-please generates this text and it must never be
- * translated or altered before rendering.
- */
 @Composable
 private fun ReleaseNotesDialog(
     release: AppRelease,
     onDismiss: () -> Unit,
     onOpenReleasePage: () -> Unit,
 ) {
+    val locale = LocalConfiguration.current.locales[0]
+    val highlights = remember(release.notes, locale) { releaseHighlights(release.notes, locale) }
     AlertDialog(
         modifier = Modifier.testTag("app_update_release_notes_dialog"),
         onDismissRequest = onDismiss,
-        title = { Text(release.title) },
+        title = { Text(stringResource(R.string.app_update_notes_title, release.version.toString())) },
         text = {
             SelectionContainer {
-                Text(
-                    text = release.notes,
-                    style = MaterialTheme.typography.bodySmall,
+                Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
-                )
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (highlights.isEmpty()) {
+                        Text(stringResource(R.string.app_update_notes_empty))
+                    } else {
+                        Text(
+                            stringResource(R.string.app_update_notes_heading),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        highlights.forEach { item ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("•", color = MaterialTheme.colorScheme.primary)
+                                Text(item, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -386,7 +401,7 @@ private fun ReleaseNotesDialog(
                     onClick = onOpenReleasePage,
                     modifier = Modifier.testTag("app_update_release_notes_open_release_page"),
                 ) {
-                    Text(stringResource(R.string.app_update_open_release_page))
+                    Text(stringResource(R.string.app_update_notes_full))
                 }
             }
         } else {

@@ -107,6 +107,21 @@ class GitHubReleaseCodecTest {
     }
 
     @Test
+    fun nullBodyProducesEmptyNotes() {
+        val body = """
+            {
+              "tag_name": "v0.2.0",
+              "body": null,
+              "assets": [
+                { "name": "MangoSSH-v0.2.0.apk", "browser_download_url": "https://example", "size": 1 }
+              ]
+            }
+        """.trimIndent()
+
+        assertEquals("", GitHubReleaseCodec.decodeRelease(body).notes)
+    }
+
+    @Test
     fun overlyLongBodyIsClampedAndControlCharactersAreStrippedButNewlinesKept() {
         val longBody = "a".repeat(10_000) + "\nend"
         val body = """
