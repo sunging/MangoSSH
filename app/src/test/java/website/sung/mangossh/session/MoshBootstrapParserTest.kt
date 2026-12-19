@@ -44,7 +44,7 @@ class MoshBootstrapParserTest {
 
     @Test
     fun appendsTheQuotedWorkspaceTargetToTheSelectedCommand() {
-        val suffix = " -- tmux attach-session -t '$4'"
+        val suffix = " -- tmux -u attach-session -t '$4'"
         val custom = "authbind mosh-server new -p 123 -s -l LANG=en_US.UTF-8"
         assertEquals("mosh-server new -s -c 256 -l LANG=C.UTF-8" + suffix, moshBootstrapCommand(null, "$4"))
         assertEquals(custom + suffix, moshBootstrapCommand(custom, "$4"))

@@ -24,8 +24,9 @@ def main():
         raise SystemExit(2)
     pid, terminal = pty.fork()
     if pid == 0:
-        os.execvpe('tmux', ['tmux', '-L', socket_name, '-f', '/dev/null', 'attach-session', '-t', session_id],
-                   dict(os.environ, TERM='xterm-256color'))
+        # Exercise SSH exec without a UTF-8 locale, even on UTF-8 development hosts.
+        os.execvpe('tmux', ['tmux', '-u', '-L', socket_name, '-f', '/dev/null', 'attach-session', '-t', session_id],
+                   dict(os.environ, TERM='xterm-256color', LC_ALL='C'))
     try:
         fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
         while True:

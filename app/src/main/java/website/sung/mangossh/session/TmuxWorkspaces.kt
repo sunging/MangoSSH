@@ -61,7 +61,8 @@ internal object TmuxWorkspaces {
 
     fun attachCommand(id: String): String {
         require(validId(id))
-        return "tmux attach-session -t ${quote(id)}"
+        // SSH exec may lack a UTF-8 locale. Tell tmux this terminal accepts UTF-8 on every attach.
+        return "tmux -u attach-session -t ${quote(id)}"
     }
 
     private suspend fun requireAvailable(connection: SshConnection) {
