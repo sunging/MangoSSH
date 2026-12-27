@@ -1,5 +1,6 @@
 package website.sung.mangossh.session.ssh
 
+import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
@@ -11,6 +12,7 @@ import kotlinx.coroutines.withTimeout
 import org.connectbot.sshlib.transport.Transport
 import org.connectbot.sshlib.transport.TransportFactory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -91,11 +93,30 @@ class SshConnectionTest {
         }
     }
 
-    private class SilentTransport(banner: String = "") : Transport {
+    @Test fun peerAddressSurvivesTransportCloseUntilConnectionCleanup() = runBlocking {
+        val peer = InetSocketAddress("2001:db8::42", 22)
+        val transport = SilentTransport(peer = peer)
+        val connection = SshConnection("host.example", peer.port, customTransport = TransportFactory { transport })
+        val attempt = async { connection.connect(10_000) { _, _ -> true } }
+        try {
+            withTimeout(10_000) { transport.reading.await() }
+            // Ktor clears the live address on EOF, which can race the handoff to mosh-client.
+            transport.close()
+            assertNull(transport.remoteAddress)
+            assertEquals(peer.address.hostAddress, connection.peerAddress)
+        } finally {
+            attempt.cancelAndJoin()
+            connection.close()
+        }
+        assertNull(connection.peerAddress)
+    }
+
+    private class SilentTransport(banner: String = "", private val peer: InetSocketAddress? = null) : Transport {
         private val bannerBytes = banner.encodeToByteArray().iterator()
         val reading = CompletableDeferred<Unit>()
         val closed = CompletableDeferred<Unit>()
         override val isConnected get() = !closed.isCompleted
+        override val remoteAddress get() = peer?.takeIf { isConnected }
         override suspend fun read(count: Int): ByteArray {
             if (bannerBytes.hasNext()) return ByteArray(count) { bannerBytes.nextByte() }
             reading.complete(Unit)
