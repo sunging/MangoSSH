@@ -350,8 +350,12 @@ in immersive mode**. This option starts off.
 show** (the default), **Hide with physical keyboard**, **Show with on-screen
 keyboard** and **Always hide**. **Hide with physical keyboard** hides the bar
 when you attach a keyboard and shows it when you disconnect it. **Show with
-on-screen keyboard** shows and hides the bar together with that keyboard. Use
-**Terminal actions** to hide or show either terminal bar independently. To
+on-screen keyboard** shows and hides the bar together with that keyboard.
+When the keyboard closes, the bar clears any pending Ctrl, Alt or Shift
+selection. If you toggle the bar manually, it follows the keyboard again
+the next time the keyboard opens or closes.
+
+Use **Terminal actions** to hide or show either terminal bar independently. To
 bring back a hidden title bar, select terminal text and choose **Show title
 bar** from the selection menu. Showing either bar this way also exits
 immersive mode.

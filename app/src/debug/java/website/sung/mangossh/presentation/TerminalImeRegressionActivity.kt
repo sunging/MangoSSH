@@ -34,6 +34,7 @@ import website.sung.mangossh.domain.ConnectionProfile
 import website.sung.mangossh.domain.ConnectionProtocol
 import website.sung.mangossh.domain.TerminalAppearance
 import website.sung.mangossh.domain.TerminalBehavior
+import website.sung.mangossh.domain.TerminalShortcutBarVisibility
 import website.sung.mangossh.domain.TerminalShortcutConfig
 import website.sung.mangossh.domain.matchesHostQuery
 import website.sung.mangossh.session.ServerResourceState
@@ -44,6 +45,9 @@ import website.sung.mangossh.session.TerminalSessionState
 /** Hosts a disconnected terminal for real keyboard/rotation tests without opening the user vault. */
 class TerminalImeRegressionActivity : ComponentActivity() {
     internal var terminalVisible by mutableStateOf(true)
+    internal var sessionId by mutableStateOf("ime-rotation-test")
+    internal var shortcutBarVisibility by mutableStateOf(TerminalShortcutBarVisibility.DEFAULT)
+    internal var onInput: (ByteArray) -> Unit = {}
 
     internal var firstWindowFocusHadEditor: Boolean? = null
         private set
@@ -61,8 +65,16 @@ class TerminalImeRegressionActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("shortcutBarVisibility", shortcutBarVisibility.preferenceValue)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        shortcutBarVisibility = TerminalShortcutBarVisibility.fromPreference(
+            savedInstanceState?.getString("shortcutBarVisibility"),
+        ) ?: TerminalShortcutBarVisibility.DEFAULT
         window.decorView.viewTreeObserver.addOnWindowFocusChangeListener(initialFocus)
         enableEdgeToEdge()
         // Match the app's default pan mode; the terminal must override it through a wrapped context.
@@ -74,13 +86,13 @@ class TerminalImeRegressionActivity : ComponentActivity() {
             var query by remember { mutableStateOf("") }
             var requestSearchFocus by remember { mutableStateOf(false) }
             val searchFocus = remember { FocusRequester() }
-            val emulator = remember {
+            val emulator = remember(sessionId) {
                 TerminalEmulatorFactory.create(
                     initialRows = 24,
                     initialCols = 80,
                     defaultForeground = Color.White,
                     defaultBackground = Color.Black,
-                    onKeyboardInput = {},
+                    onKeyboardInput = { onInput(it) },
                 )
             }
             // This fixture owns its emulator. A rotation destroys the Activity and creates another.
@@ -124,7 +136,7 @@ class TerminalImeRegressionActivity : ComponentActivity() {
             CompositionLocalProvider(LocalContext provides wrappedContext) {
                 TerminalSessionScreen(
                     session = TerminalSessionState(
-                        id = "ime-rotation-test",
+                        id = sessionId,
                         profileId = "ime-rotation-test",
                         title = "Terminal test",
                         endpoint = "",
@@ -133,7 +145,7 @@ class TerminalImeRegressionActivity : ComponentActivity() {
                     ),
                     terminalEmulator = emulator,
                     appearance = TerminalAppearance(),
-                    behavior = TerminalBehavior(),
+                    behavior = TerminalBehavior(shortcutBarVisibility = shortcutBarVisibility),
                     shortcutConfig = TerminalShortcutConfig.defaults(),
                     clipboardCopies = remember { MutableSharedFlow<TerminalClipboardCopy>() },
                     pasteGeneration = { 0L },

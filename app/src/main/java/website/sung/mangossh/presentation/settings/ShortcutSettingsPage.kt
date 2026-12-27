@@ -56,7 +56,13 @@ internal fun ShortcutSettingsPage(
                     selected = state.behavior.shortcutBarVisibility,
                     optionLabel = { it.label() },
                     onSelect = callbacks.onSetShortcutBarVisibility,
-                    supportingText = stringResource(R.string.settings_shortcuts_bar_visibility_summary),
+                    supportingText = stringResource(
+                        if (state.behavior.shortcutBarVisibility == TerminalShortcutBarVisibility.SHOW_WITH_SOFT_KEYBOARD) {
+                            R.string.settings_shortcuts_bar_visibility_soft_keyboard_summary
+                        } else {
+                            R.string.settings_shortcuts_bar_visibility_summary
+                        },
+                    ),
                     optionTestTag = { "settings_shortcut_bar_visibility_${it.preferenceValue}" },
                     modifier = Modifier.testTag("settings_shortcut_bar_visibility_control"),
                 )

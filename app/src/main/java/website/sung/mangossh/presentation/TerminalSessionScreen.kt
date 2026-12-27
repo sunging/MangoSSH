@@ -220,8 +220,10 @@ internal fun TerminalSessionScreen(
             }
         }
     }
-    LaunchedEffect(isImeVisible, behavior.shortcutBarVisibility) {
+    LaunchedEffect(session.id, isImeVisible, behavior.shortcutBarVisibility) {
         if (behavior.shortcutBarVisibility == TerminalShortcutBarVisibility.SHOW_WITH_SOFT_KEYBOARD) {
+            // A hidden one-shot modifier would still affect the next hardware key or IME commit.
+            if (!isImeVisible) terminalModifierState.clearTransients()
             shortcutBarVisible = isImeVisible
         }
     }
