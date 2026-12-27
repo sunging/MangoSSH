@@ -103,6 +103,8 @@ internal class SshConnection(
     private val closed = AtomicBoolean()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val transport = AtomicReference<Transport?>()
+    /** Numeric address of the connected TCP peer, or null when the transport does not expose one. */
+    val peerAddress: String? get() = transport.get()?.remoteAddress?.address?.hostAddress
     private val client = AtomicReference<SshClient?>()
     @Volatile private var connectedHostKey: SshHostKey? = null
     private val authenticated = AtomicReference<AuthenticatedSshIdentity?>()

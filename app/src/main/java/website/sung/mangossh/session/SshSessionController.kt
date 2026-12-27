@@ -1432,7 +1432,8 @@ class SshSessionController internal constructor(
                 try {
                     MoshPtyProcess.start(
                         context = context,
-                        host = if (relay == null) profile.hostname else TSNET_LOOPBACK_HOST,
+                        // mosh-client accepts only numeric addresses and never resolves names.
+                        host = if (relay == null) connection.peerAddress ?: profile.hostname else TSNET_LOOPBACK_HOST,
                         port = relay?.localPort ?: bootstrap.port,
                         key = bootstrap.key,
                         terminalColumns = INITIAL_COLUMNS,

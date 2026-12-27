@@ -77,6 +77,20 @@ class SshConnectionTest {
         assertEquals(0, creates.get())
     }
 
+    @Test fun peerAddressIsNumericForAHostnameTarget() = runBlocking {
+        java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { server ->
+            val connection = SshConnection("localhost", server.localPort)
+            val attempt = async { connection.connect(10_000) { _, _ -> true } }
+            try {
+                withTimeout(10_000) { while (connection.peerAddress == null) kotlinx.coroutines.delay(10) }
+                assertEquals("127.0.0.1", connection.peerAddress)
+            } finally {
+                attempt.cancelAndJoin()
+                connection.close()
+            }
+        }
+    }
+
     private class SilentTransport(banner: String = "") : Transport {
         private val bannerBytes = banner.encodeToByteArray().iterator()
         val reading = CompletableDeferred<Unit>()
