@@ -220,6 +220,11 @@ internal fun TerminalSessionScreen(
             }
         }
     }
+    LaunchedEffect(isImeVisible, behavior.shortcutBarVisibility) {
+        if (behavior.shortcutBarVisibility == TerminalShortcutBarVisibility.SHOW_WITH_SOFT_KEYBOARD) {
+            shortcutBarVisible = isImeVisible
+        }
+    }
     // Never save terminal output or search text to a Bundle. A different emulator has its own frame.
     var search by remember(session.id, terminalEmulator) { mutableStateOf<TerminalSearchState?>(null) }
     var bottomRequest by remember(session.id, terminalEmulator) { mutableIntStateOf(0) }

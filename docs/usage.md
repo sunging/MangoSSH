@@ -347,12 +347,14 @@ To open terminals this way by default, enable **Settings › Terminal › Start
 in immersive mode**. This option starts off.
 
 **Settings › Keys & shortcuts › Shortcut bar visibility** offers **Always
-show** (the default), **Hide with physical keyboard** and **Always hide**.
-The middle option hides the bar when you attach a keyboard and shows it
-when you disconnect it. Use **Terminal actions** to hide or show either
-terminal bar independently. To bring back a hidden title bar, select
-terminal text and choose **Show title bar** from the selection menu.
-Showing either bar this way also exits immersive mode.
+show** (the default), **Hide with physical keyboard**, **Show with on-screen
+keyboard** and **Always hide**. **Hide with physical keyboard** hides the bar
+when you attach a keyboard and shows it when you disconnect it. **Show with
+on-screen keyboard** shows and hides the bar together with that keyboard. Use
+**Terminal actions** to hide or show either terminal bar independently. To
+bring back a hidden title bar, select terminal text and choose **Show title
+bar** from the selection menu. Showing either bar this way also exits
+immersive mode.
 
 ## Terminal links and selection
 

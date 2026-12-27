@@ -174,6 +174,8 @@ private fun TerminalShortcutBarVisibility.label(): String = stringResource(
         TerminalShortcutBarVisibility.SHOW -> R.string.settings_shortcuts_bar_visibility_show
         TerminalShortcutBarVisibility.HIDE_WITH_PHYSICAL_KEYBOARD ->
             R.string.settings_shortcuts_bar_visibility_hide_with_physical_keyboard
+        TerminalShortcutBarVisibility.SHOW_WITH_SOFT_KEYBOARD ->
+            R.string.settings_shortcuts_bar_visibility_show_with_soft_keyboard
         TerminalShortcutBarVisibility.HIDE -> R.string.settings_shortcuts_bar_visibility_hide
     },
 )
