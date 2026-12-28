@@ -1,0 +1,7 @@
+You can now set the shortcut bar to show and hide with the on-screen keyboard.
+
+Fixed Mosh connection failures when using a hostname or when the initial SSH connection closed early.
+
+Fixed non-ASCII characters appearing as underscores when attaching to tmux sessions over SSH or Mosh.
+
+Updated embedded Tailscale to 1.106.8.
