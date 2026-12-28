@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.12.0](https://github.com/sunging/MangoSSH/compare/v0.11.0...v0.12.0) (2026-12-28)
+
+
+### Features
+
+* **terminal:** show the shortcut bar with the on-screen keyboard ([5f305da](https://github.com/sunging/MangoSSH/commit/5f305da63da7448f53b16ae24c84b993483dbb78)) ([#82](https://github.com/sunging/MangoSSH/pull/82))
+* **updates:** show localized release highlights in GitHub builds ([d19a804](https://github.com/sunging/MangoSSH/commit/d19a804262beaa34ec5f606edc092acdbe762c54))
+
+
+### Bug Fixes
+
+* **mosh:** pass the connected peer address to mosh-client ([8a7d73f](https://github.com/sunging/MangoSSH/commit/8a7d73f2d2061fbd4fab39e1a4163d5b7c2bef4c)) ([#81](https://github.com/sunging/MangoSSH/pull/81))
+* **mosh:** retain the SSH peer address across remote disconnects ([ec9c981](https://github.com/sunging/MangoSSH/commit/ec9c981f37a33a5133a54584aab14b0ca379bbcf))
+* **terminal:** clear one-shot modifiers when the IME hides the shortcut bar ([20b5fe6](https://github.com/sunging/MangoSSH/commit/20b5fe66fcda986f5bc1087e7751aa4f6b0fd0a8))
+* **tmux:** force UTF-8 when attaching to workspaces ([eb69e9a](https://github.com/sunging/MangoSSH/commit/eb69e9ac52ec1c2c316b63e2891f23fa3afa3c88))
+
+
+### Dependencies
+
+* **tsnet:** update embedded Tailscale to 1.106.8 ([ce220c6](https://github.com/sunging/MangoSSH/commit/ce220c6fa472eec3174bcb8b91cb00b6535076d4))
+
 ## [0.11.0](https://github.com/sunging/MangoSSH/compare/v0.10.0...v0.11.0) (2026-12-14)
 
 
