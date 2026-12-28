@@ -103,6 +103,8 @@ internal class SshConnection(
     private val closed = AtomicBoolean()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val transport = AtomicReference<Transport?>()
+    /** Numeric TCP peer for this generation, retained across remote EOF until [close]. */
+    val peerAddress: String? get() = transport.get()?.remoteAddress?.address?.hostAddress
     private val client = AtomicReference<SshClient?>()
     @Volatile private var connectedHostKey: SshHostKey? = null
     private val authenticated = AtomicReference<AuthenticatedSshIdentity?>()
@@ -228,14 +230,17 @@ internal class SshConnection(
                                 withContext(NonCancellable) { withTimeoutOrNull(1_000) { candidate?.close() } }
                                 throw error
                             }
-                            if (closed.get() || !transport.compareAndSet(null, opened)) {
-                                withContext(NonCancellable) { withTimeoutOrNull(1_000) { opened.close() } }
-                                throw SshFailure(SshFailure.Category.CLOSED)
-                            }
-                            object : Transport by opened {
+                            val tracked = object : Transport by opened {
+                                // Ktor clears its address on EOF, possibly just after MOSH CONNECT.
+                                override val remoteAddress = opened.remoteAddress
                                 override suspend fun write(data: ByteArray) { opened.write(data); lastPacketSentNanos = System.nanoTime() }
                                 override suspend fun read(count: Int): ByteArray = opened.read(count).also { lastPacketReceivedNanos = System.nanoTime() }
                             }
+                            if (closed.get() || !transport.compareAndSet(null, tracked)) {
+                                withContext(NonCancellable) { withTimeoutOrNull(1_000) { opened.close() } }
+                                throw SshFailure(SshFailure.Category.CLOSED)
+                            }
+                            tracked
                         }
                         handshakeTimeoutMs = handshakeTimeoutMillis
                         hostKeyVerifier = object : HostKeyVerifier {
