@@ -128,6 +128,10 @@ class TerminalBehaviorTest {
             TerminalShortcutBarVisibility.HIDE_WITH_PHYSICAL_KEYBOARD,
             TerminalShortcutBarVisibility.fromPreference("hide_with_physical_keyboard"),
         )
+        assertEquals(
+            TerminalShortcutBarVisibility.SHOW_WITH_SOFT_KEYBOARD,
+            TerminalShortcutBarVisibility.fromPreference("show_with_soft_keyboard"),
+        )
         assertEquals(TerminalShortcutBarVisibility.HIDE, TerminalShortcutBarVisibility.fromPreference("hide"))
         assertNull(TerminalShortcutBarVisibility.fromPreference("unknown"))
         assertNull(TerminalShortcutBarVisibility.fromPreference(null))
@@ -145,6 +149,11 @@ class TerminalBehaviorTest {
         assertFalse(
             TerminalShortcutBarVisibility.HIDE_WITH_PHYSICAL_KEYBOARD.initiallyVisible(
                 hardwareKeyboardAttached = true,
+            ),
+        )
+        assertFalse(
+            TerminalShortcutBarVisibility.SHOW_WITH_SOFT_KEYBOARD.initiallyVisible(
+                hardwareKeyboardAttached = false,
             ),
         )
         assertFalse(TerminalShortcutBarVisibility.HIDE.initiallyVisible(hardwareKeyboardAttached = false))

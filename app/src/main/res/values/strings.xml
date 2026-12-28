@@ -556,6 +556,8 @@
     <string name="settings_shortcuts_bar_visibility_summary">Controls whether the shortcut bar starts visible. Long-press the top-right button or use the terminal selection menu to toggle it during a session.</string>
     <string name="settings_shortcuts_bar_visibility_show">Always show</string>
     <string name="settings_shortcuts_bar_visibility_hide_with_physical_keyboard">Hide with physical keyboard</string>
+    <string name="settings_shortcuts_bar_visibility_show_with_soft_keyboard">Show with on-screen keyboard</string>
+    <string name="settings_shortcuts_bar_visibility_soft_keyboard_summary">A manual change in Terminal actions or the selection menu lasts until the keyboard opens or closes.</string>
     <string name="settings_shortcuts_bar_visibility_hide">Always hide</string>
     <string name="settings_shortcuts_input_modes_title">Key behavior</string>
     <string name="settings_shortcuts_right_alt_title">Right Alt key</string>

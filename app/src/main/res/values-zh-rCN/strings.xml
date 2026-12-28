@@ -536,6 +536,8 @@
     <string name="settings_shortcuts_bar_visibility_summary">控制打开终端时是否默认显示快捷键栏，会话中可随时长按右上角按钮或通过终端选择菜单切换。</string>
     <string name="settings_shortcuts_bar_visibility_show">始终显示</string>
     <string name="settings_shortcuts_bar_visibility_hide_with_physical_keyboard">连接物理键盘时隐藏</string>
+    <string name="settings_shortcuts_bar_visibility_show_with_soft_keyboard">跟随屏幕键盘</string>
+    <string name="settings_shortcuts_bar_visibility_soft_keyboard_summary">通过终端操作或选择菜单手动切换后，快捷键栏会在屏幕键盘下次打开或收起时恢复跟随。</string>
     <string name="settings_shortcuts_bar_visibility_hide">始终隐藏</string>
     <string name="settings_shortcuts_input_modes_title">按键行为</string>
     <string name="settings_shortcuts_right_alt_title">右 Alt 键</string>

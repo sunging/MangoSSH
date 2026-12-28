@@ -5,10 +5,14 @@ import android.content.res.Configuration
 import android.graphics.Rect
 import android.os.SystemClock
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
@@ -18,8 +22,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.compose.ui.unit.Density
@@ -29,10 +35,87 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import website.sung.mangossh.R
+import website.sung.mangossh.domain.TerminalShortcutBarVisibility
 
 /** Exercises real IME/window geometry across activity recreation without user sessions or storage. */
 class TerminalImeRotationInstrumentedTest {
     @get:Rule val composeRule = createAndroidComposeRule<TerminalImeRegressionActivity>()
+
+    @Test
+    fun autoHideClearsOneShotModifiersForHardwareAndImeInput() {
+        followKeyboardInPortrait()
+        val sent = StringBuffer()
+        composeRule.runOnIdle { composeRule.activity.onInput = { sent.append(it.decodeToString()) } }
+        val surface = composeRule.onNodeWithTag("terminal_surface")
+        val ctrl = composeRule.onNodeWithTag("terminal_shortcut_button_default-modifier-ctrl")
+        ctrl.performClick().assertIsSelected()
+        hideKeyboardAndAwaitShortcutBarDismissal()
+        surface.performKeyInput { pressKey(Key.C) }
+        composeRule.waitUntil(5_000) { sent.isNotEmpty() }
+        assertEquals("c", sent.toString())
+
+        surface.performTouchInput { click() }
+        assertKeyboardDoesNotCoverShortcuts(rows = 2)
+        val alt = composeRule.onNodeWithTag("terminal_shortcut_button_default-modifier-alt")
+        val shift = composeRule.onNodeWithTag("terminal_shortcut_button_default-modifier-shift")
+        alt.performClick().assertIsSelected()
+        shift.performClick().assertIsSelected()
+        hideKeyboardAndAwaitShortcutBarDismissal()
+        surface.performTouchInput { click() }
+        assertKeyboardDoesNotCoverShortcuts(rows = 2)
+        alt.assertIsNotSelected()
+        shift.assertIsNotSelected()
+        composeRule.runOnUiThread {
+            val editor = requireNotNull(composeRule.activity.currentFocus)
+            assertTrue(requireNotNull(editor.onCreateInputConnection(EditorInfo())).commitText("a", 1))
+        }
+        composeRule.waitUntil(5_000) { sent.length >= 2 }
+        assertEquals("ca", sent.toString())
+    }
+
+    @Test
+    fun linkedBarTracksRotationImmersiveExitAndSessionChanges() {
+        followKeyboardInPortrait()
+        rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+        assertKeyboardDoesNotCoverShortcuts(rows = 1)
+        rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+        assertKeyboardDoesNotCoverShortcuts(rows = 2)
+        composeRule.onNodeWithTag("terminal_immersive_toggle").performClick()
+        composeRule.onNodeWithTag("terminal_shortcut_bar").assertDoesNotExist()
+        hideKeyboard()
+        composeRule.onNodeWithTag("terminal_immersive_exit").performClick()
+        composeRule.onNodeWithTag("terminal_shortcut_bar").assertDoesNotExist()
+        composeRule.onNodeWithTag("terminal_surface").performTouchInput { click() }
+        assertKeyboardDoesNotCoverShortcuts(rows = 2)
+
+        val ctrl = composeRule.onNodeWithTag("terminal_shortcut_button_default-modifier-ctrl")
+        ctrl.performClick().assertIsSelected()
+        composeRule.runOnIdle { composeRule.activity.sessionId = "second-terminal" }
+        assertKeyboardDoesNotCoverShortcuts(rows = 2)
+        ctrl.assertIsNotSelected()
+    }
+
+    @Test
+    fun manualOverrideLastsUntilTheKeyboardChangesVisibility() {
+        followKeyboardInPortrait()
+        // Opening a focusable menu can itself dismiss the IME. Start with it already hidden.
+        hideKeyboardAndAwaitShortcutBarDismissal()
+        composeRule.onNodeWithTag("terminal_actions").performClick()
+        composeRule.onNodeWithTag("terminal_menu_toggle_shortcut_bar").performClick()
+        awaitHiddenKeyboard()
+        composeRule.onNodeWithTag("terminal_shortcut_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("terminal_surface").performTouchInput { click() }
+        assertKeyboardDoesNotCoverShortcuts(rows = 2)
+        hideKeyboardAndAwaitShortcutBarDismissal()
+    }
+
+    private fun followKeyboardInPortrait() {
+        rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+        composeRule.runOnIdle {
+            composeRule.activity.shortcutBarVisibility = TerminalShortcutBarVisibility.SHOW_WITH_SOFT_KEYBOARD
+        }
+        assertKeyboardDoesNotCoverShortcuts(rows = 2)
+    }
 
     @Test
     fun shortcutsStayAboveTheKeyboardWhenRotatingToLandscapeAndBack() {
@@ -50,12 +133,7 @@ class TerminalImeRotationInstrumentedTest {
         assertKeyboardDoesNotCoverShortcuts(rows = 2)
         rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
         assertKeyboardDoesNotCoverShortcuts(rows = 1)
-        composeRule.runOnUiThread {
-            val decor = composeRule.activity.window.decorView
-            androidx.core.view.WindowCompat.getInsetsController(composeRule.activity.window, decor)
-                .hide(WindowInsetsCompat.Type.ime())
-        }
-        awaitHiddenKeyboard()
+        hideKeyboard()
         // Stay in the same focused terminal beyond the delayed confirmation window.
         SystemClock.sleep(1_850)
         composeRule.runOnUiThread {
@@ -119,6 +197,23 @@ class TerminalImeRotationInstrumentedTest {
         composeRule.onNodeWithText("Other host").assertDoesNotExist()
         searchField.performTouchInput { click() }
         awaitKeyboard()
+    }
+
+    private fun hideKeyboard() {
+        composeRule.runOnUiThread {
+            val window = composeRule.activity.window
+            androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+                .hide(WindowInsetsCompat.Type.ime())
+        }
+        awaitHiddenKeyboard()
+        composeRule.waitForIdle()
+    }
+
+    private fun hideKeyboardAndAwaitShortcutBarDismissal() {
+        hideKeyboard()
+        // Root insets can change one frame before Compose applies the visibility effect.
+        val bars = composeRule.onAllNodesWithTag("terminal_shortcut_bar")
+        composeRule.waitUntil(5_000) { bars.fetchSemanticsNodes().isEmpty() }
     }
 
     private fun awaitHiddenKeyboard() {
