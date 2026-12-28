@@ -290,12 +290,12 @@ class Server(paramiko.ServerInterface):
         if not tools_enabled: return False
         try: words = shlex.split(command.decode("utf-8"))
         except (ValueError, UnicodeError): return False
-        attaching = len(words) == 4 and words[:3] == ["tmux", "attach-session", "-t"] and re.fullmatch(r"\$[0-9]{1,10}", words[3])
+        attaching = len(words) == 5 and words[:4] == ["tmux", "-u", "attach-session", "-t"] and re.fullmatch(r"\$[0-9]{1,10}", words[4])
         if attaching:
             def attach():
                 process = None
                 try:
-                    process = subprocess.Popen(linux_command("python3", linux_path("ssh-fixture-tmux.py"), tmux_socket, words[3]),
+                    process = subprocess.Popen(linux_command("python3", linux_path("ssh-fixture-tmux.py"), tmux_socket, words[4]),
                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
                     def input_to_pty():
                         try:

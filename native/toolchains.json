@@ -20,14 +20,14 @@
     "linuxAmd64Sha256": "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
   },
   "tsnet": {
-    "tailscaleVersion": "v1.106.5",
-    "tailscaleCommit": "9427c4b5d01e9f0374794cfa58dd3afd987f617a",
+    "tailscaleVersion": "v1.106.8",
+    "tailscaleCommit": "0b1472be1ee128b85c6214f3076941d7ac5f877e",
     "gomobileVersion": "v0.0.0-20260709172247-6129f5bee9d5",
     "patchFile": "tools/patches/tailscale-tsnet-no-logtail.patch",
     "hashes": {
-      "tsnetGoUpstream": "c9882b4de500a16bb1b4df7318185336a006114c759ef67d44b8b2a10af03613",
+      "tsnetGoUpstream": "ba3533731091a04246708daa03a67be97173704c486a35d16b794eb85c4e18bd",
       "socks5GoUpstream": "def06cde57f053f7e7b5348d6a3da17255899349a3a49871ca29520d07898140",
-      "tsnetGoPatched": "87a9d5211b443b3087afd45c9f575fb123b6967a101bb3f098200a4f666d961a",
+      "tsnetGoPatched": "25c16c08c0ecd9b36ecf238b051747f1158abff90d072a6ab8fa72a6b259f7bd",
       "socks5GoPatched": "308de0ad1ebf6321ab4df1dfed836dbd92285359f7c4e00dd5a5a0df5e585602"
     }
   }

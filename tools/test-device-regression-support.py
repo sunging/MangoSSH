@@ -42,7 +42,7 @@ class DiagnosticsTest(unittest.TestCase):
                     if attached.stdout.strip() == b'1': break
                     self.assertLess(time.monotonic(), deadline, 'tmux client did not attach')
                     time.sleep(.05)
-                marker = f'fixture-attach-{attempt}'.encode()
+                marker = f'fixture-中文-{attempt}'.encode()
                 process.stdin.write(marker + b'\n')
                 output = b''
                 deadline = time.monotonic() + 5

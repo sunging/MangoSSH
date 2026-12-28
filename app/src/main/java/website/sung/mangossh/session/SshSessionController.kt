@@ -1362,9 +1362,9 @@ class SshSessionController internal constructor(
     }
 
     /**
-     * Runs the SSH-only Mosh bootstrap, then replaces that transport with the
-     * bundled native UDP client. The SSH connection is intentionally closed
-     * after `MOSH CONNECT`: Mosh's design does not keep an SSH channel open.
+     * Closes the bootstrap channel after `MOSH CONNECT` and starts the native UDP client.
+     * The SSH connection can remain available for companion features, but the terminal
+     * must still start if the peer disconnects after sending the bootstrap record.
      */
     private suspend fun runMoshSession(
         sessionId: String,
@@ -1432,7 +1432,8 @@ class SshSessionController internal constructor(
                 try {
                     MoshPtyProcess.start(
                         context = context,
-                        host = if (relay == null) profile.hostname else TSNET_LOOPBACK_HOST,
+                        // mosh-client accepts only numeric addresses and never resolves names.
+                        host = if (relay == null) connection.peerAddress ?: profile.hostname else TSNET_LOOPBACK_HOST,
                         port = relay?.localPort ?: bootstrap.port,
                         key = bootstrap.key,
                         terminalColumns = INITIAL_COLUMNS,

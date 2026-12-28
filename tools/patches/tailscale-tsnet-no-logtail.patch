@@ -12,10 +12,10 @@ index 350aaa4..1515432 100644
  	srv, err := c.srv.dial(
  		ctx,
 diff --git a/tsnet/tsnet.go b/tsnet/tsnet.go
-index f0ed92f..0d0b21a 100644
+index 42ac56f..0cfd83e 100644
 --- a/tsnet/tsnet.go
 +++ b/tsnet/tsnet.go
-@@ -553,7 +553,7 @@ func (s *Server) Loopback() (addr string, proxyCred, localAPICred string, err er
+@@ -566,7 +566,7 @@ func (s *Server) Loopback() (addr string, proxyCred, localAPICred string, err er
  		s5l := logger.WithPrefix(s.logf, "socks5: ")
  		s5s := &socks5.Server{
  			Logf:     s5l,
@@ -24,7 +24,7 @@ index f0ed92f..0d0b21a 100644
  			Username: "tsnet",
  			Password: s.proxyCred,
  		}
-@@ -592,6 +592,14 @@ func (s *Server) Start() error {
+@@ -605,6 +605,14 @@ func (s *Server) Start() error {
  	return s.initErr
  }
  
@@ -39,7 +39,7 @@ index f0ed92f..0d0b21a 100644
  // Up connects the server to the tailnet and waits until it is running.
  // On success it returns the current status, including a Tailscale IP address.
  func (s *Server) Up(ctx context.Context) (*ipnstate.Status, error) {
-@@ -1134,6 +1142,12 @@ func (s *Server) resolveAuthKey() (string, error) {
+@@ -1172,6 +1180,12 @@ func (s *Server) resolveAuthKey() (string, error) {
  }
  
  func (s *Server) startLogger(closePool *closeOnErrorPool, health *health.Tracker, tsLogf logger.Logf) error {

@@ -220,6 +220,13 @@ internal fun TerminalSessionScreen(
             }
         }
     }
+    LaunchedEffect(session.id, isImeVisible, behavior.shortcutBarVisibility) {
+        if (behavior.shortcutBarVisibility == TerminalShortcutBarVisibility.SHOW_WITH_SOFT_KEYBOARD) {
+            // A hidden one-shot modifier would still affect the next hardware key or IME commit.
+            if (!isImeVisible) terminalModifierState.clearTransients()
+            shortcutBarVisible = isImeVisible
+        }
+    }
     // Never save terminal output or search text to a Bundle. A different emulator has its own frame.
     var search by remember(session.id, terminalEmulator) { mutableStateOf<TerminalSearchState?>(null) }
     var bottomRequest by remember(session.id, terminalEmulator) { mutableIntStateOf(0) }

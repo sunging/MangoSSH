@@ -134,7 +134,26 @@ class RemoteSafetyInstrumentedTest {
         assertTrue(TmuxWorkspaces.list(connection).any { it.id == id && it.name == workspace.name })
         assertEquals(id, TmuxWorkspaces.prepare(connection,
             website.sung.mangossh.domain.TmuxWorkspace(website.sung.mangossh.domain.WorkspaceMode.ATTACH, sessionId = id)))
-        assertTrue(TmuxWorkspaces.attachCommand(id).endsWith("'$id'"))
+        // The fixture runs the attaching client in the C locale. Wait for tmux's initial
+        // redraw so the outer PTY cannot echo the marker before tmux takes over.
+        BlockingOperation(10_000).use { operation ->
+            val channel = connection.openChannel()
+            check(operation.own(channel))
+            channel.pty("xterm-256color", 80, 24)
+            channel.execute(TmuxWorkspaces.attachCommand(id))
+            val reader = channel.stdout.reader(Charsets.UTF_8)
+            assertTrue("Expected a tmux redraw", reader.read() != -1)
+            val marker = "中文测试"
+            channel.write("$marker\r".encodeToByteArray())
+            val output = StringBuilder()
+            val buffer = CharArray(4096)
+            while (marker !in output && output.length < 65536) {
+                val count = reader.read(buffer)
+                if (count < 0) break
+                output.append(buffer, 0, count)
+            }
+            assertTrue("tmux should preserve Chinese text", marker in output)
+        }
     }
 
     @Test fun tmuxCreateOrAttachUsesExactNameAndReturnsTheSameSession() = fixture { connection, _ ->

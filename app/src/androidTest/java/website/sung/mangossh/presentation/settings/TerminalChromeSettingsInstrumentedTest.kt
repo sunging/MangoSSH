@@ -105,6 +105,7 @@ class TerminalChromeSettingsInstrumentedTest {
             var selected = TerminalShortcutBarVisibility.SHOW
             listOf(
                 TerminalShortcutBarVisibility.HIDE_WITH_PHYSICAL_KEYBOARD,
+                TerminalShortcutBarVisibility.SHOW_WITH_SOFT_KEYBOARD,
                 TerminalShortcutBarVisibility.HIDE,
                 TerminalShortcutBarVisibility.SHOW,
             ).forEach { visibility ->

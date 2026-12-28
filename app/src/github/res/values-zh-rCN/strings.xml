@@ -11,6 +11,10 @@
     <string name="app_update_up_to_date">MangoSSH 已是最新版本。</string>
     <string name="app_update_available">有新版本 %1$s 可用。</string>
     <string name="app_update_release_notes">更新说明</string>
+    <string name="app_update_notes_title">MangoSSH %1$s</string>
+    <string name="app_update_notes_heading">本次更新</string>
+    <string name="app_update_notes_empty">此版本暂无更新说明。</string>
+    <string name="app_update_notes_full">在 GitHub 查看完整记录</string>
     <string name="app_update_release_notes_close">关闭</string>
     <string name="app_update_open_release_page">在 GitHub 上打开</string>
     <string name="app_update_download">下载更新</string>

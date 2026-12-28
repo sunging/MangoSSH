@@ -70,7 +70,7 @@ internal object GitHubReleaseCodec {
         val checksumAsset = assets.firstOrNull { it.name == CHECKSUM_ASSET_NAME }
 
         val title = root.optString("name").takeIf(String::isNotBlank) ?: tag
-        val notes = clampNotes(root.optString("body"))
+        val notes = clampNotes(root.opt("body") as? String ?: "")
         val htmlUrl = validatedHtmlUrl(root.optString("html_url"))
         val publishedAt = runCatching { Instant.parse(root.optString("published_at")).toEpochMilli() }
             .getOrNull()

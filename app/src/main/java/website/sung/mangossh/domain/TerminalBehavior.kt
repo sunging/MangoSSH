@@ -61,6 +61,7 @@ enum class TerminalPasteConfirmationMode(val preferenceValue: String) {
 enum class TerminalShortcutBarVisibility(val preferenceValue: String) {
     SHOW("show"),
     HIDE_WITH_PHYSICAL_KEYBOARD("hide_with_physical_keyboard"),
+    SHOW_WITH_SOFT_KEYBOARD("show_with_soft_keyboard"),
     HIDE("hide"),
     ;
 
@@ -68,7 +69,8 @@ enum class TerminalShortcutBarVisibility(val preferenceValue: String) {
     fun initiallyVisible(hardwareKeyboardAttached: Boolean): Boolean = when (this) {
         SHOW -> true
         HIDE_WITH_PHYSICAL_KEYBOARD -> !hardwareKeyboardAttached
-        HIDE -> false
+        // The session screen shows the bar once the on-screen keyboard opens.
+        SHOW_WITH_SOFT_KEYBOARD, HIDE -> false
     }
 
     companion object {
