@@ -2,6 +2,8 @@
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -58,6 +60,21 @@ class CompletionTest(unittest.TestCase):
         # Completeness is independent of success; check-regression-results rejects failures.
         self.xml = self.xml.replace('name="a"/>', 'name="a"><failure/></testcase>')
         self.assertEqual(2, self.check())
+
+    def test_successful_app_cannot_mask_empty_termlib_report(self):
+        app = self.root / 'app'
+        termlib = self.root / 'termlib'
+        app.mkdir()
+        termlib.mkdir()
+        (app / 'TEST-app.xml').write_text(self.xml)
+        report = termlib / 'TEST-termlib.xml'
+        report.write_text('<testsuite/>')
+        command = [sys.executable, Path(__file__).with_name('check-regression-results.py'), app, termlib]
+        empty = subprocess.run(command, capture_output=True, text=True)
+        self.assertNotEqual(0, empty.returncode)
+        self.assertIn('No required regressions executed', empty.stderr)
+        report.write_text(self.xml)
+        subprocess.run(command, capture_output=True, check=True)
 
 
 if __name__ == '__main__':

@@ -1,0 +1,84 @@
+# Estimated seconds per app test class. These weights never filter the inventory.
+# Rounded medians of class totals from the JUnit XML in GitHub Actions runs
+# 52140199109, 52146415603, 52158116381, 52313335928 and 52324443321, normalized
+# to each distribution and shard's median duration before pooling the samples.
+22 website.sung.mangossh.BiometricUnlockInstrumentedTest
+ 6 website.sung.mangossh.MangoSshInstrumentedTest
+ 9 website.sung.mangossh.NotificationPermissionGateInstrumentedTest
+ 2 website.sung.mangossh.data.keys.SshKeyPassphraseInstrumentedTest
+ 1 website.sung.mangossh.data.settings.TerminalAppearanceStoreInstrumentedTest
+ 1 website.sung.mangossh.data.settings.TerminalShortcutStoreInstrumentedTest
+ 1 website.sung.mangossh.data.settings.UpdatePreferencesStoreInstrumentedTest
+ 1 website.sung.mangossh.data.tsnet.AndroidTsnetStateStoreInstrumentedTest
+ 1 website.sung.mangossh.data.vault.AndroidKeystoreVaultInstrumentedTest
+ 2 website.sung.mangossh.data.vault.AuthenticationVaultInstrumentedTest
+48 website.sung.mangossh.data.vault.BackupCoordinatorInstrumentedTest
+ 1 website.sung.mangossh.data.vault.BackupPersistenceInstrumentedTest
+ 1 website.sung.mangossh.diagnostics.CiRegressionListenerInstrumentedTest
+64 website.sung.mangossh.presentation.AppLockCoordinatorInstrumentedTest
+71 website.sung.mangossh.presentation.AppLockPickerInstrumentedTest
+51 website.sung.mangossh.presentation.AuthenticationInstrumentedTest
+ 3 website.sung.mangossh.presentation.ConnectionRouteSelectorInstrumentedTest
+ 2 website.sung.mangossh.presentation.DestructiveConfirmationDialogInstrumentedTest
+ 7 website.sung.mangossh.presentation.DirectoryDownloadPickerInstrumentedTest
+14 website.sung.mangossh.presentation.DownloadDocumentContractInstrumentedTest
+21 website.sung.mangossh.presentation.DownloadNamesInstrumentedTest
+11 website.sung.mangossh.presentation.DraftInboxInstrumentedTest
+11 website.sung.mangossh.presentation.EditorRecreationInstrumentedTest
+ 7 website.sung.mangossh.presentation.EmbeddedTsnetCardInstrumentedTest
+24 website.sung.mangossh.presentation.ExternalViewerInstrumentedTest
+57 website.sung.mangossh.presentation.HostEditorInstrumentedTest
+ 9 website.sung.mangossh.presentation.HostWorkflowControlsInstrumentedTest
+11 website.sung.mangossh.presentation.HostWorkflowInstrumentedTest
+ 2 website.sung.mangossh.presentation.LanguageSettingsRowInstrumentedTest
+17 website.sung.mangossh.presentation.NewWorkflowUiInstrumentedTest
+47 website.sung.mangossh.presentation.PortForwardEditorInstrumentedTest
+30 website.sung.mangossh.presentation.RemoteBrowserChromeInstrumentedTest
+ 1 website.sung.mangossh.presentation.RemoteEditorCoordinatorInstrumentedTest
+18 website.sung.mangossh.presentation.RemoteListingInstrumentedTest
+18 website.sung.mangossh.presentation.RemoteManagementInstrumentedTest
+ 8 website.sung.mangossh.presentation.RemoteUploadPickerInstrumentedTest
+24 website.sung.mangossh.presentation.ServerResourceDialogInstrumentedTest
+19 website.sung.mangossh.presentation.SshConfigImportDialogInstrumentedTest
+ 6 website.sung.mangossh.presentation.TerminalAppearanceCardInstrumentedTest
+43 website.sung.mangossh.presentation.TerminalImeRotationInstrumentedTest
+32 website.sung.mangossh.presentation.TerminalInputInstrumentedTest
+13 website.sung.mangossh.presentation.TerminalPasteInstrumentedTest
+28 website.sung.mangossh.presentation.TerminalReconnectDialogInstrumentedTest
+65 website.sung.mangossh.presentation.TerminalSessionScreenChromeInstrumentedTest
+33 website.sung.mangossh.presentation.TerminalShortcutBarInstrumentedTest
+30 website.sung.mangossh.presentation.TerminalShortcutSettingsInstrumentedTest
+34 website.sung.mangossh.presentation.TerminalWorkflowInstrumentedTest
+34 website.sung.mangossh.presentation.TransferConflictDialogInstrumentedTest
+ 4 website.sung.mangossh.presentation.TransferDetailsInstrumentedTest
+17 website.sung.mangossh.presentation.UpdateSettingsCardInstrumentedTest
+35 website.sung.mangossh.presentation.settings.AboutSettingsInstrumentedTest
+47 website.sung.mangossh.presentation.settings.AppPinUiInstrumentedTest
+73 website.sung.mangossh.presentation.settings.BackupSettingsInstrumentedTest
+ 7 website.sung.mangossh.presentation.settings.CustomChoiceInstrumentedTest
+13 website.sung.mangossh.presentation.settings.TerminalChromeSettingsInstrumentedTest
+ 5 website.sung.mangossh.presentation.settings.TerminalPasteSettingsInstrumentedTest
+11 website.sung.mangossh.presentation.settings.TsnetSettingsPageInstrumentedTest
+12 website.sung.mangossh.security.AppLockPersistenceInstrumentedTest
+17 website.sung.mangossh.session.AuthenticationCancellationInstrumentedTest
+43 website.sung.mangossh.session.DirectoryDownloadInstrumentedTest
+ 1 website.sung.mangossh.session.DocumentWriteFixtureTest
+19 website.sung.mangossh.session.DownloadsUploadInstrumentedTest
+10 website.sung.mangossh.session.FdroidReviewInstrumentedTest
+ 1 website.sung.mangossh.session.ForwardingInstrumentedTest
+32 website.sung.mangossh.session.JumpSocksLockInstrumentedTest
+ 1 website.sung.mangossh.session.LegacyAlgorithmsInstrumentedTest
+ 1 website.sung.mangossh.session.PendingConnectionInstrumentedTest
+22 website.sung.mangossh.session.PortForwardLifecycleInstrumentedTest
+ 1 website.sung.mangossh.session.RemoteCancellationInstrumentedTest
+ 3 website.sung.mangossh.session.RemoteFallbackInstrumentedTest
+ 4 website.sung.mangossh.session.RemoteMetadataInstrumentedTest
+14 website.sung.mangossh.session.RemoteOperationsInstrumentedTest
+ 9 website.sung.mangossh.session.RemoteSafetyInstrumentedTest
+ 2 website.sung.mangossh.session.RemoteStreamInstrumentedTest
+ 2 website.sung.mangossh.session.ServerResourcesInstrumentedTest
+ 1 website.sung.mangossh.session.SessionTerminalStoreInstrumentedTest
+39 website.sung.mangossh.session.SshMigrationInstrumentedTest
+37 website.sung.mangossh.session.TransferSafetyInstrumentedTest
+ 2 website.sung.mangossh.session.WindowsSftpUploadInstrumentedTest
+22 website.sung.mangossh.session.tsnet.EmbeddedTsnetManagerInstrumentedTest

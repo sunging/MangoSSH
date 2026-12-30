@@ -60,6 +60,13 @@ jobs:
           go-version-file: native/tsnetbridge/go.mod
           cache: false
 
+      - name: Restore Go modules without compiled outputs
+        if: matrix.language == 'go'
+        uses: actions/cache/restore@v6
+        with:
+          path: .tools/go-mod-cache
+          key: go-mod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/tsnetbridge/go.mod', 'native/tsnetbridge/go.sum') }}
+
       - name: Prepare Go bridge dependencies
         if: matrix.language == 'go'
         run: |
@@ -83,6 +90,7 @@ jobs:
         uses: ./.github/actions/prepare-native
         with:
           component-cache: restore
+          run-contract-tests: "false"
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4

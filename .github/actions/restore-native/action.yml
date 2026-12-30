@@ -1,0 +1,34 @@
+name: Restore native components
+description: Restore a candidate Mosh and tsnet cache for local validation.
+inputs:
+  lookup-only:
+    description: Check for a matching archive without downloading it.
+    default: "false"
+outputs:
+  cache-hit:
+    description: Whether the archive matched the current inputs and runner image.
+    value: ${{ steps.cache.outputs.cache-hit }}
+  cache-key:
+    description: Primary key for saving the pruned archive after a miss.
+    value: ${{ steps.cache.outputs.cache-primary-key }}
+runs:
+  using: composite
+  steps:
+    # Archives are immutable. After a runner or JDK update, allow replacing
+    # components whose tool fingerprints no longer match the previous archive.
+    - name: Identify the runner image and JDK
+      id: host
+      shell: bash
+      run: |
+        echo "image=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+        echo "jdk=$(sha256sum "$JAVA_HOME/release" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+    # A fallback is only a hint. The native adapters verify the actual source,
+    # compiler and output hashes of every entry, even on an exact archive hit.
+    - name: Restore local component outputs
+      id: cache
+      uses: actions/cache/restore@v6
+      with:
+        path: build/native/cache
+        lookup-only: ${{ inputs.lookup-only }}
+        key: native-components-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/toolchains.json', 'tools/fdroid-sources.lock', 'native/mosh/recipes/**', 'tools/native/build.py', 'tools/native/artifacts.py', 'tools/native/state.py', 'tools/native/termlib.py', 'tools/native/gradle-entry.sh', 'tools/build-tsnet-android.sh', 'tools/normalize-tsnet-aar.py', 'tools/generate-tsnet-notices.py', 'tools/lib/*.sh', 'tools/patches/tailscale-*.patch', 'native/tsnetbridge/**') }}-${{ steps.host.outputs.image }}-${{ steps.host.outputs.jdk }}
+        restore-keys: native-components-v2-${{ runner.os }}-${{ runner.arch }}-

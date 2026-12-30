@@ -93,6 +93,14 @@ device, release and CodeQL jobs restore it read-only. Configuration-cache files
 are not exported from the project directory. Native component archives retain
 their separate source/toolchain/hash validation and pruning policy.
 
+Android CI checks the native component cache before starting the parallel
+Android jobs. On an exact hit the preparation job skips Gradle. On a miss it
+builds the four-ABI Mosh and tsnet components once, prunes obsolete entries
+using both manifests and saves the cache. The archive key includes the hosted
+runner image and JDK release. Each consumer still verifies the locked sources
+and component identities and can rebuild missing or invalid entries. The
+required debug job runs the native host tests and vendor audit for the commit.
+
 Release publication uses `--no-build-cache` and `component-cache: off` to build
 shipped binaries from source. CodeQL retains `--no-build-cache`,
 `--no-configuration-cache` and in-process Kotlin compilation. Both distributions,

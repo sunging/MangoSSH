@@ -2,11 +2,14 @@ name: Prepare pinned native inputs
 description: Prepare source and toolchain inputs; Gradle owns native compilation.
 inputs:
   component-cache:
-    description: >-
-      How to use build/native/cache. "save" restores and saves it (the caller
-      must prune unreferenced entries after building), "restore" only restores
-      it, and "off" compiles every component from source in this run.
-    default: save
+    description: Set to "off" to skip restoring build/native/cache in this action.
+    default: restore
+  run-contract-tests:
+    description: Run the host-side native tests and vendor audit in this job.
+    default: "true"
+  emulator-image:
+    description: Optional system image to install for the disposable emulator.
+    default: ""
 runs:
   using: composite
   steps:
@@ -16,7 +19,7 @@ runs:
         COMPONENT_CACHE: ${{ inputs.component-cache }}
       run: |
         case "$COMPONENT_CACHE" in
-          save|restore|off) ;;
+          restore|off) ;;
           *) echo "Unknown component-cache mode: $COMPONENT_CACHE" >&2; exit 1 ;;
         esac
     - name: Read pinned toolchain versions
@@ -40,15 +43,14 @@ runs:
         # These image-provided toolchains are unused here. The locked NDK is
         # fetched separately into the workspace's .tools directory below.
         df -h "$GITHUB_WORKSPACE"
+        # Recent images already have over 80 GiB free. Avoid walking and
+        # deleting thousands of files unless the runner is short on space.
+        if (( $(df -Pk "$GITHUB_WORKSPACE" | awk 'NR == 2 {print $4}') >= 40 * 1024 * 1024 )); then
+          exit 0
+        fi
         sudo rm -rf -- /usr/share/dotnet /usr/share/swift /usr/local/.ghcup \
           /opt/ghc /usr/local/lib/android/sdk/ndk
         df -h "$GITHUB_WORKSPACE"
-    - name: Install host build tools
-      shell: bash
-      run: |
-        sudo apt-get update
-        sudo apt-get install --yes autoconf automake binutils bison cmake gettext gperf \
-          libtool ninja-build pkg-config python3 rsync texinfo unzip zip
     - name: Cache pinned toolchains
       uses: actions/cache@v6
       with:
@@ -62,44 +64,59 @@ runs:
       with:
         path: .tools/go-mod-cache
         key: go-mod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/tsnetbridge/go.mod', 'native/tsnetbridge/go.sum') }}
-    # Every restored entry is independently checked against actual inputs and
-    # output hashes. The archive key is only a retrieval hint, and restore-keys
-    # can bring back older entries, which the saving job prunes before upload.
-    - name: Cache local component outputs
-      if: inputs.component-cache == 'save'
-      uses: actions/cache@v6
-      with:
-        path: build/native/cache
-        key: native-components-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/toolchains.json', 'tools/fdroid-sources.lock', 'native/mosh/recipes/**', 'tools/native/build.py', 'tools/native/artifacts.py', 'tools/native/state.py', 'tools/native/termlib.py', 'tools/native/gradle-entry.sh', 'tools/build-tsnet-android.sh', 'tools/normalize-tsnet-aar.py', 'tools/generate-tsnet-notices.py', 'tools/lib/*.sh', 'tools/patches/tailscale-*.patch', 'native/tsnetbridge/**') }}
-        restore-keys: native-components-v2-${{ runner.os }}-${{ runner.arch }}-
-    - name: Restore local component outputs
+    - name: Restore native components
       if: inputs.component-cache == 'restore'
-      uses: actions/cache/restore@v6
-      with:
-        path: build/native/cache
-        key: native-components-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/toolchains.json', 'tools/fdroid-sources.lock', 'native/mosh/recipes/**', 'tools/native/build.py', 'tools/native/artifacts.py', 'tools/native/state.py', 'tools/native/termlib.py', 'tools/native/gradle-entry.sh', 'tools/build-tsnet-android.sh', 'tools/normalize-tsnet-aar.py', 'tools/generate-tsnet-notices.py', 'tools/lib/*.sh', 'tools/patches/tailscale-*.patch', 'native/tsnetbridge/**') }}
-        restore-keys: native-components-v2-${{ runner.os }}-${{ runner.arch }}-
+      uses: ./.github/actions/restore-native
     - name: Prepare locked source and compiler inputs
       shell: bash
+      env:
+        RUN_CONTRACT_TESTS: ${{ inputs.run-contract-tests }}
+        EMULATOR_IMAGE: ${{ inputs.emulator-image }}
       run: |
-        bash tools/fetch-fdroid-sources.sh
-        bash tools/fetch-android-ndk.sh
-        bash tools/fetch-go.sh
-        bash tools/fetch-tsnet-deps.sh
-        python3 tools/native/vendor_audit.py fetch
-        "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-          "cmake;${{ steps.toolchains.outputs.cmake }}" \
-          "platforms;android-${{ steps.toolchains.outputs.android_api }}" \
+        # Only the NDK fetch needs unzip from the host packages. Overlap
+        # package setup with the independent source, Go and SDK downloads.
+        (
+          sudo apt-get update
+          sudo apt-get install --yes autoconf automake binutils bison cmake gettext gperf \
+            libtool ninja-build pkg-config python3 rsync texinfo unzip zip
+          bash tools/fetch-android-ndk.sh
+        ) &
+        ndk=$!
+        bash tools/fetch-fdroid-sources.sh &
+        sources=$!
+        (bash tools/fetch-go.sh && bash tools/fetch-tsnet-deps.sh) &
+        go_deps=$!
+        if [[ "$RUN_CONTRACT_TESTS" != false ]]; then
+          python3 tools/native/vendor_audit.py fetch
+        fi
+        packages=(
+          "cmake;${{ steps.toolchains.outputs.cmake }}"
+          "platforms;android-${{ steps.toolchains.outputs.android_api }}"
           'platforms;android-37.1' 'build-tools;36.0.0'
+        )
+        # Download the image alongside the source fetches, before Gradle
+        # uses the SDK. Only the emulator jobs need these packages.
+        if [[ -n "$EMULATOR_IMAGE" ]]; then
+          packages+=(emulator platform-tools "$EMULATOR_IMAGE")
+          echo "CI_EMULATOR_IMAGE=$EMULATOR_IMAGE" >> "$GITHUB_ENV"
+        fi
+        "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "${packages[@]}"
+        # Wait on each PID so a failed fetch still fails preparation.
+        wait "$sources"
+        wait "$ndk"
+        wait "$go_deps"
+        python3 tools/native/build.py verify-sources
         echo "ANDROID_NDK_HOME=$GITHUB_WORKSPACE/.tools/android-ndk-linux/${{ steps.toolchains.outputs.ndk }}" >> "$GITHUB_ENV"
         echo "MANGOSSH_GO_ROOT=$GITHUB_WORKSPACE/.tools/go/${{ steps.toolchains.outputs.go }}" >> "$GITHUB_ENV"
         echo "MANGOSSH_GO_MOD_CACHE=$GITHUB_WORKSPACE/.tools/go-mod-cache" >> "$GITHUB_ENV"
         echo "MANGOSSH_MOSH_DEPS_DIR=$GITHUB_WORKSPACE/.fdroid/sources" >> "$GITHUB_ENV"
         echo "MANGOSSH_OFFLINE_BUILD=1" >> "$GITHUB_ENV"
+    # The required debug job covers the same commit as the release matrix
+    # and emulators. Publication keeps its own full, uncached verification.
     - name: Verify native source and cache contracts
+      if: inputs.run-contract-tests != 'false'
       shell: bash
       run: |
-        python3 tools/native/build.py verify-sources
         python3 tools/native/test_native.py
         python3 tools/native/vendor_audit.py verify
         python3 tools/native/check-notices.py
