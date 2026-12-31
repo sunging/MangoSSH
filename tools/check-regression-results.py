@@ -6,6 +6,7 @@ import xml.etree.ElementTree as ET
 total = 0
 failures = []
 for directory in sys.argv[1:]:
+    previous = total
     reports = list(Path(directory).rglob("TEST-*.xml"))
     if not reports:
         raise SystemExit("Required regression reports are missing")
@@ -19,6 +20,8 @@ for directory in sys.argv[1:]:
                 message = " ".join((detail.text or "").split()) if detail is not None else ""
                 failures.append((case.attrib.get("classname", "unknown"), case.attrib.get("name", "unknown"), status, message))
         total += len(cases)
+    if total == previous:
+        raise SystemExit(f"No required regressions executed in {directory}")
 if total == 0:
     raise SystemExit("No required regressions executed")
 if failures:

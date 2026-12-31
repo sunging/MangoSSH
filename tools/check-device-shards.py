@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 
 CLASS_PATTERN = re.compile(r'[A-Za-z_$][A-Za-z0-9_.$]*')
+SHARD_COUNT = 3
+TIMINGS = Path(__file__).with_name('device-test-times.txt')
 
 
 def load_plan(journal):
@@ -27,23 +29,40 @@ def load_plan(journal):
     return tests
 
 
-def classes(tests):
-    return {test.partition('#')[0] for test in tests}
+def class_times(path):
+    weights = {}
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if line and not line.startswith('#'):
+            seconds, name = line.split()
+            if not CLASS_PATTERN.fullmatch(name) or name in weights or int(seconds) <= 0:
+                raise ValueError(f'{path}: invalid or duplicate class time: {line}')
+            weights[name] = int(seconds)
+    if not weights:
+        raise ValueError(f'{path}: empty class times')
+    return weights
 
 
-def shard_classes(tests, class_file):
-    listed = [line.strip() for line in class_file.read_text().splitlines()]
-    selected = {line for line in listed if line and not line.startswith('#')}
-    if not selected or any(not CLASS_PATTERN.fullmatch(name) for name in selected):
-        raise ValueError(f'{class_file}: invalid or empty class list')
-    selected &= classes(tests)
-    if not selected or selected == classes(tests):
-        raise ValueError('Expected two non-empty shards')
-    return selected
+def shard_classes(tests, weights, suite):
+    """Schedule whole classes longest first. Discovery order can vary by emulator."""
+    counts = Counter(test.partition('#')[0] for test in tests)
+    # Only the installed APK defines membership. Estimate two seconds per new test.
+    costs = {name: weights.get(name, 2 * count) for name, count in counts.items()}
+    groups = [set() for _ in range(SHARD_COUNT)]
+    loads = [0] * SHARD_COUNT
+    if suite == 'fdroid':
+        loads[0] = 80  # termlib execution and its separate connected-test invocation
+    for name in sorted(costs, key=lambda key: (-costs[key], key)):
+        index = loads.index(min(loads))
+        groups[index].add(name)
+        loads[index] += costs[name]
+    if not all(groups):
+        raise ValueError('Expected every app shard to be non-empty')
+    return groups
 
 
 def verify_shard(inventory, execution, selected, shard):
-    expected = {test for test in inventory if (test.partition('#')[0] in selected) == (shard == 1)}
+    expected = {test for test in inventory if test.partition('#')[0] in selected}
     actual = set(execution)
     if actual != expected:
         raise ValueError(f'Shard {shard} differs from inventory: missing={sorted(expected - actual)}, '
@@ -51,12 +70,17 @@ def verify_shard(inventory, execution, selected, shard):
 
 
 def verify_union(report_dir):
-    reports = [json.loads((report_dir / f'shard-{index}.json').read_text()) for index in range(2)]
-    if [report['shard'] for report in reports] != [0, 1]:
+    paths = [report_dir / f'shard-{index}.json' for index in range(SHARD_COUNT)]
+    if set(report_dir.glob('shard-*.json')) != set(paths):
+        raise ValueError('Missing or unexpected shard inventories')
+    reports = [json.loads(path.read_text()) for path in paths]
+    if [report['shard'] for report in reports] != list(range(SHARD_COUNT)):
         raise ValueError('Shard identities do not match their artifacts')
     inventory = Counter(reports[0]['inventory'])
-    if not inventory or inventory != Counter(reports[1]['inventory']):
+    if not inventory or any(inventory != Counter(report['inventory']) for report in reports[1:]):
         raise ValueError('Unfiltered discovery differs across shards')
+    if any(not report['executed'] for report in reports):
+        raise ValueError('Empty app shard')
     executed = Counter(test for report in reports for test in report['executed'])
     if inventory != executed or any(count != 1 for count in executed.values()):
         raise ValueError(f'Shard union differs from inventory: missing={dict(inventory - executed)}, '
@@ -67,24 +91,23 @@ def verify_union(report_dir):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subcommands = parser.add_subparsers(dest='mode', required=True)
-    select = subcommands.add_parser('select')
-    select.add_argument('inventory', type=Path)
-    select.add_argument('class_file', type=Path)
-    record = subcommands.add_parser('record')
-    record.add_argument('inventory', type=Path)
-    record.add_argument('class_file', type=Path)
+    for mode in ('select', 'record'):
+        command = subcommands.add_parser(mode)
+        command.add_argument('inventory', type=Path)
+        command.add_argument('suite', choices=('github', 'fdroid'))
+        command.add_argument('shard', type=int, choices=range(SHARD_COUNT))
+    record = subcommands.choices['record']
     record.add_argument('execution', type=Path)
-    record.add_argument('shard', type=int, choices=(0, 1))
     record.add_argument('output', type=Path)
     check = subcommands.add_parser('check')
     check.add_argument('report_dir', type=Path)
     args = parser.parse_args()
     try:
         if args.mode == 'check':
-            print(f'All {verify_union(args.report_dir)} app tests passed exactly once across both shards')
+            print(f'All {verify_union(args.report_dir)} app tests passed exactly once across {SHARD_COUNT} shards')
             return
         inventory = load_plan(args.inventory)
-        selected = shard_classes(inventory, args.class_file)
+        selected = shard_classes(inventory, class_times(TIMINGS), args.suite)[args.shard]
         if args.mode == 'select':
             print(','.join(sorted(selected)))
             return

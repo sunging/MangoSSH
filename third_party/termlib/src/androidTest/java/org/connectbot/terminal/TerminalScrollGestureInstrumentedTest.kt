@@ -1,6 +1,8 @@
 package org.connectbot.terminal
 
 import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
 import android.text.TextPaint
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -15,6 +17,8 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.sp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.math.ceil
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -298,10 +302,19 @@ class TerminalScrollGestureInstrumentedTest {
         composeRule.waitForIdle()
     }
 
+    private fun awaitWheelReports() {
+        // A swipe queues several ticks. Compose can be idle while the terminal
+        // worker is still posting callbacks for the preceding direction.
+        val delivered = CountDownLatch(1)
+        val callbacks = Handler(Looper.getMainLooper())
+        emulator.commands.execute { callbacks.post { delivered.countDown() } }
+        assertTrue("Timed out waiting for wheel reports", delivered.await(2, TimeUnit.SECONDS))
+    }
+
     private fun assertWheelSwipe(col: Int, startRow: Int, endRow: Int, button: Int) {
         output.clear()
         swipeCells(col, startRow, endRow)
-        composeRule.waitUntil(2_000) { output.isNotEmpty() }
+        awaitWheelReports()
         val reports = output.toList()
         assertFalse(reports.isEmpty())
         reports.forEach { report ->
@@ -314,6 +327,8 @@ class TerminalScrollGestureInstrumentedTest {
             assertEquals(33 + endRow, report[5].toInt() and 0xFF)
         }
         composeRule.mainClock.advanceTimeBy(1_000)
+        composeRule.waitForIdle()
+        awaitWheelReports()
         composeRule.runOnIdle {
             assertEquals("Remote wheel reports must stop on release", reports.size, output.size)
             assertEquals(0, scrollController.scrollbackPosition)

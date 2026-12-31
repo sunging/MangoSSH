@@ -187,6 +187,11 @@ class TerminalShortcutBarInstrumentedTest {
     @Test
     fun shortTapAndSemanticClickSendOnceAndPageKeysDoNotRepeat() {
         mount()
+        button("paste").performTouchInput { click() }
+        composeRule.runOnIdle {
+            assertEquals(listOf("default-paste"), actions)
+            assertTrue(output.isEmpty())
+        }
         button("up").performTouchInput { click() }
         button("down").performClick()
         composeRule.runOnIdle { assertEquals(2, output.size) }

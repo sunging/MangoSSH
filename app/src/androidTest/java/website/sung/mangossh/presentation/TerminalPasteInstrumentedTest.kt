@@ -11,14 +11,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import kotlinx.coroutines.flow.MutableSharedFlow
 import org.connectbot.terminal.TerminalEmulatorFactory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import website.sung.mangossh.domain.ConnectionProtocol
@@ -61,11 +66,13 @@ class TerminalPasteInstrumentedTest {
         compose.onNodeWithTag("terminal_paste_confirmation").assertExists()
         compose.runOnIdle { activeSession = "synthetic-2" }
         compose.onNodeWithTag("terminal_paste_confirmation").assertDoesNotExist()
+        assertEquals("", sent.toString())
 
         paste()
         compose.onNodeWithTag("terminal_paste_confirmation").assertExists()
         compose.runOnIdle { generation++ }
         compose.onNodeWithTag("terminal_paste_confirmation").assertDoesNotExist()
+        assertEquals("", sent.toString())
 
         compose.runOnIdle { clipboard.text = "single line" }
         paste()
@@ -147,7 +154,13 @@ class TerminalPasteInstrumentedTest {
         }
     }
 
-    private fun paste() = compose.onNodeWithTag("terminal_shortcut_button_default-paste").performClick()
+    private fun paste() {
+        // Restoring the IME after a dialog can move the bar during a tap. Exercise
+        // its click action here and cover real taps in TerminalShortcutBarInstrumentedTest.
+        compose.onNodeWithTag("terminal_shortcut_button_default-paste")
+            .assertIsDisplayed().assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
+    }
 
     private fun awaitSent(expected: String) {
         compose.waitUntil(5_000) { sent.length >= expected.length }

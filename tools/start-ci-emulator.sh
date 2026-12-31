@@ -5,16 +5,21 @@
 # to it then raises an ANR that the strict preflight must reject.
 set -euo pipefail
 [[ "${CI:-}" == "true" ]] || { echo "Use a developer-managed emulator outside CI" >&2; exit 1; }
-image="system-images;android-35;default;x86_64"
-avd=test
+image="${CI_EMULATOR_IMAGE:?Install the system image in prepare-native before compiling the APKs}"
+avd="test"
 export ANDROID_AVD_HOME="$HOME/.android/avd"
 mkdir -p "$ANDROID_AVD_HOME"
-sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-avdmanager="$(dirname "$sdkmanager")/avdmanager"
-echo y | "$sdkmanager" --install emulator platform-tools "$image" >/dev/null
+avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
 echo no | "$avdmanager" create avd --force -n "$avd" --package "$image" --device pixel_6
-# Same explicit budget as before; Gradle has already exited.
-printf 'hw.cpu.ncore=4\nhw.ramSize=4096\nhw.heapSize=512\n' >>"$ANDROID_AVD_HOME/$avd.avd/config.ini"
+# Keep the stock Pixel 6 display. Compose tests can override the window size
+# and font scale, so changing the pixel count can change what fits on screen.
+config="$ANDROID_AVD_HOME/$avd.avd/config.ini"
+sed -i -E '/^(hw\.cpu\.ncore|hw\.ramSize|vm\.heapSize)[[:space:]]*=/d' "$config"
+cat >>"$config" <<'AVD'
+hw.cpu.ncore=4
+hw.ramSize=4096
+vm.heapSize=512
+AVD
 nohup "$ANDROID_HOME/emulator/emulator" -port 5554 -avd "$avd" -no-snapshot -no-window \
   -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none \
   >"$RUNNER_TEMP/emulator.log" 2>&1 &
@@ -29,6 +34,8 @@ until [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | 
   fi
   sleep 2
 done
+adb -s emulator-5554 shell wm size
+adb -s emulator-5554 shell wm density
 mkdir -p build/device-diagnostics
 "${RUNNER_TEMP:?}/ssh-fixture-venv/bin/python" tools/device-regression-support.py settle \
   | tee build/device-diagnostics/settle.jsonl

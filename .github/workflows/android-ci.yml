@@ -30,17 +30,20 @@ concurrency:
 jobs:
   verify-debug:
     name: Verify debug APKs, unit tests, and lint
+    needs: native-components
     runs-on: ubuntu-latest
     timeout-minutes: 180
 
     steps:
       # The GPL-licensed Mosh source remains reproducible through the submodule.
-      - name: Check out source and native Mosh source
+      - &checkout
+        name: Check out source and native Mosh source
         uses: actions/checkout@v7
         with:
           submodules: recursive
 
-      - name: Set up JDK 17
+      - &jdk
+        name: Set up JDK 17
         uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -100,12 +103,9 @@ jobs:
       - name: Package and compile test APKs for both distributions
         run: |
           gradle_args=(--no-daemon --max-workers=2 --profile --full-stacktrace -Pkotlin.build.report.output=file)
-          for distribution in Github Fdroid; do
-            ./gradlew "${gradle_args[@]}" \
-              ":app:assemble${distribution}Debug" \
-              ":app:assemble${distribution}DebugAndroidTest"
-          done
-          ./gradlew "${gradle_args[@]}" :third_party:termlib:assembleDebugAndroidTest
+          ./gradlew "${gradle_args[@]}" :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+          ./gradlew "${gradle_args[@]}" :app:assembleFdroidDebug :app:assembleFdroidDebugAndroidTest \
+            :third_party:termlib:assembleDebugAndroidTest
 
       - name: Upload build performance reports
         if: always()
@@ -118,14 +118,6 @@ jobs:
             build-logic/build/reports/profile
           if-no-files-found: warn
           retention-days: 14
-
-      # Restore-keys bring back older cache archives; drop every entry the
-      # published Mosh/tsnet manifests do not reference before the cache is saved.
-      - name: Prune unreferenced native cache entries
-        run: |
-          python3 tools/native/build.py prune \
-            --keep app/build/generated/native/mosh/manifest.json \
-            --keep app/build/generated/tsnet/manifest.json
 
       - name: Ensure native builds did not modify tracked source files
         run: git diff --exit-code
@@ -175,8 +167,53 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # On a cold cache, build the four-ABI components once before the Android
+  # jobs fan out. An exact hit needs no SDK setup, Gradle or compilation here.
+  native-components:
+    name: Prepare shared native components
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - *checkout
+      - *jdk
+      - name: Look for matching native components
+        id: components
+        uses: ./.github/actions/restore-native
+        with:
+          lookup-only: "true"
+
+      - *central-mirror
+      - name: Restore Gradle dependencies
+        if: steps.components.outputs.cache-hit != 'true'
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+      - name: Prepare native inputs after a cache miss
+        if: steps.components.outputs.cache-hit != 'true'
+        uses: ./.github/actions/prepare-native
+        with:
+          # Reuse any valid components in the closest available fallback.
+          component-cache: restore
+          run-contract-tests: "false"
+      - name: Build missing components and prune stale entries
+        if: steps.components.outputs.cache-hit != 'true'
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 --stacktrace :app:buildMosh :app:buildEmbeddedTsnetAar
+          python3 tools/native/build.py prune \
+            --keep app/build/generated/native/mosh/manifest.json \
+            --keep app/build/generated/tsnet/manifest.json
+          git diff --exit-code
+      - name: Save verified component outputs
+        if: steps.components.outputs.cache-hit != 'true' && steps.components.outputs.cache-key != ''
+        uses: actions/cache/save@v6
+        with:
+          path: build/native/cache
+          key: ${{ steps.components.outputs.cache-key }}
+
   verify-release:
     name: Verify unsigned release APK (${{ matrix.distribution }})
+    needs: native-components
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
@@ -190,13 +227,8 @@ jobs:
     env:
       DISTRIBUTION: ${{ matrix.distribution }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: "17"
+      - *checkout
+      - *jdk
       - uses: gradle/actions/setup-gradle@v6
         with:
           cache-read-only: true
@@ -205,6 +237,7 @@ jobs:
       - uses: ./.github/actions/prepare-native
         with:
           component-cache: restore
+          run-contract-tests: "false"
 
       - name: Package release with a bounded Gradle JVM
         env:
@@ -328,47 +361,27 @@ jobs:
 
   instrumented-shards:
     name: Emulator shard (${{ matrix.suite }} ${{ matrix.shard }})
-    # Booting an emulator is the slowest signal in this workflow, so it gates
-    # pull requests automatically and manual acceptance runs by default.
+    needs: native-components
+    # Device regressions gate pull requests and manual acceptance runs by default.
     # The verify job still compiles instrumented tests on every event.
     if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.run_device_tests)
     runs-on: ubuntu-latest
     timeout-minutes: 150
-    # One disposable emulator per shard. Run the small termlib suite once.
+    # Keep the count in sync with tools/check-device-shards.py. Its scheduler
+    # reserves time on fdroid 0 for the separate termlib invocation.
     strategy:
       fail-fast: false
       matrix:
+        suite: [github, fdroid]
+        shard: [0, 1, 2]
         include:
-          - suite: github
-            shard: 0
-            device-suites: github
-            gradle-tasks: :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
-          - suite: github
-            shard: 1
-            device-suites: github
-            gradle-tasks: :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
           - suite: fdroid
             shard: 0
-            device-suites: fdroid termlib
-            gradle-tasks: >-
-              :app:assembleFdroidDebug :app:assembleFdroidDebugAndroidTest
-              :third_party:termlib:assembleDebug :third_party:termlib:assembleDebugAndroidTest
-          - suite: fdroid
-            shard: 1
-            device-suites: fdroid
-            gradle-tasks: :app:assembleFdroidDebug :app:assembleFdroidDebugAndroidTest
+            termlib: true
 
     steps:
-      - name: Check out source and native Mosh source
-        uses: actions/checkout@v7
-        with:
-          submodules: recursive
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: "17"
+      - *checkout
+      - *jdk
 
       - name: Restore Gradle cache
         uses: gradle/actions/setup-gradle@v6
@@ -380,18 +393,26 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
 
-      # The verify job is the only writer of the pruned component cache.
       - name: Prepare native inputs
         uses: ./.github/actions/prepare-native
         with:
           component-cache: restore
+          run-contract-tests: "false"
+          emulator-image: "system-images;android-35;default;x86_64"
 
       # Keep Kotlin/native compilation away from Android's first boot: sharing
       # the runner with Gradle can leave a system ANR dialog above every test.
       - name: Compile device test packages before booting the emulator
         env:
-          GRADLE_TASKS: ${{ matrix.gradle-tasks }}
-        run: ./gradlew --no-daemon --stacktrace $GRADLE_TASKS
+          SUITE: ${{ matrix.suite }}
+          TERMLIB: ${{ matrix.termlib }}
+        run: |
+          variant="${SUITE^}"
+          tasks=(":app:assemble${variant}Debug" ":app:assemble${variant}DebugAndroidTest")
+          if [[ "$TERMLIB" == true ]]; then
+            tasks+=(:third_party:termlib:assembleDebug :third_party:termlib:assembleDebugAndroidTest)
+          fi
+          ./gradlew --no-daemon --stacktrace "${tasks[@]}"
 
       # Without hardware acceleration the emulator does not finish booting
       # inside the job's budget, and the runner exposes /dev/kvm only after its
@@ -402,10 +423,9 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      # Runtime tests use the released API 35 image, below the compile SDK.
       - name: Prepare disposable SSH fixtures
         run: |
-          sudo apt-get update
+          # prepare-native refreshed the package index in this job.
           sudo apt-get install --yes tmux mosh openssh-client
           python3 -m venv "$RUNNER_TEMP/ssh-fixture-venv"
           "$RUNNER_TEMP/ssh-fixture-venv/bin/pip" install paramiko==4.0.0
@@ -426,7 +446,7 @@ jobs:
 
       - name: Run instrumented tests
         env:
-          DEVICE_SUITES: ${{ matrix.device-suites }}
+          DEVICE_SUITES: ${{ matrix.termlib && 'fdroid termlib' || matrix.suite }}
           DEVICE_SHARD: ${{ matrix.shard }}
         run: bash tools/run-device-regressions.sh
 

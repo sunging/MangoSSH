@@ -203,9 +203,10 @@ integrity before reusing component output. An unchanged locked build can skip
 the producer entirely as described above. AGP owns PTY/termlib's normal
 CMake incrementality. A tsnet publication whose AAR and manifest are unchanged
 is left in place. CI archive restoration is only a retrieval hint and does not
-bypass the source/manifest checks. The CI verify job prunes entries that the
-published manifests do not reference before saving the cache
-(`python3 tools/native/build.py prune --keep <manifest>...`); the release
+bypass the source/manifest checks. On a cache miss the CI job
+`Prepare shared native components` prunes entries that the published manifests
+do not reference before saving the cache
+(`python3 tools/native/build.py prune --keep <manifest>...`). The release
 workflow does not restore component caches and explicitly disables Gradle task
 output caching when compiling release artifacts. CodeQL also disables task and
 configuration caching so its tracer observes compiler execution.
@@ -294,15 +295,23 @@ Never provision a developer's existing emulator or a physical phone for these te
 
 The [Android CI workflow](../.github/workflows/android-ci.yml) runs emulator tests
 on pull requests and on manual runs with `run_device_tests` enabled (the default).
-GitHub and F-Droid each have two shards, with a disposable emulator per shard.
-The termlib suite runs once alongside the first F-Droid shard. Each shard compiles
-its device-test APKs and tests the host helpers before booting Android, so heavy
-Gradle work does not compete with system startup.
+GitHub and F-Droid each have three shards, with a disposable emulator per shard.
+Each shard compiles its device-test APKs and tests the host helpers before
+booting Android, so heavy Gradle work does not compete with system startup.
+Every emulator discovers the full test inventory from its installed APK.
+[The scheduler](../tools/check-device-shards.py) assigns whole classes in
+descending order of [estimated runtime](../tools/device-test-times.txt), breaking
+ties by class name. It gives the next class to the least loaded shard. New
+classes get an estimate of two seconds per test. The first F-Droid shard
+reserves 80 seconds for the separate termlib suite, which runs once.
 The API 35 emulator uses the full AOSP (`default`) image, retaining SystemUI and
 DocumentsUI for real system-picker tests. The Google APIs image repeatedly
 reached preflight with NexusLauncher already in an ANR dialog, even after
-increasing its resources. The emulator has four virtual CPUs, 4 GiB RAM and a
-512 MiB heap, with snapshots disabled.
+increasing its resources. The native preparation step installs the image
+alongside the SDK packages while fetching source dependencies. The emulator
+has four virtual CPUs, 4 GiB RAM and a 512 MiB heap, with snapshots disabled.
+Keep the Pixel 6 display profile intact. The large-font PIN test overrides
+the window size and depends on the emulator's available pixel width.
 `tools/start-ci-emulator.sh` boots it without injecting any key event. On this
 image Launcher3 is force-stopped and restarted just after `sys.boot_completed`,
 and the MENU key that `android-emulator-runner` always sends at that point made
@@ -328,6 +337,8 @@ Run the support checks with the fixture virtual environment:
 
 ```sh
 python tools/test-device-regression-support.py  # requires Paramiko 4.0.0
+python tools/test-device-completion.py
+python tools/test-device-shards.py
 bash -n tools/run-device-regressions.sh
 ```
 

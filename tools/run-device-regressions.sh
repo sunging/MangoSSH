@@ -30,8 +30,9 @@ read -r -a suites <<<"${DEVICE_SUITES:-github fdroid termlib}"
 (( ${#suites[@]} > 0 )) || { echo "No device suites selected" >&2; exit 1; }
 shard="${DEVICE_SHARD:-}"
 if [[ -n "$shard" ]]; then
-  [[ "$shard" =~ ^[01]$ && "${suites[0]}" =~ ^(github|fdroid)$ &&
-    ( "${#suites[@]}" -eq 1 || "${suites[*]}" == 'fdroid termlib' && "$shard" == 0 ) ]] ||
+  expected="${suites[0]}"
+  if [[ "$expected" == fdroid && "$shard" == 0 ]]; then expected+=" termlib"; fi
+  [[ "$shard" =~ ^[0-9]+$ && "${suites[0]}" =~ ^(github|fdroid)$ && "${suites[*]}" == "$expected" ]] ||
     { echo "Invalid app shard or termlib assignment" >&2; exit 1; }
 fi
 normal_exclusions=website.sung.mangossh.BiometricEnrollmentInstrumentedTest,website.sung.mangossh.BiometricSensorInstrumentedTest
@@ -136,7 +137,7 @@ for phase in "${suites[@]}"; do
     exclusions="$normal_exclusions"
     if [[ -n "$shard" ]]; then
       # Discover from the current installed test APK, without running test bodies.
-      # Both shards discover the whole suite independently, including new classes.
+      # Every shard discovers the whole suite independently, including new classes.
       adb install -r "app/build/outputs/apk/androidTest/$phase/debug/app-$phase-debug-androidTest.apk"
       inventory="$diagnostics/$phase-inventory.jsonl"
       discovery_args=()
@@ -150,12 +151,8 @@ for phase in "${suites[@]}"; do
         website.sung.mangossh.test/androidx.test.runner.AndroidJUnitRunner > "$diagnostics/$phase-discovery.txt"
       adb pull /sdcard/mangossh-ci-diagnostics/run-events.jsonl "$inventory"
       adb shell rm -rf /sdcard/mangossh-ci-diagnostics
-      selected="$("$python" tools/check-device-shards.py select "$inventory" tools/device-shard-1.txt)"
-      if [[ "$shard" == 0 ]]; then
-        exclusions+=",$selected"
-      else
-        suite_arguments+=("-Pandroid.testInstrumentationRunnerArguments.class=$selected")
-      fi
+      selected="$("$python" tools/check-device-shards.py select "$inventory" "$phase" "$shard")"
+      suite_arguments+=("-Pandroid.testInstrumentationRunnerArguments.class=$selected")
     fi
     suite_arguments+=(
       "-Pandroid.testInstrumentationRunnerArguments.notClass=$exclusions"
@@ -176,8 +173,8 @@ for phase in "${suites[@]}"; do
     if [[ -n "$shard" && "$gradle_status" == 0 ]]; then
       mapfile -t journals < <(find "$diagnostics/$phase" -name run-events.jsonl -type f)
       [[ "${#journals[@]}" == 1 ]] || { echo "Expected exactly one execution journal" >&2; exit 1; }
-      "$python" tools/check-device-shards.py record "$inventory" tools/device-shard-1.txt \
-        "${journals[0]}" "$shard" "$PWD/build/device-shards/shard-$shard.json"
+      "$python" tools/check-device-shards.py record "$inventory" "$phase" "$shard" \
+        "${journals[0]}" "$PWD/build/device-shards/shard-$shard.json"
     fi
   fi
 done

@@ -26,6 +26,7 @@ import website.sung.mangossh.domain.*
 import website.sung.mangossh.presentation.AppLockCoordinator
 import website.sung.mangossh.security.*
 import website.sung.mangossh.session.ssh.SshConnection
+import website.sung.mangossh.session.ssh.SshFailure
 import website.sung.mangossh.session.tsnet.EmbeddedTsnetManager
 
 /** Real SSH hops and SOCKS traffic; all profiles, PINs, aliases and servers are disposable. */
@@ -88,6 +89,24 @@ class JumpSocksLockInstrumentedTest {
             withTimeout(15_000) {
                 controller.portForwards.first { states -> states.any { it.rule.id == rule.id && it.phase == PortForwardRuntimePhase.STOPPED } }
                 while (runCatching { Socket("127.0.0.1", rule.bindPort).use {} }.isSuccess) delay(30)
+            }
+        }
+
+        suspend fun verifyRouteTeardown(timeoutMillis: Long, trigger: () -> String) = withTimeout(timeoutMillis) {
+            // The UI loses the session before the controller closes the hops. Subscribe
+            // before triggering cleanup because the single session's end event has no replay.
+            val ended = async(start = CoroutineStart.UNDISPATCHED) { controller.sessionEndedEvents.first() }
+            val id = trigger()
+            assertEquals(id, ended.await().sessionId)
+            assertTrue(controller.sessions.value.isEmpty())
+            assertEquals(1 + profile.jumpProfileIds.size, connections.size)
+            connections.forEachIndexed { index, connection ->
+                try {
+                    connection.keepalive()
+                    fail("Route connection $index still answered after session end")
+                } catch (failure: SshFailure) {
+                    assertEquals("Route connection $index", SshFailure.Category.CLOSED, failure.category)
+                }
             }
         }
     }
@@ -218,23 +237,20 @@ class JumpSocksLockInstrumentedTest {
         assertEquals(3, connections.size)
         client(domain = true).use(::echo)
         stopAndVerifyClosed()
-        controller.close(id)
-        withTimeout(15_000) { controller.sessions.first { it.isEmpty() } }
-        assertTrue(connections.all { runCatching { it.keepalive() }.isFailure })
+        verifyRouteTeardown(15_000) {
+            controller.close(id)
+            id
+        }
     }
 
     @Test fun cancellingSecondHopAuthenticationClosesTheEntireRoute() = fixture(hops = 2, cancelHopAuthentication = true) {
-        controller.connect(profile)
-        withTimeout(25_000) { controller.sessions.first { it.isEmpty() } }
+        verifyRouteTeardown(25_000) { controller.connect(profile) }
         assertEquals(2, trusts.size)
-        assertTrue(connections.all { runCatching { it.keepalive() }.isFailure })
     }
 
     @Test fun rejectingIntermediateHostKeyClosesTheEntireRoute() = fixture(hops = 2, rejectTrust = 2) {
-        controller.connect(profile)
-        withTimeout(25_000) { controller.sessions.first { it.isEmpty() } }
+        verifyRouteTeardown(25_000) { controller.connect(profile) }
         assertEquals(2, trusts.size)
-        assertTrue(connections.all { runCatching { it.keepalive() }.isFailure })
     }
 
     @Test fun standaloneSocksRecoveryWaitsForUnlockAndFreshPinApproval() = fixture {

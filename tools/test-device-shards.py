@@ -15,9 +15,9 @@ class ShardTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        self.inventory = ['New#a', 'Slow#b', 'Slow#newMethod']
-        self.assignment = self.root / 'classes.txt'
-        self.assignment.write_text('# shard 1\nSlow\nDeleted\n')
+        self.inventory = ['New#a', 'Slow#b', 'Slow#newMethod', 'Fast#c']
+        self.assignment = self.root / 'times.txt'
+        self.assignment.write_text('# seconds per class\n100 Slow\n40 Fast\n200 Deleted\n')
 
     def journal(self, tests, **changes):
         events = [
@@ -35,13 +35,32 @@ class ShardTest(unittest.TestCase):
             shard=index, executed=executed, inventory=inventory,
         )))
 
-    def test_class_selection_has_complement_for_new_classes_and_methods(self):
-        selected = shards.shard_classes(self.inventory, self.assignment)
-        self.assertEqual({'Slow'}, selected)
-        shards.verify_shard(self.inventory, ['New#a'], selected, 0)
-        shards.verify_shard(self.inventory, ['Slow#b', 'Slow#newMethod'], selected, 1)
+    def test_assigns_discovered_classes_only_and_keeps_new_methods_together(self):
+        weights = shards.class_times(self.assignment)
+        groups = shards.shard_classes(self.inventory, weights, 'github')
+        self.assertEqual([{'Slow'}, {'Fast'}, {'New'}], groups)
+        shards.verify_shard(self.inventory, ['New#a'], groups[2], 2)
+        shards.verify_shard(self.inventory, ['Slow#b', 'Slow#newMethod'], groups[0], 0)
         with self.assertRaisesRegex(ValueError, 'differs'):
-            shards.verify_shard(self.inventory, ['Slow#b'], selected, 1)
+            shards.verify_shard(self.inventory, ['Slow#b'], groups[0], 0)
+
+    def test_weights_are_deterministic_and_allow_for_termlib(self):
+        tests = [f'{name}#a' for name in 'ABCDEF']
+        weights = {name: 40 for name in 'ABCDEF'}
+        groups = shards.shard_classes(tests, weights, 'github')
+        self.assertEqual([{'A', 'D'}, {'B', 'E'}, {'C', 'F'}], groups)
+        self.assertEqual(groups, shards.shard_classes(tests[::-1], weights, 'github'))
+        self.assertEqual([{'E'}, {'A', 'C', 'F'}, {'B', 'D'}],
+                         shards.shard_classes(tests, weights, 'fdroid'))
+
+    def test_rejects_bad_weights_and_empty_groups(self):
+        for text in ('# empty', '1 Bad/Name', '2 Slow\n1 Slow', '0 Fast', '-1 Slow', 'NaN Slow'):
+            self.assignment.write_text(text)
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                shards.class_times(self.assignment)
+        with self.assertRaisesRegex(ValueError, 'non-empty'):
+            shards.shard_classes(['Only#one'], {}, 'github')
+        self.assertTrue(shards.class_times(shards.TIMINGS))
 
     def test_discovery_rejects_bad_status_and_duplicates(self):
         for change in ({'ignored': 1}, {'failures': 1}, {'count': 0}):
@@ -51,12 +70,14 @@ class ShardTest(unittest.TestCase):
             shards.load_plan(self.journal(['C#a', 'C#a']))
 
     def test_accepts_valid_union_in_any_discovery_order(self):
-        self.write_shard(0, ['New#a'])
-        self.write_shard(1, ['Slow#b', 'Slow#newMethod'], self.inventory[::-1])
-        self.assertEqual(3, shards.verify_union(self.root))
+        self.write_shard(0, ['Slow#b', 'Slow#newMethod'])
+        self.write_shard(1, ['Fast#c'], self.inventory[::-1])
+        self.write_shard(2, ['New#a'])
+        self.assertEqual(4, shards.verify_union(self.root))
 
     def test_rejects_missing_duplicate_or_cross_runner_disagreement(self):
         self.write_shard(0, ['New#a'])
+        self.write_shard(2, ['Fast#c'])
         for actual in (['Slow#b'], ['Slow#b', 'Slow#newMethod', 'New#a']):
             with self.subTest(actual=actual), self.assertRaisesRegex(ValueError, 'union differs'):
                 self.write_shard(1, actual)
@@ -64,8 +85,16 @@ class ShardTest(unittest.TestCase):
         self.write_shard(1, ['Slow#b'], ['Slow#b', 'New#a'])
         with self.assertRaisesRegex(ValueError, 'discovery differs'):
             shards.verify_union(self.root)
-        (self.root / 'shard-1.json').unlink()
-        with self.assertRaises(FileNotFoundError):
+        self.write_shard(1, [])
+        with self.assertRaisesRegex(ValueError, 'Empty'):
+            shards.verify_union(self.root)
+        self.write_shard(1, ['Slow#b', 'Slow#newMethod'])
+        self.write_shard(3, ['Extra#a'])
+        with self.assertRaisesRegex(ValueError, 'unexpected'):
+            shards.verify_union(self.root)
+        (self.root / 'shard-3.json').unlink()
+        (self.root / 'shard-2.json').unlink()
+        with self.assertRaisesRegex(ValueError, 'Missing'):
             shards.verify_union(self.root)
 
 
